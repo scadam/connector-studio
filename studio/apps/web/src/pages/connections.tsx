@@ -1,0 +1,126 @@
+import { Add20Regular, PlugConnected24Regular, Search20Regular } from '@fluentui/react-icons';
+import { callable, type Connection, PATH_FACTS, type PathId, PATHS } from '@studio/core';
+import { useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router';
+import { OnlyIn } from '../components/switcher.tsx';
+import { Button, Empty, Loading, Name, Note, Paged, PathTile, Standing, Tabs } from '../components/ui.tsx';
+import { api } from '../lib/api.ts';
+import { ago, count } from '../lib/format.ts';
+import { useQuery } from '../lib/query.ts';
+import { useWorkspace } from '../lib/workspace.ts';
+
+export function Connections() {
+  const [params, setParams] = useSearchParams();
+  const path = (params.get('path') as PathId | null) ?? 'all';
+  const [text, setText] = useState('');
+  const { data, error } = useQuery('connections', api.connections, 20_000);
+  const navigate = useNavigate();
+  const { now, shows } = useWorkspace();
+  const all = (data ?? [])
+    .filter(shows)
+    .sort(
+      (a, b) => Number(a.state === 'retired') - Number(b.state === 'retired') || b.updatedAt.localeCompare(a.updatedAt),
+    );
+  const term = text.trim().toLowerCase();
+  const shown = all.filter(
+    (c) =>
+      (path === 'all' || c.path === path) &&
+      (!term || `${c.displayName} ${c.description} ${c.system.publisher} ${c.system.url}`.toLowerCase().includes(term)),
+  );
+  return (
+    <div className="screen explained">
+      <header className="head">
+        <h1>Connections</h1>
+        <Tabs
+          label="Path"
+          value={path}
+          onChange={(p) => setParams(p === 'all' ? {} : { path: p })}
+          options={[
+            { id: 'all' as const, label: 'All' },
+            ...PATHS.map((p) => ({
+              id: p,
+              label: <span title={PATH_FACTS[p].title}>{PATH_FACTS[p].short}</span>,
+              count: all.filter((c) => c.path === p).length,
+            })),
+          ]}
+        />
+        <span className="end">
+          <span className="search">
+            <Search20Regular />
+            <input
+              className="input"
+              aria-label="Find a connection"
+              placeholder="Find"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+            />
+          </span>
+          <Button icon={<Add20Regular />} onClick={() => void navigate('/connect')}>
+            New connection
+          </Button>
+        </span>
+        <p className="purpose muted">
+          {now ? (
+            <OnlyIn hidden={(data?.length ?? 0) - all.length} one="connection" />
+          ) : (
+            'A connection lets Copilot use one system. Its path says what stands in between.'
+          )}{' '}
+          <Link to="/paths">What each path lets you do</Link>
+        </p>
+      </header>
+      {error && !data ? (
+        <Note tone="stop">{error.message}</Note>
+      ) : !data ? (
+        <Loading />
+      ) : (
+        <Paged
+          label="Connections"
+          items={shown}
+          height={158}
+          minWidth={360}
+          maxColumns={4}
+          gap={16}
+          keyOf={(c) => c.id}
+          render={(c) => <ConnectionCard connection={c} />}
+          empty={
+            <Empty
+              icon={<PlugConnected24Regular />}
+              title={all.length ? 'Nothing matches' : 'No connections yet'}
+              action={
+                all.length ? undefined : <Button onClick={() => void navigate('/connect')}>Connect a system</Button>
+              }
+            >
+              {all.length ? 'Try another path or a different word.' : 'Paste an address and the Studio does the rest.'}
+            </Empty>
+          }
+        />
+      )}
+    </div>
+  );
+}
+
+function ConnectionCard({ connection: c }: { connection: Connection }) {
+  return (
+    <Link to={`/connections/${c.id}`} className="card tap connection-card">
+      <span className="row">
+        <PathTile path={c.path} />
+        <span className="grow">
+          <h2 className="clip" title={c.displayName}>
+            <Name of={c.displayName} />
+          </h2>
+          <span className="small muted clip" style={{ display: 'block' }}>
+            {PATH_FACTS[c.path].title}
+            {c.system.publisher ? ` · ${c.system.publisher}` : ''}
+          </span>
+        </span>
+      </span>
+      <span className="clip-2 card-text">{c.description || 'No description yet.'}</span>
+      <span className="row card-foot">
+        <Standing connection={c} />
+        <span className="small muted clip">
+          {count(callable(c.tools).length, 'tool')} · {ago(c.updatedAt)}
+        </span>
+      </span>
+    </Link>
+  );
+}

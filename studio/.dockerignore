@@ -1,0 +1,7 @@
+**/node_modules
+**/dist
+apps/local
+e2e
+infra
+test-results
+*.md

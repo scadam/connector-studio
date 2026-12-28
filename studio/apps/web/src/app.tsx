@@ -1,0 +1,210 @@
+import { Add20Regular } from '@fluentui/react-icons';
+import { openDecisions } from '@studio/core';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router';
+import { About } from './components/about.tsx';
+import { Switcher } from './components/switcher.tsx';
+import { Toasts } from './components/toast.tsx';
+import { Button, Empty, Loading } from './components/ui.tsx';
+import { api, type Config, type Me, type SignInConfig } from './lib/api.ts';
+import { startAuth } from './lib/auth.ts';
+import { initials } from './lib/format.ts';
+import { messageOf, useQuery } from './lib/query.ts';
+import { StudioContext, useStudio } from './lib/studio.ts';
+import { useWorkspace } from './lib/workspace.ts';
+import { Connect } from './pages/connect.tsx';
+import { ConnectionPage } from './pages/connection.tsx';
+import { Connections } from './pages/connections.tsx';
+import { Governance } from './pages/governance.tsx';
+import { Home } from './pages/home.tsx';
+import { Paths } from './pages/paths.tsx';
+import { PluginPage, Plugins } from './pages/plugins.tsx';
+import { Purview } from './pages/purview.tsx';
+import { Workspaces } from './pages/workspaces.tsx';
+
+// The lists of systems are large, so they load when somebody opens them.
+const Systems = lazy(() => import('./pages/systems.tsx').then((m) => ({ default: m.Systems })));
+const DemoPage = lazy(() => import('./pages/demo.tsx').then((m) => ({ default: m.DemoPage })));
+
+export function App() {
+  const [studio, setStudio] = useState<{ me: Me; config: Config } | null>(null);
+  const [problem, setProblem] = useState('');
+  useEffect(() => {
+    const start = async () => {
+      const config = (await (await fetch('/api/config')).json()) as SignInConfig;
+      if (!(await startAuth(config))) return;
+      const me = await api.me();
+      setStudio({ me, config: { ...config, ...(await api.settings()) } });
+    };
+    start().catch((error: unknown) => setProblem(messageOf(error)));
+  }, []);
+  return (
+    <>
+      <Backdrop />
+      {studio ? (
+        <StudioContext value={studio}>
+          <BrowserRouter>
+            <Shell />
+          </BrowserRouter>
+        </StudioContext>
+      ) : problem ? (
+        <Empty title="The Studio couldn't start" action={<Button onClick={() => location.reload()}>Try again</Button>}>
+          {problem}
+        </Empty>
+      ) : (
+        <Loading label="Signing you in" />
+      )}
+      <Toasts />
+    </>
+  );
+}
+
+const Backdrop = () => (
+  <div aria-hidden="true">
+    <div className="sky" />
+    <div
+      className="petal"
+      style={{
+        width: 190,
+        height: 170,
+        left: -70,
+        bottom: 60,
+        background: 'linear-gradient(140deg,#8fd6ff,#3b9bf0)',
+        opacity: 0.28,
+      }}
+    />
+    <div
+      className="petal"
+      style={{
+        width: 150,
+        height: 150,
+        left: 40,
+        bottom: -70,
+        background: 'linear-gradient(140deg,#c9b8ff,#7a5cf0)',
+        opacity: 0.24,
+      }}
+    />
+    <div
+      className="petal"
+      style={{
+        width: 220,
+        height: 190,
+        right: -90,
+        top: 90,
+        background: 'linear-gradient(140deg,#ffd3a8,#ff9a5c)',
+        opacity: 0.2,
+      }}
+    />
+    <div
+      className="petal"
+      style={{
+        width: 170,
+        height: 160,
+        right: 30,
+        bottom: -90,
+        background: 'linear-gradient(140deg,#a8f0c6,#38b776)',
+        opacity: 0.2,
+      }}
+    />
+  </div>
+);
+
+const NAV = [
+  ['/', 'Home'],
+  ['/paths', 'Paths'],
+  ['/systems', 'Systems'],
+  ['/connections', 'Connections'],
+  ['/plugins', 'Plugins'],
+  ['/governance', 'Governance'],
+  ['/purview', 'Purview'],
+] as const;
+
+function Shell() {
+  const { me, config } = useStudio();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const { data } = useQuery('overview', api.overview, 20_000);
+  const { now, shows } = useWorkspace();
+  const all = (data?.connections ?? []).filter((c) => c.state !== 'retired' && shows(c));
+  const waiting = all.reduce((n, c) => n + (c.review.state === 'waiting' ? 1 : 0) + openDecisions(c), 0);
+  const [about, setAbout] = useState(false);
+  /** These have their own way to connect a system. */
+  const hasOwn = ['/connect', '/connections'].includes(pathname) || (pathname === '/' && !now);
+  useEffect(() => {
+    const name =
+      pathname === '/workspaces'
+        ? 'Workspaces'
+        : (NAV.findLast(([to]) => to === '/' || pathname.startsWith(to))?.[1] ?? 'Home');
+    document.title = pathname === '/' ? 'Connector Studio' : `${name} | Connector Studio`;
+  }, [pathname]);
+  return (
+    <div className="app">
+      <header className="bar">
+        <span className="brand">
+          <Link to="/" aria-label="Connector Studio, Home">
+            <img src="/favicon.svg" alt="" width={34} height={34} />
+          </Link>
+          <Switcher />
+        </span>
+        <nav className="nav" aria-label="Main">
+          {NAV.map(([to, label]) => (
+            <NavLink
+              key={to}
+              to={to}
+              end={to === '/'}
+              aria-current={to === '/connections' && pathname === '/connect' ? 'page' : undefined}
+            >
+              {label}
+              {to === '/governance' && waiting ? (
+                <span className="count" aria-label={`${waiting} need a decision`}>
+                  {waiting}
+                </span>
+              ) : null}
+            </NavLink>
+          ))}
+        </nav>
+        <span className="end">
+          {config.mode === 'sample' ? <span className="pill warn">Sample data</span> : null}
+          {!hasOwn && me.rights.includes('build') ? (
+            <Button size="compact" icon={<Add20Regular />} onClick={() => void navigate('/connect')}>
+              Connect
+            </Button>
+          ) : null}
+          <button
+            type="button"
+            className="avatar"
+            aria-label={`${initials(me.name)}, about this app`}
+            title={`${me.name}\n${me.upn}`}
+            onClick={() => setAbout(true)}
+          >
+            {initials(me.name)}
+          </button>
+        </span>
+      </header>
+      <main style={{ display: 'grid', minHeight: 0 }}>
+        <Suspense fallback={<Loading />}>
+          <Routes>
+            <Route path="/" element={<Home />} />
+            <Route path="/systems" element={<Systems />} />
+            <Route path="/systems/:id" element={<DemoPage />} />
+            <Route path="/connect" element={<Connect />} />
+            <Route path="/connections" element={<Connections />} />
+            <Route path="/connections/:id" element={<ConnectionPage />} />
+            <Route path="/plugins" element={<Plugins />} />
+            <Route path="/plugins/:id" element={<PluginPage />} />
+            <Route path="/governance" element={<Governance />} />
+            <Route path="/purview" element={<Purview />} />
+            <Route path="/paths" element={<Paths />} />
+            <Route path="/workspaces" element={<Workspaces />} />
+            <Route path="/gateways" element={<Navigate to="/paths?view=gateways" replace />} />
+            <Route
+              path="*"
+              element={<Empty title="There is nothing here" action={<Link to="/">Go to the start</Link>} />}
+            />
+          </Routes>
+        </Suspense>
+      </main>
+      {about ? <About onClose={() => setAbout(false)} /> : null}
+    </div>
+  );
+}

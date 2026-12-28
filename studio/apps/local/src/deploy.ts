@@ -1,0 +1,507 @@
+import { createHash } from 'node:crypto';
+import { cpSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { type Azure, AzureError, explain } from './azure.ts';
+import { type Choice, REPOSITORY, stableGuid, STUDIO, suffixFor } from './home.ts';
+import { discard, patiently, pause, SetupError } from './shell.ts';
+
+/** Marks the resource group as this Studio's own, so setup never touches a group that holds anything else. */
+export const TAG = 'connector-studio';
+const GROUPS = '2021-04-01';
+const DEPLOYMENTS = '2024-07-01';
+const REGISTRY = '2019-06-01-preview';
+const AI_GATEWAY = '2026-11-01';
+const API_MANAGEMENT = '2024-05-01';
+const METRICS_PUBLISHER = '3913510d-42f4-4e42-8a64-420c390055eb';
+
+const SERVICES = [
+  'Microsoft.App',
+  'Microsoft.ApiManagement',
+  'Microsoft.ContainerRegistry',
+  'Microsoft.DocumentDB',
+  'Microsoft.Insights',
+  'Microsoft.ManagedIdentity',
+  'Microsoft.Monitor',
+  'Microsoft.Network',
+  'Microsoft.OperationalInsights',
+];
+
+export const groupId = (c: Pick<Choice, 'subscriptionId' | 'resourceGroup'>) =>
+  `/subscriptions/${c.subscriptionId}/resourceGroups/${c.resourceGroup}`;
+
+interface Group {
+  name: string;
+  location: string;
+  tags?: Record<string, string>;
+  properties?: { provisioningState: string };
+}
+
+const isGoing = (g: Group) => g.properties?.provisioningState === 'Deleting';
+
+/** Creates the resource group, or checks that an existing one belongs to the Studio. */
+export async function ensureGroup(
+  azure: Azure,
+  choice: Choice,
+  suffix: string,
+  onProgress: (detail: string) => void,
+): Promise<void> {
+  const id = groupId(choice);
+  const read = () => azure.find(azure.arm<Group>('GET', id, undefined, { api: GROUPS }));
+  let found = await read();
+  while (found?.tags?.app === TAG && isGoing(found)) {
+    onProgress('Waiting for Azure to delete the old one');
+    await pause(10_000);
+    found = await read();
+  }
+  if (found) {
+    if (found.tags?.app === TAG) return;
+    const { value } = await azure.arm<{ value: unknown[] }>('GET', `${id}/resources?$top=1`, undefined, {
+      api: GROUPS,
+    });
+    if (value.length) {
+      throw new SetupError(
+        `The resource group ${choice.resourceGroup} already holds other things.`,
+        'Go back and enter a different name.',
+      );
+    }
+  }
+  const body = { location: found?.location ?? choice.region, tags: { ...found?.tags, app: TAG, suffix } };
+  await azure.arm('PUT', id, body, { api: GROUPS });
+}
+
+/** Switches on the Azure services that this subscription hasn't used before. */
+export async function registerServices(
+  azure: Azure,
+  { subscriptionId }: Pick<Choice, 'subscriptionId'>,
+  onProgress: (detail: string) => void,
+): Promise<void> {
+  const at = `/subscriptions/${subscriptionId}/providers`;
+  type Provider = { namespace: string; registrationState: string };
+  const missing = async () => {
+    const all = await azure.all<Provider>(at, GROUPS);
+    const ready = new Set(
+      all.filter((p) => p.registrationState === 'Registered').map((p) => p.namespace.toLowerCase()),
+    );
+    return SERVICES.filter((s) => !ready.has(s.toLowerCase()));
+  };
+  let waiting = await missing();
+  for (const service of waiting) await azure.arm('POST', `${at}/${service}/register`, {}, { api: GROUPS });
+  for (let i = 0; waiting.length; i++) {
+    if (i > 90)
+      throw new SetupError(`Azure is still switching on ${waiting.join(', ')}.`, 'Try again in a few minutes.');
+    onProgress(`Switching on ${waiting[0]?.replace('Microsoft.', '')}`);
+    await pause(8000);
+    waiting = await missing();
+  }
+}
+
+export interface Operation {
+  type: string;
+  name: string;
+  state: string;
+}
+
+/** Compiles a Bicep file and deploys it, reporting each resource as Azure works on it. */
+export async function deploy<T>(
+  azure: Azure,
+  choice: Choice,
+  file: 'base' | 'apps',
+  parameters: Record<string, unknown>,
+  onProgress: (operations: Operation[]) => void,
+): Promise<T> {
+  const template = await azure.cli<object>(
+    ['bicep', 'build', '--file', join(STUDIO, 'infra', `${file}.bicep`), '--stdout'],
+    { timeoutMs: 300_000 },
+  );
+  const id = `${groupId(choice)}/providers/Microsoft.Resources/deployments/studio-${file}`;
+  const wrapped = Object.fromEntries(Object.entries(parameters).map(([k, value]) => [k, { value }]));
+  const properties = { mode: 'Incremental', template, parameters: wrapped };
+  for (;;) {
+    try {
+      await azure.arm('PUT', id, { properties }, { api: DEPLOYMENTS });
+      break;
+    } catch (error) {
+      if (!(error instanceof AzureError && error.code === 'DeploymentActive')) throw error;
+      // An earlier attempt is still running, and Azure takes one at a time. Let it finish, then bring it up to date.
+      await follow(azure, id, onProgress);
+    }
+  }
+  const done = await follow(azure, id, onProgress);
+  if (done.provisioningState !== 'Succeeded') {
+    throw advise(explain(done.error) || 'Azure stopped the deployment.');
+  }
+  return Object.fromEntries(Object.entries(done.outputs ?? {}).map(([k, o]) => [k, o.value])) as T;
+}
+
+interface Deployment {
+  provisioningState: string;
+  error?: unknown;
+  outputs?: Record<string, { value: unknown }>;
+}
+
+/** Watches a deployment until Azure has finished with it, whatever the result. */
+async function follow(azure: Azure, id: string, onProgress: (operations: Operation[]) => void): Promise<Deployment> {
+  type Step = {
+    properties: { provisioningState: string; targetResource?: { resourceType: string; resourceName: string } };
+  };
+  for (;;) {
+    await pause(4000);
+    const now = await azure.arm<{ properties: Deployment }>('GET', id, undefined, { api: DEPLOYMENTS });
+    const steps = await azure.all<Step>(`${id}/operations`, DEPLOYMENTS);
+    onProgress(
+      steps.flatMap(({ properties: p }) =>
+        p.targetResource
+          ? [{ type: p.targetResource.resourceType, name: p.targetResource.resourceName, state: p.provisioningState }]
+          : [],
+      ),
+    );
+    if (['Succeeded', 'Failed', 'Canceled'].includes(now.properties.provisioningState)) return now.properties;
+  }
+}
+
+/** Adds what to do next to the failures that people are likely to meet. */
+function advise(message: string): SetupError {
+  const known: [RegExp, string][] = [
+    [/quota|capacity|not available in (the )?(region|location)|SkuNotAvailable/i, 'Go back and choose another region.'],
+    [/AuthorizationFailed|does not have authorization/i, 'Ask for the Owner role on this subscription.'],
+    [/polic(y|ies)/i, 'A policy blocks this. Go back and choose another region or subscription.'],
+  ];
+  return new SetupError(
+    message,
+    known.find(([pattern]) => pattern.test(message))?.[1] ?? 'Try again. Setup continues where it stopped.',
+  );
+}
+
+export interface Image {
+  repository: string;
+  /** What decides whether the image must be built again. */
+  sources: string[];
+  root: string;
+  dockerfile: string;
+}
+
+export const IMAGES: Record<'studio' | 'demo', Image> = {
+  studio: {
+    repository: 'studio',
+    root: STUDIO,
+    sources: ['package.json', 'package-lock.json', '.npmrc', 'Dockerfile', 'packages', 'apps/api', 'apps/web'],
+    dockerfile: 'Dockerfile',
+  },
+  // Contoso HR and CRM, and the stand-ins for well-known systems.
+  demo: {
+    repository: 'demo-systems',
+    root: join(REPOSITORY, 'demo-systems'),
+    sources: ['pyproject.toml', 'src', 'Dockerfile'],
+    dockerfile: 'Dockerfile',
+  },
+};
+
+const SKIP = new Set(['node_modules', 'dist', '__pycache__', 'test', 'tests']);
+
+/** A tag made from the source files, so an unchanged image is never built twice and a change is never missed. */
+export function imageTag({ root, sources }: Image): string {
+  const hash = createHash('sha256');
+  const add = (path: string) => {
+    const full = join(root, path);
+    if (statSync(full).isDirectory()) {
+      for (const name of readdirSync(full).sort()) if (!SKIP.has(name)) add(`${path}/${name}`);
+    } else {
+      // Git may change line endings, which must not count as a change.
+      hash.update(path).update(readFileSync(full).toString('latin1').replace(/\r\n/g, '\n'), 'latin1');
+    }
+  };
+  for (const source of sources) add(source);
+  return hash.digest('hex').slice(0, 12);
+}
+
+/** Copies only what the image needs, so nothing else on the PC is ever sent. */
+function stage({ root, sources }: Image): string {
+  const folder = mkdtempSync(join(tmpdir(), 'connector-studio-build-'));
+  for (const source of sources) {
+    cpSync(join(root, source), join(folder, source), {
+      recursive: true,
+      filter: (path) => !SKIP.has(basename(path)),
+    });
+  }
+  return folder;
+}
+
+/** Builds an image inside Azure, so the PC needs no Docker. Returns its full name. */
+export async function build(
+  azure: Azure,
+  choice: Choice,
+  registry: string,
+  image: Image,
+  onProgress: (detail: string) => void,
+): Promise<string> {
+  const id = `${groupId(choice)}/providers/Microsoft.ContainerRegistry/registries/${registry}`;
+  const tag = imageTag(image);
+  const name = `${image.repository}:${tag}`;
+  const full = `${registry}.azurecr.io/${name}`;
+
+  await patiently(
+    async () => {
+      type Registry = { properties: { provisioningState: string } };
+      const { properties } = await azure.arm<Registry>('GET', id, undefined, { api: '2023-07-01' });
+      if (properties.provisioningState !== 'Succeeded') throw new Error('The image store is still being created.');
+    },
+    { minutes: 15, onWait: () => onProgress('Waiting for the image store') },
+  );
+
+  type Run = {
+    properties: { runId: string; status: string; outputImages?: { repository?: string; tag?: string }[] };
+  };
+  const runs = await azure.arm<{ value: Run[] }>('GET', `${id}/runs?$top=60`, undefined, { api: REGISTRY });
+  const made = runs.value.some(
+    ({ properties: p }) =>
+      p.status === 'Succeeded' && p.outputImages?.some((o) => o.repository === image.repository && o.tag === tag),
+  );
+  if (made) return full;
+
+  onProgress('Sending the code');
+  const folder = stage(image);
+  const target = ['--registry', registry, '--subscription', choice.subscriptionId, '--image', name];
+  const { err } = await azure
+    .run(['acr', 'build', ...target, '--file', image.dockerfile, '--no-wait', '.'], {
+      cwd: folder,
+      timeoutMs: 600_000,
+    })
+    .finally(() => discard(folder));
+  // The CLI names the build it started only in a notice.
+  const runId = /Queued a build with ID: (\w+)/.exec(err)?.[1];
+  if (!runId) throw new SetupError("Azure didn't say which build it started.", 'Try again.');
+  for (;;) {
+    onProgress('Building in Azure');
+    await pause(6000);
+    const { properties } = await azure.arm<Run>('GET', `${id}/runs/${runId}`, undefined, { api: REGISTRY });
+    if (properties.status === 'Succeeded') return full;
+    if (!['Queued', 'Started', 'Running'].includes(properties.status)) {
+      throw new SetupError(`The build ended as ${properties.status}. ${await buildLog(azure, `${id}/runs/${runId}`)}`);
+    }
+  }
+}
+
+async function buildLog(azure: Azure, run: string): Promise<string> {
+  try {
+    const { logLink } = await azure.arm<{ logLink: string }>('POST', `${run}/listLogSasUrl`, {}, { api: REGISTRY });
+    const log = await (await fetch(logLink, { signal: AbortSignal.timeout(30_000) })).text();
+    return log.trim().split(/\r?\n/).slice(-12).join('\n');
+  } catch {
+    return '';
+  }
+}
+
+export interface CallLogTarget {
+  metrics: string;
+  logs: string;
+  traces: string;
+  rule: string;
+}
+
+/** Where the call log takes records. Azure adds these addresses a few minutes after the resource itself is ready. */
+export function callLog(
+  azure: Azure,
+  insightsId: string,
+  onProgress: (detail: string) => void,
+): Promise<CallLogTarget> {
+  type Insights = {
+    properties: {
+      OTLPMetricsEndpoint?: string;
+      OTLPLogsEndpoint?: string;
+      OTLPTracesEndpoint?: string;
+      DataCollectionRuleResourceId?: string;
+    };
+  };
+  return patiently(
+    async () => {
+      const { properties: p } = await azure.arm<Insights>('GET', insightsId, undefined, { api: '2020-02-02' });
+      if (!p.OTLPTracesEndpoint || !p.DataCollectionRuleResourceId) throw new Error('Azure is preparing the call log.');
+      return {
+        metrics: p.OTLPMetricsEndpoint ?? '',
+        logs: p.OTLPLogsEndpoint ?? '',
+        traces: p.OTLPTracesEndpoint,
+        rule: p.DataCollectionRuleResourceId,
+      };
+    },
+    { minutes: 20, every: 15_000, onWait: () => onProgress('Preparing the call log') },
+  );
+}
+
+/**
+ * Has the gateway send one record per tool call, without its contents, to the logs. The demo systems may add their side
+ * of a call to the same place.
+ */
+export async function connectTelemetry(
+  azure: Azure,
+  target: CallLogTarget,
+  gatewayId: string,
+  writers: string[],
+  onProgress: (detail: string) => void,
+): Promise<void> {
+  const { rule } = target;
+  const role = `/subscriptions/${rule.split('/')[2]}/providers/Microsoft.Authorization/roleDefinitions/${METRICS_PUBLISHER}`;
+  for (const principalId of writers) {
+    const name = stableGuid(`${rule.toLowerCase()}|${principalId}|${METRICS_PUBLISHER}`);
+    await patiently(() =>
+      azure.arm(
+        'PUT',
+        `${rule}/providers/Microsoft.Authorization/roleAssignments/${name}`,
+        { properties: { roleDefinitionId: role, principalId, principalType: 'ServicePrincipal' } },
+        { api: '2022-04-01' },
+      ),
+    );
+  }
+
+  const claim = (value: string, signals: string[]) => ({ source: { kind: 'claims', value }, signals });
+  const everywhere = ['logs', 'traces', 'metrics'];
+  const exporter = `${gatewayId}/workspaces/default/telemetryExporters/appinsights`;
+  const properties = {
+    telemetryExporterType: 'OpenTelemetry',
+    payloadCapture: false,
+    openTelemetry: {
+      metricsEndpoint: { url: target.metrics },
+      logsEndpoint: { url: target.logs },
+      tracesEndpoint: { url: target.traces },
+    },
+    authentication: { managedIdentity: { resource: 'https://monitor.azure.com' } },
+    telemetry: {
+      attributes: [
+        claim('tid', everywhere),
+        claim('oid', everywhere),
+        claim('appid', ['logs', 'traces']),
+        claim('azp', ['logs', 'traces']),
+      ],
+    },
+  };
+  // The new permission takes a little while to reach every part of Azure.
+  await patiently(() => azure.arm('PUT', exporter, { properties }, { api: AI_GATEWAY }), {
+    minutes: 10,
+    every: 15_000,
+    onWait: () => onProgress('Connecting the gateway to the log'),
+  });
+}
+
+export interface Existing {
+  subscriptionId: string;
+  resourceGroup: string;
+  region: string;
+  /** Empty until setup has finished once. */
+  url: string;
+  options: string[];
+  /** True when setup, and not someone before it, let WIQD create connections in Agent 365. */
+  allowedWiqd: boolean;
+}
+
+/** Studios that were set up before, from this PC or any other. Their resource groups say what they are. */
+export async function findStudios(azure: Azure, subscriptionIds: string[]): Promise<Existing[]> {
+  const found = await Promise.all(
+    subscriptionIds.map(async (subscriptionId) => {
+      const filter = encodeURIComponent(`tagName eq 'app' and tagValue eq '${TAG}'`);
+      const at = `/subscriptions/${subscriptionId}/resourcegroups?$filter=${filter}`;
+      const groups = (await azure.all<Group>(at, GROUPS).catch(() => [])).filter((g) => !isGoing(g));
+      return groups.map((g) => ({
+        subscriptionId,
+        resourceGroup: g.name,
+        region: g.location,
+        url: g.tags?.url ?? '',
+        options: g.tags?.options?.split(' ') ?? [],
+        allowedWiqd: g.tags?.wiqd === 'allowed',
+      }));
+    }),
+  );
+  return found.flat();
+}
+
+/** Writes facts about the Studio on its resource group, where any PC can find them. */
+export async function note(azure: Azure, choice: Choice, tags: Record<string, string>): Promise<void> {
+  const at = `${groupId(choice)}/providers/Microsoft.Resources/tags/default`;
+  await azure.arm('PATCH', at, { operation: 'Merge', properties: { tags } }, { api: GROUPS });
+}
+
+/**
+ * Deletes the resource group. Refuses unless setup created it. Azure can take half an hour, so `onAccepted` lets the rest
+ * of the removal go ahead in the meantime.
+ */
+export async function removeGroup(
+  azure: Azure,
+  choice: Choice,
+  onProgress: (detail: string) => void,
+  onAccepted: () => void = () => undefined,
+): Promise<void> {
+  const id = groupId(choice);
+  const read = () => azure.find(azure.arm<Group>('GET', id, undefined, { api: GROUPS }));
+  const group = await read();
+  if (group) {
+    if (group.tags?.app !== TAG) {
+      throw new SetupError(`Setup didn't create ${choice.resourceGroup}, so it won't delete it.`);
+    }
+    if (!isGoing(group)) {
+      // Azure would keep the call log for two weeks, and give it back to a new Studio with the same name.
+      const suffix = suffixFor(choice.subscriptionId, choice.resourceGroup);
+      const log = `${id}/providers/Microsoft.OperationalInsights/workspaces/log-studio-${suffix}?force=true`;
+      await azure.arm('DELETE', log, undefined, { api: '2023-09-01' }).catch(() => undefined);
+      await azure.arm('DELETE', id, undefined, { api: GROUPS });
+    }
+  }
+  onAccepted();
+  // Azure can take a while to let go of a subnet that an app used, and until then it keeps the group.
+  let refusals = 0;
+  for (let found = await read(); found; found = await read()) {
+    if (!isGoing(found)) {
+      if (++refusals > 6) {
+        throw new SetupError(
+          `Azure didn't delete all of ${choice.resourceGroup}.`,
+          'Something in it is still in use. Try again in an hour.',
+        );
+      }
+      onProgress('Something is still in use. Trying again');
+      await pause(60_000 * refusals);
+      await azure.arm('DELETE', id, undefined, { api: GROUPS });
+    }
+    onProgress('Azure is deleting the resource group');
+    await pause(10_000);
+  }
+  await releaseApiManagement(azure, choice, onProgress);
+}
+
+const apiManagementName = (c: Choice) => `apim-studio-${suffixFor(c.subscriptionId, c.resourceGroup)}`;
+export const apiManagementId = (c: Choice) =>
+  `${groupId(c)}/providers/Microsoft.ApiManagement/service/${apiManagementName(c)}`;
+
+export const findApiManagement = (azure: Azure, choice: Choice) =>
+  azure.find(azure.arm<{ id: string }>('GET', apiManagementId(choice), undefined, { api: API_MANAGEMENT }));
+
+export async function removeApiManagement(
+  azure: Azure,
+  choice: Choice,
+  onProgress: (detail: string) => void,
+): Promise<void> {
+  if (await findApiManagement(azure, choice)) {
+    await azure.arm('DELETE', apiManagementId(choice), undefined, { api: API_MANAGEMENT });
+    while (await findApiManagement(azure, choice)) {
+      onProgress('Azure is deleting it');
+      await pause(10_000);
+    }
+  }
+  await releaseApiManagement(azure, choice, onProgress);
+}
+
+/** Azure keeps a deleted API Management instance for two days and refuses a new one with the same name until then. */
+export async function releaseApiManagement(
+  azure: Azure,
+  choice: Choice,
+  onProgress: (detail: string) => void,
+): Promise<void> {
+  const at = `/subscriptions/${choice.subscriptionId}/providers/Microsoft.ApiManagement/deletedservices`;
+  const name = apiManagementName(choice);
+  const kept = async () =>
+    (await azure.all<{ id: string; name: string }>(at, API_MANAGEMENT)).find((s) => s.name === name);
+  const found = await kept();
+  if (!found) return;
+  await azure.arm('DELETE', found.id, undefined, { api: API_MANAGEMENT });
+  while (await kept()) {
+    onProgress('Azure is letting go of its name');
+    await pause(10_000);
+  }
+}

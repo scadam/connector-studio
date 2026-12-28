@@ -1,0 +1,83 @@
+import {
+  ArrowTrendingLines24Regular,
+  BookGlobe24Regular,
+  BranchFork24Regular,
+  BuildingFactory24Regular,
+  Calculator24Regular,
+  Cart24Regular,
+  Code24Regular,
+  DataBarVertical24Regular,
+  Flow24Regular,
+  Headset24Regular,
+  Key16Regular,
+  LockOpen16Regular,
+  Megaphone24Regular,
+  PeopleTeam24Regular,
+  Person16Regular,
+  PersonSettings16Regular,
+  PlugDisconnected16Regular,
+  Prohibited16Regular,
+  ShieldKeyhole24Regular,
+  Signature24Regular,
+  Sparkle24Regular,
+  TaskListSquareLtr24Regular,
+} from '@fluentui/react-icons';
+import { type Need, NEED_TEXT } from '@studio/core';
+import type { CSSProperties } from 'react';
+import { Pill, type Tone } from './ui.tsx';
+
+/** A picture and a hue for each kind of work. The systems' own logos belong to their owners. */
+const AREAS: Record<string, { icon: typeof Cart24Regular; hue: number }> = {
+  'People and HR': { icon: PeopleTeam24Regular, hue: 22 },
+  'Finance and ERP': { icon: Calculator24Regular, hue: 150 },
+  'Sales and marketing': { icon: Megaphone24Regular, hue: 330 },
+  'Service and support': { icon: Headset24Regular, hue: 188 },
+  'Projects and teamwork': { icon: TaskListSquareLtr24Regular, hue: 258 },
+  'Documents and agreements': { icon: Signature24Regular, hue: 42 },
+  'Commerce and logistics': { icon: Cart24Regular, hue: 95 },
+  'Data and analytics': { icon: DataBarVertical24Regular, hue: 210 },
+  'Developer and cloud': { icon: Code24Regular, hue: 232 },
+  'Security and identity': { icon: ShieldKeyhole24Regular, hue: 0 },
+  'Market data': { icon: ArrowTrendingLines24Regular, hue: 170 },
+  'Public information': { icon: BookGlobe24Regular, hue: 200 },
+  Automation: { icon: Flow24Regular, hue: 280 },
+  Industry: { icon: BuildingFactory24Regular, hue: 60 },
+  // What a workspace is about, where that isn't one kind of work.
+  'Every path': { icon: BranchFork24Regular, hue: 215 },
+  'Your own demo': { icon: Sparkle24Regular, hue: 268 },
+};
+
+export function AreaIcon({ area, size = '' }: { area: string; size?: 'big' | '' }) {
+  const { icon: Icon, hue } = AREAS[area] ?? { icon: BookGlobe24Regular, hue: 215 };
+  const px = size ? 26 : 20;
+  return (
+    <span className={`area-icon ${size}`} style={{ '--hue': hue } as CSSProperties} title={area}>
+      <Icon style={{ width: px, height: px }} />
+    </span>
+  );
+}
+
+const NEED: Record<Need, { icon: typeof Key16Regular; tone: Tone }> = {
+  nothing: { icon: LockOpen16Regular, tone: 'ok' },
+  account: { icon: Person16Regular, tone: 'info' },
+  admin: { icon: PersonSettings16Regular, tone: 'warn' },
+  key: { icon: Key16Regular, tone: 'warn' },
+  closed: { icon: Prohibited16Regular, tone: 'stop' },
+  absent: { icon: PlugDisconnected16Regular, tone: '' },
+};
+
+export const needTone = (need: Need): Tone => NEED[need].tone;
+
+export function NeedIcon({ need }: { need: Need }) {
+  const { icon: Icon } = NEED[need];
+  return <Icon style={{ width: 20, height: 20 }} />;
+}
+
+export function NeedPill({ need }: { need: Need }) {
+  const { icon: Icon, tone } = NEED[need];
+  return (
+    <Pill tone={tone} title={NEED_TEXT[need].detail}>
+      <Icon /> {NEED_TEXT[need].label}
+    </Pill>
+  );
+}

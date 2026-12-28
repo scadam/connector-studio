@@ -1,0 +1,191 @@
+import { asideOf } from './facts.ts';
+import {
+  type Access,
+  type ConnectionInput,
+  type DataClass,
+  isInside,
+  isManaged,
+  isOwnGateway,
+  isPublished,
+  isRegistered,
+  type Tool,
+} from './model.ts';
+import { callable } from './tools.ts';
+import { count, listOf, nameParts } from './words.ts';
+
+// A connection in plain words. Every page, the approval and the risk pack take their sentences from here, so they always
+// say the same.
+
+export const CLASS_LABEL: Record<DataClass, string> = {
+  public: 'Public',
+  general: 'General',
+  confidential: 'Confidential',
+  'highly-confidential': 'Highly confidential',
+};
+export const classOf = ({ business }: Pick<ConnectionInput, 'business'>): string =>
+  business.dataClass ? CLASS_LABEL[business.dataClass] : 'Not said yet';
+
+export const ACCESS_LABEL: Record<Access, string> = {
+  read: 'Looks up',
+  write: 'Changes data',
+  destructive: 'Deletes or cancels',
+};
+
+export interface Statement {
+  has: 'yes' | 'partly' | 'no';
+  /** A few words for a table, and a few more below them. */
+  text: string;
+  note: string;
+  /** One or two sentences behind it. */
+  why: string;
+}
+
+/** The approved tools, by what they can do. */
+export function abilitiesOf(tools: Tool[]): { read: Tool[]; write: Tool[]; destructive: Tool[]; text: string } {
+  const on = callable(tools);
+  const by = (access: Tool['access']) => on.filter((t) => t.access === access);
+  const [read, write, destructive] = [by('read'), by('write'), by('destructive')];
+  const parts = [
+    read.length ? `look things up with ${count(read.length, 'tool')}` : '',
+    write.length ? `change data with ${count(write.length, 'tool')}` : '',
+    destructive.length ? `delete or cancel with ${count(destructive.length, 'tool')}` : '',
+  ].filter(Boolean);
+  const text = listOf(parts);
+  return { read, write, destructive, text: text ? `Copilot can ${text}.` : 'No tool is switched on.' };
+}
+
+export const audienceOf = ({ audience }: Pick<ConnectionInput, 'audience'>, maker = 'its maker'): string =>
+  audience.kind === 'me'
+    ? `Only ${maker}`
+    : audience.kind === 'everyone'
+      ? 'Everyone'
+      : audience.groups.map((g) => g.name).join(', ') || 'Nobody yet';
+
+type Watched = Pick<ConnectionInput, 'path' | 'gateway' | 'protection' | 'system'>;
+
+/** Who sees the single calls of a connection, and what can stop one. */
+export function watchOf(c: Watched): { calls: Statement; stops: Statement } {
+  const { path, gateway, protection } = c;
+  const names = "Purview's record of each answer names the tools that Copilot used.";
+  if (isRegistered(c)) {
+    return {
+      calls: {
+        has: 'yes',
+        text: 'Read and recorded',
+        note: "At Microsoft's gateway",
+        why: 'Defender reads what is sent and what comes back. Purview keeps a record of each call.',
+      },
+      stops: {
+        has: 'partly',
+        text: 'Blocked tools',
+        note: 'Content needs a rule',
+        why: 'An administrator can block a tool in the admin center. What a call contains is only recorded, until you add a rule in Defender.',
+      },
+    };
+  }
+  if (isOwnGateway(path) && !isPublished(c)) {
+    return {
+      calls: {
+        has: 'partly',
+        text: 'In your own log',
+        note: 'At your gateway',
+        why: `${names} The single calls are in the log of your gateway only.`,
+      },
+      stops: {
+        has: 'partly',
+        text: 'By your gateway',
+        note: 'With its own rules',
+        why: 'Your gateway stops what you set up there. This Studio can neither see nor change that.',
+      },
+    };
+  }
+  if (!isPublished(c)) {
+    const only = 'You can switch off the whole plugin, but not a single tool or call.';
+    return {
+      calls: {
+        has: 'partly',
+        text: 'Tool names only',
+        note: 'With each answer',
+        why: `${names} ${isManaged(path) ? "For a connection that WIQD made, more isn't proven." : 'Nobody but the supplier sees the single calls.'}`,
+      },
+      stops: { has: 'no', text: 'Nothing', note: 'Only the whole plugin', why: only },
+    };
+  }
+  const refuses = 'Your gateway refuses tools nobody approved, people without access and too many calls.';
+  const blind = `${refuses} It doesn't look at what a call contains.`;
+  if (gateway?.kind === 'api-management') {
+    const missing = 'Azure API Management has no such check. An Azure AI Gateway has.';
+    return {
+      calls: { has: 'no', text: 'Not read', note: 'API Management has no check', why: missing },
+      stops: { has: 'partly', text: 'Unapproved tools', note: 'Never for the content', why: blind },
+    };
+  }
+  const calls = {
+    both: { has: 'yes', text: 'Read and recorded', note: 'Both ways', why: 'What Copilot sends, and what comes back.' },
+    arguments: {
+      has: 'partly',
+      text: 'Only what is sent',
+      note: 'Not what comes back',
+      why: 'What comes back from the system is not read.',
+    },
+    results: {
+      has: 'partly',
+      text: 'Only what comes back',
+      note: 'Not what is sent',
+      why: 'What Copilot sends is not read.',
+    },
+    off: {
+      has: 'no',
+      text: 'Switched off',
+      note: 'Nothing is recorded',
+      why: 'Purview keeps no record of these calls.',
+    },
+  } satisfies Record<ConnectionInput['protection']['purview'], Statement>;
+  const reads = protection.purview !== 'off';
+  return {
+    calls: calls[protection.purview],
+    stops: {
+      has: 'partly',
+      text: 'Unapproved tools',
+      note: reads ? 'Content needs a rule' : 'Never for the content',
+      why: reads ? `${refuses} What a call contains is only recorded, until you add a rule in Defender.` : blind,
+    },
+  };
+}
+
+/**
+ * What a connection's name says in brackets, without the path, for a page that shows the path itself. A gateway of the
+ * customer's can lead to a private system or to a public one, so that stays.
+ */
+export function noteOf(c: Pick<ConnectionInput, 'displayName' | 'path' | 'system'>): string {
+  const { note } = nameParts(c.displayName);
+  const aside = isOwnGateway(c.path) ? '' : asideOf(c.path, isInside(c));
+  return aside && note.endsWith(aside) ? note.slice(0, -aside.length).replace(/,\s*$/, '') : note;
+}
+
+/** Parts of a connection that Microsoft still calls a preview. */
+export function previewsOf(c: Watched): string[] {
+  const reads = isPublished(c) && c.gateway?.kind !== 'api-management' && c.protection.purview !== 'off';
+  return [
+    ...(isManaged(c.path) ? ['this path'] : c.path === 'registered' ? ['what Agent 365 adds'] : []),
+    ...(isInside(c) && isPublished(c) ? ["the gateway's way into your network"] : []),
+    ...(reads ? ['the Purview and Defender checks'] : []),
+  ];
+}
+
+const PARTS: [string, (c: ConnectionInput) => unknown][] = [
+  ['name', (c) => [c.displayName, c.description]],
+  ['system', (c) => [c.system.url, c.system.kind]],
+  ['path', (c) => [c.path, c.gateway?.kind === 'other' ? c.gateway.product : c.gateway?.id, c.system.reachable]],
+  ['sign-in', (c) => [c.signIn.kind, c.signIn.issuer, c.signIn.clientId, c.signIn.tokenEndpoint, c.signIn.scopes]],
+  ['tools', (c) => c.tools.map((t) => [t.name, t.enabled, t.access]).sort()],
+  ['protection', (c) => c.protection],
+  ['people', (c) => [c.audience.kind, c.audience.groups.map((g) => g.id).sort()]],
+  ['business details', (c) => c.business],
+];
+
+/** What somebody edited, such as "tools and people", for the history. */
+export function editedParts(before: ConnectionInput, after: ConnectionInput): string {
+  const parts = PARTS.filter(([, of]) => JSON.stringify(of(before)) !== JSON.stringify(of(after)));
+  return listOf(parts.map(([name]) => name));
+}

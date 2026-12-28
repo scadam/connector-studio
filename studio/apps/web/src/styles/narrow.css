@@ -1,0 +1,455 @@
+/* A tall, narrow window, such as a panel beside other work: still one screen, stacked instead of side by side. */
+@media (min-width: 560px) and (max-width: 1099px) and (min-height: 860px) {
+  :root {
+    --bar: 98px;
+  }
+
+  .bar {
+    flex-wrap: wrap;
+    align-content: space-between;
+    gap: 0 14px;
+    padding: 9px 20px 0;
+  }
+
+  .brand b {
+    font-size: 16px;
+  }
+
+  .bar .end {
+    height: 40px;
+  }
+
+  .nav {
+    order: 3;
+    flex: 1 0 100%;
+    height: 42px;
+    margin: 0;
+  }
+
+  .nav a {
+    flex: 1 1 auto;
+    justify-content: center;
+    padding: 0 6px;
+    font-size: 13.5px;
+  }
+
+  .nav a::after {
+    inset: auto 6px 0;
+  }
+
+  .screen {
+    padding: 16px 20px 20px;
+    gap: 14px;
+  }
+
+  /* Above the row of buttons, which has no gap in the middle here. */
+  .toasts {
+    bottom: 84px;
+  }
+
+  .head {
+    flex-wrap: wrap;
+    gap: 10px 12px;
+  }
+
+  .explained .head {
+    row-gap: 6px;
+  }
+
+  .home-more {
+    flex-wrap: wrap;
+  }
+
+  .head h1 {
+    max-width: 100%;
+    font-size: 26px;
+  }
+
+  .tabs button {
+    padding: 0 12px;
+  }
+
+  /* Six choices leave no room for their counts. */
+  .tabs:has(> :nth-child(6)) .count {
+    display: none;
+  }
+
+  /* Someone who may also approve has four buttons on the last step. */
+  .wizard-foot .btn {
+    padding-inline: 12px;
+  }
+
+  /* Five steps: only the current one shows its name. Screen readers still hear them all. */
+  .steps {
+    gap: 0;
+  }
+
+  .steps button {
+    position: relative;
+    padding: 0 7px;
+  }
+
+  .steps [aria-current] {
+    padding-right: 13px;
+  }
+
+  .steps button:not([aria-current]) span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .split,
+  .split.even,
+  .wide-side {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 0.72fr);
+    gap: 14px;
+  }
+
+  /* The settings here can't be split over pages like the tools above them. */
+  .wide-side {
+    grid-template-rows: minmax(0, 1fr) minmax(0, 0.78fr);
+  }
+
+  .home {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: 20px;
+  }
+
+  .home h1 {
+    font-size: 44px;
+  }
+
+  .home-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .thirds {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1.3fr) minmax(0, 1.1fr) minmax(0, 0.76fr);
+    gap: 12px;
+  }
+
+  .thirds .facts > div {
+    padding-block: 3px;
+  }
+
+  /* Protection says more than the other two. */
+  .overview .thirds {
+    grid-template-rows: minmax(0, 1.74fr) minmax(0, 1.7fr) minmax(0, 0.94fr);
+  }
+
+  .overview .thirds > .card {
+    gap: 6px;
+    padding-block: 14px;
+  }
+
+  .overview .thirds .facts > div {
+    padding-block: 2px;
+  }
+
+  .overview .ticks {
+    gap: 6px;
+  }
+
+  .thirds > :first-child .clip-3 {
+    display: none;
+  }
+
+  .flow.down .stop-point {
+    padding-block: 2px;
+  }
+
+  /* One card below the other, so each has the width for whole sentences. */
+  .paths {
+    grid-template-rows: none;
+    grid-auto-rows: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .paths.fit-2,
+  .paths.fit-3,
+  .paths.fit-4 {
+    grid-template: none;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gateway-row {
+    flex-wrap: wrap;
+  }
+
+  .path-card {
+    gap: 6px;
+    padding: 12px 16px;
+  }
+
+  /* The picture stands beside the title, so the words below keep their room. */
+  .path-card .path-picture,
+  .fit-4 .path-card .path-picture {
+    display: flex;
+    position: absolute;
+    top: 10px;
+    right: 14px;
+    width: 236px;
+    justify-content: flex-end;
+  }
+
+  .path-card > .clip-3 {
+    margin-top: 5px;
+  }
+
+  /* Whole sentences matter more here. */
+  :is(.fit-3, .fit-4) .path-card :is(.meters, .misses) {
+    display: none;
+  }
+
+  /* What each path lets you do: signs only, and the chosen answer in words below. */
+  .purpose-key > .grow {
+    flex: 1 0 100%;
+  }
+
+  .controls-view {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) 316px;
+    gap: 14px;
+  }
+
+  .control-table {
+    --lead: 72px;
+    --across: minmax(0, 2.5fr) repeat(4, minmax(0, 1fr));
+  }
+
+  .control-by .tabs button {
+    padding-inline: 8px;
+    font-size: 12.5px;
+  }
+
+  .control-path {
+    padding-inline: 1px;
+  }
+
+  .control-path > button {
+    flex-direction: column;
+    gap: 5px;
+    font-size: 11.5px;
+    line-height: 14px;
+    text-align: center;
+  }
+
+  .control-path > .kind-picker,
+  .control-path > small,
+  .control-total small {
+    display: none;
+  }
+
+  .control-ask .clip {
+    white-space: normal;
+  }
+
+  .control-cell button {
+    justify-content: center;
+  }
+
+  .control-cell button > .clip {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+
+  .control-total .control-cell {
+    justify-content: center;
+    padding-inline: 0;
+  }
+
+  .control-proof .narrow-only {
+    display: grid;
+  }
+
+  .in-short {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 20px;
+  }
+
+  .copilot-parts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .demo-path .path-picture {
+    display: none;
+  }
+
+  .review,
+  .skills {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 0.32fr) minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  /* A decision needs more room than the list of what else is waiting. */
+  .review:has(.decision) {
+    grid-template-rows: minmax(0, 0.24fr) minmax(0, 1fr);
+  }
+
+  /* The route above, and what passed the chosen stop below. The internet's own line has no room here. */
+  .route {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1.06fr) minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .route.single {
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .route-bar .input:not(.grow) {
+    flex-basis: 150px;
+  }
+
+  .route-map {
+    grid-template:
+      'caller in gateway ask checks' minmax(0, 0.8fr)
+      '. . down . .' 50px
+      'net net net net net' minmax(0, 1fr)
+      'web web web web web' auto
+      / minmax(0, 1fr) 46px minmax(0, 1.1fr) 46px minmax(0, 1fr);
+  }
+
+  .route-map .hop.wall,
+  .route-map .zone.m365 .host,
+  .route-map .zone.azure .host,
+  .route-map .zone.m365 .does,
+  .route-map .zone.azure .does {
+    display: none;
+  }
+
+  .route-map .zone .place > .row {
+    gap: 8px;
+  }
+
+  .route-map .zone.m365 .place > .row,
+  .route-map .zone.azure .place > .row {
+    flex-direction: column;
+    align-items: start;
+    gap: 4px;
+  }
+
+  .route-map .place .tile {
+    width: 28px;
+    height: 28px;
+  }
+
+  /* There is only room for one of the two, and this one matters more. */
+  .route-map .halted .zone-label .grow {
+    display: none;
+  }
+
+  .route-map .place h3 {
+    font-size: 14px;
+    line-height: 18px;
+  }
+
+  .route .host {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+
+  .zone.web,
+  .zone.web .place {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    margin: 0;
+  }
+
+  .zone.web {
+    margin-top: 12px;
+    padding-block: 7px;
+  }
+
+  .effects {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .gateway-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .activity-row {
+    grid-template-columns: 92px minmax(0, 0.8fr) minmax(0, 1fr) minmax(0, 1.4fr);
+  }
+
+  .audit {
+    grid-template-columns: 92px minmax(0, 0.9fr) minmax(0, 1.8fr);
+  }
+
+  /* The kind of record is in the filter above the list, and in the record itself. */
+  .activity-row > :nth-child(5),
+  .audit > :nth-child(3),
+  .audit > :nth-child(5) {
+    display: none;
+  }
+
+  /* What you need: more choices than one line holds. */
+  .systems-filters {
+    flex-wrap: wrap;
+  }
+
+  .systems-filters .tabs {
+    flex-wrap: wrap;
+    border-radius: 22px;
+  }
+
+  .area-pick {
+    flex: 1 1 220px;
+  }
+
+  .system-details {
+    gap: 10px;
+    padding: 14px 18px;
+  }
+
+  /* The longest entry needs this much. */
+  .systems .split {
+    grid-template-rows: minmax(0, 1fr) minmax(0, 0.9fr);
+  }
+
+  /* The system above, and what to ask it below. */
+  .demo-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 0.42fr);
+    gap: 14px;
+  }
+
+  .demo-side {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  /* Every menu moves to the top, which leaves the lists the whole width. */
+  .demo-window:not(.menu-top) {
+    grid-template: 'bar' 46px 'menu' 42px 'page' minmax(0, 1fr) / minmax(0, 1fr);
+  }
+
+  .demo-window:not(.menu-top) .demo-menu {
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    padding: 0 10px;
+    border-right: 0;
+    border-bottom: 1px solid #e3e7ed;
+  }
+
+  .demo-window:not(.menu-top) .demo-menu button {
+    padding-block: 5px;
+  }
+
+  .demo-screen .head .end {
+    margin-left: 0;
+  }
+}

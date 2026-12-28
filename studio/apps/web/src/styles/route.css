@@ -1,0 +1,765 @@
+/* The route of one call, with a numbered stop wherever it can be inspected */
+.route {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(390px, 0.56fr);
+  gap: 18px;
+  min-height: 0;
+}
+
+.route .mono {
+  font-size: 12.5px;
+}
+
+.route-panel {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 14px;
+}
+
+.route-bar .input {
+  min-height: 36px;
+  padding-block: 5px;
+}
+
+.route-bar .input:not(.grow) {
+  flex: 0 1 200px;
+  width: auto;
+  min-width: 0;
+}
+
+.route-bar .btn {
+  min-height: 36px;
+  padding-block: 6px;
+}
+
+.route-map {
+  display: grid;
+  min-height: 0;
+  grid-template:
+    'caller in gateway ask checks' minmax(0, 1fr)
+    '. . down . .' 56px
+    'web wall net net net' minmax(0, 1.12fr)
+    / minmax(0, 1fr) 62px minmax(0, 1.15fr) 62px minmax(0, 1fr);
+}
+
+.route-map.straight {
+  align-content: center;
+  grid-template:
+    'caller in net' minmax(0, 300px)
+    'web web web' auto
+    / minmax(0, 1fr) 96px minmax(0, 1.3fr);
+  row-gap: 18px;
+}
+
+.route-map.managed-route {
+  align-content: center;
+  grid-template:
+    'caller in gateway ask net' minmax(0, 260px)
+    'web web web web web' auto
+    / minmax(0, 1fr) 96px minmax(0, 1fr) 96px minmax(0, 1.15fr);
+  row-gap: 18px;
+}
+
+.route.single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.single .route-panel {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.zone {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+  padding: 10px 14px;
+  border: 1.5px solid transparent;
+  border-radius: 18px;
+}
+
+.zone.m365 {
+  background: #edf6ff;
+  border-color: #c9e2fa;
+}
+
+.zone.azure {
+  background: #f3f0ff;
+  border-color: #dcd4fb;
+}
+
+.zone.own {
+  background: #f4f6f9;
+  border-color: #d5dce6;
+}
+
+.zone.halted {
+  border-color: var(--stop);
+  box-shadow: 0 0 0 1.5px var(--stop);
+}
+
+.zone.ghost {
+  justify-content: center;
+  border: 1.5px dashed #b4bfce;
+}
+
+.zone.ghost .tile {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+
+.zone-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 20px;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.zone-label svg {
+  flex: none;
+}
+
+.zone-label .pill {
+  height: 20px;
+}
+
+.place {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 2px;
+  min-width: 0;
+  margin-block: auto;
+}
+
+.place > .row {
+  margin-bottom: 4px;
+}
+
+.place > * {
+  max-width: 100%;
+}
+
+.place h3 {
+  font-size: 16px;
+}
+
+.place b.mono {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.route .host {
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--body);
+  word-break: break-all;
+}
+
+.place a,
+.zone.web a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* The fence around the private network. Only the gateway's line crosses it. */
+.zone.network {
+  position: relative;
+  padding: 7px 12px 12px;
+}
+
+.zone.locked {
+  border: 6px solid transparent;
+  background:
+    linear-gradient(var(--safe-bg), var(--safe-bg)) padding-box,
+    var(--fence) border-box;
+}
+
+.zone.locked .zone-label {
+  font-size: 13px;
+  color: var(--safe-ink);
+}
+
+/* The parts of Copilot that a call can come from */
+.place .covers {
+  color: var(--muted);
+}
+
+.zone.open {
+  border: 1.5px dashed #b4bfce;
+  background: #f7f9fc;
+}
+
+.zone.network .zone-label b {
+  flex: none;
+  font-weight: 600;
+}
+
+.subnets {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1.12fr);
+  min-height: 0;
+}
+
+.subnet {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 7px 11px 9px;
+  border-radius: 13px;
+  background: #fff;
+  box-shadow: var(--shadow-1);
+}
+
+.locked .subnet {
+  box-shadow: inset 0 0 0 1px #b5e3c8;
+}
+
+.route .range {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--safe-ink);
+}
+
+.zone.web {
+  border: 1.5px dashed #b4bfce;
+  background: #f7f9fc;
+}
+
+/* Lines, and the stops on them */
+.hop {
+  display: grid;
+  align-content: center;
+  gap: 20px;
+  min-width: 0;
+}
+
+.hop.down {
+  position: relative;
+  z-index: 1;
+  align-content: stretch;
+  /* Crosses the fence. */
+  margin-bottom: -12px;
+}
+
+.wire {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  color: var(--navy);
+}
+
+.wire::before {
+  content: '';
+  position: absolute;
+  inset: calc(50% - 1px) 4px auto;
+  height: 2px;
+  background: currentColor;
+}
+
+.wire::after {
+  content: '';
+  position: absolute;
+  top: calc(50% - 5px);
+  right: 2px;
+  border: 5px solid transparent;
+  border-left: 7px solid currentColor;
+  border-right: 0;
+}
+
+.wire.left::after {
+  right: auto;
+  left: 2px;
+  border-left: 0;
+  border-right: 7px solid currentColor;
+}
+
+.wire.down::before {
+  inset: 2px auto 4px calc(50% - 1px);
+  width: 2px;
+  height: auto;
+}
+
+.wire.down::after {
+  inset: auto auto 0 calc(50% - 5px);
+  border: 5px solid transparent;
+  border-top: 7px solid currentColor;
+  border-bottom: 0;
+}
+
+.closed .wire.down,
+.closed .wire.short {
+  color: var(--safe);
+}
+
+.wire-text {
+  position: absolute;
+  top: calc(50% + 17px);
+  white-space: nowrap;
+  font-size: 12.5px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.wire-text small {
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+/* No numbered stop on this line, so its words sit closer. */
+.wire.bare .wire-text {
+  top: calc(50% + 4px);
+}
+
+.down .wire-text {
+  top: auto;
+  left: calc(50% + 24px);
+}
+
+.closed .down .wire-text {
+  color: var(--safe-ink);
+}
+
+.route-map .wire.never,
+.route-map .wire.idle {
+  color: #a5b0c1;
+}
+
+.wire.never::before {
+  background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 9px);
+}
+
+.wire.down.never::before {
+  background: repeating-linear-gradient(180deg, currentColor 0 4px, transparent 4px 9px);
+}
+
+.moving .wire::before {
+  background: repeating-linear-gradient(90deg, currentColor 0 6px, transparent 6px 12px);
+  background-size: 12px 2px;
+  animation: along 0.5s linear infinite;
+}
+
+.moving .wire.left::before {
+  animation-direction: reverse;
+}
+
+.moving .wire.down::before {
+  background: repeating-linear-gradient(180deg, currentColor 0 6px, transparent 6px 12px);
+  background-size: 2px 12px;
+  animation-name: downward;
+}
+
+.inspect {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  background: #fff;
+  color: var(--navy);
+  font: 700 13px/1 var(--display);
+  transition:
+    transform 0.18s var(--ease),
+    box-shadow 0.18s;
+}
+
+.closed .down .inspect {
+  color: var(--safe-ink);
+}
+
+.route-map .never .inspect,
+.route-map .idle .inspect {
+  border-color: #a5b0c1;
+  color: #5d6675;
+}
+
+.inspect:hover {
+  transform: scale(1.14);
+  box-shadow: 0 4px 14px rgb(42 68 111 / 0.3);
+}
+
+.route-map .inspect[aria-pressed='true'] {
+  border-color: var(--navy);
+  background: var(--navy);
+  color: #fff;
+  box-shadow: 0 0 0 5px rgb(42 68 111 / 0.16);
+}
+
+.route-map.closed .down .inspect[aria-pressed='true'] {
+  border-color: var(--safe-ink);
+  background: var(--safe-ink);
+  box-shadow: 0 0 0 5px rgb(12 107 60 / 0.18);
+}
+
+.waiting .inspect::after {
+  content: '';
+  position: absolute;
+  inset: -7px;
+  border: 2.5px solid transparent;
+  border-top-color: var(--link);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+/* The internet's own line: it ends at a private network's fence, and goes straight into anything else. */
+.hop.wall {
+  position: relative;
+  color: #b86e00;
+}
+
+.hop.wall::before {
+  content: '';
+  position: absolute;
+  inset: calc(50% - 1px) 4px auto;
+  height: 2px;
+  background: currentColor;
+}
+
+.hop.wall::after {
+  content: '';
+  position: absolute;
+  top: calc(50% - 5px);
+  right: 2px;
+  border: 5px solid transparent;
+  border-left: 7px solid currentColor;
+  border-right: 0;
+}
+
+.hop.wall.blocked {
+  color: var(--stop);
+}
+
+.hop.wall.blocked::before {
+  right: 10px;
+  background: repeating-linear-gradient(90deg, currentColor 0 5px, transparent 5px 10px);
+}
+
+.hop.wall.blocked::after {
+  display: none;
+}
+
+.hop.wall i {
+  position: absolute;
+  top: calc(50% - 13px);
+  right: -16px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: var(--stop);
+  color: #fff;
+}
+
+/* The route in plain words, with a line from one step to the next */
+.story {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  container: story / size;
+}
+
+.story ol {
+  display: grid;
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+
+.story li {
+  position: relative;
+}
+
+.story li::before,
+.story li::after {
+  content: '';
+  position: absolute;
+  left: 24px;
+  width: 2px;
+  background: #cbd6e6;
+}
+
+.story li::before {
+  inset-block: 0 calc(50% + 20px);
+}
+
+.story li::after {
+  inset-block: calc(50% + 20px) 0;
+}
+
+.story li:first-child::before,
+.story li:last-child::after {
+  display: none;
+}
+
+.told {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 60px;
+  padding: 6px 4px 6px 8px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  text-align: left;
+}
+
+.told:hover {
+  background: var(--tint);
+}
+
+.told b {
+  display: block;
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 20px;
+}
+
+.told .grow small {
+  display: block;
+  color: var(--body);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.told > svg,
+.told-ms {
+  flex: none;
+}
+
+.halted .stop-number {
+  background: var(--stop);
+}
+
+.halted b {
+  color: var(--stop);
+}
+
+.never .stop-number {
+  background: #a5b0c1;
+}
+
+.never b,
+.never .told .grow small {
+  color: #5d6675;
+}
+
+.story-gives {
+  display: grid;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.story-gives h3 {
+  font-size: 14px;
+}
+
+/* A low window keeps the steps. What the path gives is on the overview as well. */
+@container story (max-height: 520px) {
+  .story-hint {
+    display: none;
+  }
+}
+
+@container story (max-height: 470px) {
+  .story:not(.few) .story-gives {
+    display: none;
+  }
+}
+
+/* What passed one stop */
+.inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.inspector > .empty,
+.inspector > .paged {
+  flex: 1;
+}
+
+.inspector > .facts {
+  margin-top: 0;
+}
+
+.inspector .facts dd {
+  overflow-wrap: anywhere;
+}
+
+.rules-applied > div {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  padding: 7px 0;
+}
+
+.rules-applied dt {
+  font: 600 12.5px/18px var(--mono);
+  color: var(--ink);
+}
+
+.rules-applied dd {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.stop-number {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--navy);
+  color: #fff;
+  font: 700 16px/1 var(--display);
+}
+
+.stop-number.private {
+  background: #0c6b3c;
+}
+
+.request-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.request-line > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.request-line > .input {
+  min-height: 32px;
+  padding: 4px 8px;
+  font: 12.5px/20px var(--mono);
+}
+
+.request-line > .mono {
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--tint);
+  color: var(--ink);
+}
+
+.wire-facts > div {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 10px;
+  font-size: 13.5px;
+  line-height: 24px;
+}
+
+.wire-facts dt {
+  color: var(--muted);
+}
+
+.wire-facts .mono {
+  color: var(--ink);
+}
+
+.header-row {
+  display: grid;
+  grid-template-columns: minmax(0, 0.7fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 0 8px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  text-align: left;
+}
+
+.route .header-row {
+  font-size: 12px;
+}
+
+.header-row > :first-child {
+  color: var(--muted);
+}
+
+.header-row:hover,
+.header-row[aria-pressed='true'] {
+  border-radius: 7px;
+  background: var(--tint);
+}
+
+.header-row[aria-pressed='true'] {
+  box-shadow: inset 3px 0 0 var(--navy);
+}
+
+/* The chosen header in full. It keeps its height, so nothing moves while people look around. */
+.header-full {
+  min-height: 61px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.header-full .mono {
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 17px;
+  word-break: break-all;
+}
+
+.inspector > .btn,
+.inspector > a {
+  align-self: start;
+}
+
+/* Back to the whole route, or on to the next stop */
+.stop-foot {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: auto -8px -8px;
+}
+
+.stop-foot > :first-child {
+  margin-right: auto;
+}
+
+/* A short window keeps names and addresses. The rest is one press away, in the inspector. */
+@media (max-height: 699px) {
+  .route-map .does {
+    display: none;
+  }
+
+  .inspector .facts dd {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+
+  .route .host {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+}

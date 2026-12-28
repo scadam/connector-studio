@@ -1,0 +1,39 @@
+{
+  "name": "connector-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "One consistent way to connect Microsoft 365 Copilot and Copilot Cowork to business systems.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24.15.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev -w @studio/api",
+    "dev:web": "npm run dev -w @studio/web",
+    "build": "npm run build -w @studio/web && npm run build -w @studio/api",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "oxlint --deny-warnings --ignore-pattern node_modules --ignore-pattern dist",
+    "format": "prettier --write . --log-level warn",
+    "format:check": "prettier --check . --log-level warn",
+    "test": "vitest run",
+    "test:ui": "node e2e/run.mjs",
+    "catalog": "tsx packages/core/scripts/test-catalog.ts",
+    "check": "npm run lint && npm run format:check && npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@types/node": "24.10.1",
+    "esbuild": "0.28.2",
+    "oxlint": "1.98.0",
+    "playwright-core": "1.66.1",
+    "prettier": "3.10.3",
+    "tsx": "4.23.16",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  }
+}

@@ -1,0 +1,3 @@
+# The start files must keep these line endings on every system, or they don't run.
+*.cmd text eol=crlf
+*.sh text eol=lf

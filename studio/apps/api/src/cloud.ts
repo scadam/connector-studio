@@ -1,0 +1,591 @@
+import {
+  AGENT365_HOST,
+  AI_GATEWAY_API,
+  APIM_API,
+  type AzureGateway,
+  azureGateway,
+  callable,
+  type CallRoute,
+  compileApim,
+  compileToolServer,
+  type Connection,
+  type DemoAnswer,
+  type DemoData,
+  discoverMcp,
+  type Fetch,
+  INNER_TRACE_HEADER,
+  isAgent365,
+  isInside,
+  isPublished,
+  isRegistered,
+  type McpDiscovery,
+  McpClient,
+  McpHttpError,
+  McpRpcError,
+  publishedName,
+  type PublishOptions,
+  type RawTool,
+  readDenial,
+  readRefusal,
+  RESTING,
+  type RouteFacts,
+  type Sent,
+  stripNamespace,
+  systemScope,
+  type Tool,
+  toolServerId,
+  toolServerUrl,
+  TOOLS_USER_ROLE,
+  toTool,
+} from '@studio/core';
+import type { Auth, User } from './auth.ts';
+import { APIM_SCOPE_NAME, type Config } from './config.ts';
+import { Problem } from './problem.ts';
+import { innerTraceId, readApimTrace } from './services/apim-trace.ts';
+import { Arm, ARM_SCOPE, type GatewayServer, type GatewaySummary } from './services/arm.ts';
+import { type AuditPage, type DirectoryItem, Graph, GRAPH_SCOPE, type Label } from './services/graph.ts';
+import { addressesOf, isOnInternet, subnetOf } from './services/network.ts';
+import { type CallLog, type RegistryServer, searchRegistry, Telemetry } from './services/signals.ts';
+import { recorded } from './services/wire.ts';
+import type { CatalogEntry } from './store.ts';
+
+export interface CallOutcome {
+  outcome: 'ok' | 'stopped' | 'failed';
+  /** One sentence a person can act on. */
+  message: string;
+  code: string;
+  text: string;
+  ms: number;
+  /** The request itself, for the person who sent it. It is never stored. */
+  sent: Sent | null;
+  /** The rest of its route, when the gateway can tell right away. Null when it has to come from the log later. */
+  route: CallRoute | null;
+}
+
+/** Every call the Studio makes to the outside world. Sample mode swaps in a version with made-up answers. */
+export interface Cloud {
+  discover(url: string, token: string): Promise<McpDiscovery>;
+  document(url: string): Promise<string>;
+  registry(query: string): Promise<RegistryServer[]>;
+  gateways(user: User): Promise<GatewaySummary[]>;
+  servers(
+    user: User,
+    gatewayId: string,
+  ): Promise<{ gateway: GatewaySummary; servers: GatewayServer[]; connected: boolean }>;
+  publish(user: User, c: Connection, options: Pick<PublishOptions, 'mode' | 'secret' | 'spec'>): Promise<string>;
+  /** Changes a published server in place: pauses or resumes it, or applies a new list of approved tools. */
+  adjust(user: User, c: Connection, change: { paused?: boolean }): Promise<void>;
+  /** Waits until the gateway acts on a change, which takes several seconds. False means that nobody saw it happen. */
+  settled(user: User, c: Connection, expected: 'open' | 'closed'): Promise<boolean>;
+  unpublish(user: User, c: Connection): Promise<void>;
+  /** Reads every tool of a published server without being able to run any. */
+  inspect(user: User, c: Connection): Promise<Tool[]>;
+  /** Reads the tools of a system that is registered in Agent 365, as this person. */
+  registered(user: User, c: { system: { url: string }; signIn: Connection['signIn'] }): Promise<Tool[]>;
+  call(user: User, c: Connection, tool: string, args: Record<string, unknown>): Promise<CallOutcome>;
+  groups(user: User, query: string): Promise<DirectoryItem[]>;
+  people(user: User, query: string): Promise<(DirectoryItem & { upn: string })[]>;
+  memberEmails(user: User, groupIds: string[]): Promise<string[]>;
+  labels(user: User): Promise<Label[]>;
+  packages(user: User): Promise<CatalogEntry[]>;
+  startAudit(user: User, hours: number, person: string): Promise<string>;
+  readAudit(user: User, id: string, next?: string): Promise<AuditPage>;
+  /** Calls through the gateway: the latest ones, and how many there were. */
+  activity(user: User, hours: number): Promise<CallLog>;
+  /** One of those calls, request by request. */
+  route(user: User, trace: string, request: string): Promise<CallRoute>;
+  /** The names, addresses and networks along a connection's route, looked up now. */
+  facts(user: User, c: Connection): Promise<RouteFacts>;
+  /** A demo system's records as this person sees them, after putting everything back if asked. */
+  demoData(id: string, token: string, reset?: boolean): Promise<DemoData>;
+  /** Asks a demo one of its suggested questions, with the call that Copilot would make. */
+  demoAsk(id: string, token: string, question: number): Promise<DemoAnswer>;
+}
+
+const GATEWAY_HOST = /\.(ai\.gateway\.azure\.com|azure-api\.net)$/i;
+/** Where an AI Gateway asks Microsoft Purview and Defender about a call. Its log names this address. */
+const CHECKS_HOST = AGENT365_HOST;
+
+const APIM_PAUSED = `<policies>
+  <inbound>
+    <return-response>
+      <set-status code="403" reason="Paused" />
+      <set-body>AccessBlockedByGateway: an administrator has paused this connection.</set-body>
+    </return-response>
+  </inbound>
+  <backend><base /></backend>
+  <outbound><base /></outbound>
+  <on-error><base /></on-error>
+</policies>`;
+
+/**
+ * Tokens for the gateway must only ever go to a gateway. Every request opens its own connection, because one that is
+ * kept stays with the same instance of the gateway, and the instances take up a change one after another.
+ */
+const gatewayFetch: Fetch = (url, init) => {
+  const target = new URL(url);
+  if (target.protocol !== 'https:' || !GATEWAY_HOST.test(target.hostname)) {
+    throw new Problem(400, 'invalid', "That address isn't an Azure gateway.");
+  }
+  const headers = { ...(init.headers as Record<string, string>), connection: 'close' };
+  return fetch(target, { ...init, headers, redirect: 'error' });
+};
+
+/** Tokens for a system that is registered in Agent 365 only ever go to Microsoft's gateway. */
+const agent365Fetch: Fetch = (url, init) => {
+  if (!isAgent365(String(url))) throw new Problem(400, 'invalid', "That address isn't Microsoft's gateway.");
+  return fetch(url, { ...init, redirect: 'error' });
+};
+
+/** The tool that Microsoft's gateway adds to every system. It names the page where a person connects to it, once. */
+const FIRST_STEP = 'initialize_server';
+const connectPage = (text: string) => /https:\/\/[\w.-]+\.powerapps\.com\/[^\s"'<>\\)]+/.exec(text)?.[0] ?? '';
+const connectFirst = (text: string) =>
+  new Problem(409, 'connect_first', 'Connect to this system once, as yourself. Then try again.', {
+    link: connectPage(text),
+  });
+
+/** Microsoft's own clients that people may point at the same gateway. These IDs are the same in every tenant. */
+const KNOWN_APPS: Record<string, string> = {
+  '04b07795-8ddb-461a-bbee-02f9e1bf7b46': 'Azure CLI',
+  'aebc6443-996d-45c2-90f0-388ff96faa56': 'Visual Studio Code',
+};
+
+/** What a published address offers right now. Nothing runs. */
+async function look(
+  kind: AzureGateway['kind'],
+  url: string,
+  token: string,
+): Promise<{ state: 'open' | 'closed' | 'refused' | 'missing'; tools: RawTool[] }> {
+  const client = new McpClient(url, gatewayFetch, { token, timeoutMs: 8000 });
+  try {
+    // An AI Gateway lists its tools without a greeting, so one request is enough.
+    if (kind === 'ai-gateway') return { state: 'open', tools: await client.listTools() };
+    await client.connect();
+    return { state: 'open', tools: [] };
+  } catch (error) {
+    const words = `${error} ${error instanceof McpRpcError ? JSON.stringify(error.data ?? '') : ''}`;
+    const paused = readDenial({}, words)?.code === 'AccessBlockedByGateway';
+    const refused = error instanceof McpHttpError && (error.status === 401 || error.status === 403);
+    return { state: paused ? 'closed' : refused ? 'refused' : 'missing', tools: [] };
+  }
+}
+
+export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud {
+  const arm = async (user: User) => new Arm(await auth.tokenFor(user, ARM_SCOPE));
+  const graph = async (user: User) => new Graph(await auth.tokenFor(user, GRAPH_SCOPE));
+  const telemetry = new Telemetry(config);
+  const people = new Map<string, string>();
+  const apps: Record<string, string> = {
+    ...KNOWN_APPS,
+    [config.clientId]: 'this Studio',
+    [config.copilotClientId]: 'Copilot',
+    [config.exchangeClientId]: 'your gateway',
+  };
+
+  /** Turns the IDs in a log into names. The log is still useful without them, so a missing permission hides nothing. */
+  async function naming(user: User, ids: string[]) {
+    people.set(user.id, user.name);
+    const unknown = [...new Set(ids)].filter((id) => id && !people.has(id));
+    if (unknown.length) {
+      const found = await graph(user)
+        .then((g) => g.names(unknown))
+        .catch(() => new Map<string, string>());
+      for (const [id, name] of found) people.set(id, name);
+    }
+    return {
+      person: (id: string) => ({ id, name: people.get(id) ?? '' }),
+      app: (id: string) => ({ id, name: (id && apps[id]) || '' }),
+    };
+  }
+
+  /** Someone who isn't allowed to use a registered system yet gets told who can change that. */
+  const registeredToken = (user: User, c: Pick<Connection, 'signIn'>) =>
+    auth.tokenFor(user, systemScope(c.signIn)).catch((error: unknown) => {
+      if (!/AADSTS(65001|650057|500011)/.test(String(error))) throw error;
+      throw new Problem(403, 'consent', 'An administrator has to let this Studio use the system first.');
+    });
+
+  const gatewayToken = (user: User, c: Connection) =>
+    auth.tokenFor(
+      user,
+      c.gateway?.kind === 'api-management'
+        ? `api://${config.apimAudience}/${APIM_SCOPE_NAME}`
+        : 'https://ai.gateway.azure.com/.default',
+    );
+
+  async function putServer(user: User, c: Connection, options: Pick<PublishOptions, 'mode' | 'secret' | 'spec'>) {
+    const gateway = azureGateway(c);
+    if (!gateway) throw new Problem(400, 'invalid', 'Choose a gateway first.');
+    const azure = await arm(user);
+    if (gateway.kind === 'api-management') {
+      const resources = compileApim(c, {
+        serviceId: gateway.id,
+        tenantId: config.tenantId,
+        audience: config.apimAudience,
+        scope: APIM_SCOPE_NAME,
+        ...(options.spec ? { spec: options.spec } : {}),
+      });
+      for (const r of resources) await azure.replace(`${gateway.id}${r.path}`, APIM_API, r.body);
+      return toolServerUrl(c);
+    }
+    const exchange =
+      config.exchangeClientId && config.gatewayIdentityClientId
+        ? { applicationId: config.exchangeClientId, identityClientId: config.gatewayIdentityClientId }
+        : undefined;
+    const body = compileToolServer(c, { ...options, ...(exchange ? { exchange } : {}) });
+    const id = toolServerId(gateway, options.mode);
+    await azure.replace(id, AI_GATEWAY_API, body);
+    const holders =
+      options.mode === 'inspect' || c.audience.kind !== 'groups'
+        ? [{ id: user.id, type: 'User' as const }]
+        : c.audience.groups.map((g) => ({ id: g.id, type: 'Group' as const }));
+    await azure.setRoleHolders(id, TOOLS_USER_ROLE, holders);
+    return toolServerUrl(c, options.mode);
+  }
+
+  /**
+   * Has API Management record the calls that the Studio is about to send, so their whole route can be shown. Someone who
+   * may not ask for that still gets an answer from the tool.
+   */
+  async function tracing(user: User, c: Connection) {
+    const { system } = c;
+    const gateway = azureGateway(c);
+    if (gateway?.kind !== 'api-management') return null;
+    try {
+      const azure = await arm(user);
+      const [outer, inner] = await Promise.all([
+        azure.traceToken(gateway.id, gateway.server),
+        system.kind === 'openapi' ? azure.traceToken(gateway.id, `${gateway.server}-rest`) : '',
+      ]);
+      return {
+        headers: { 'apim-debug-authorization': outer, ...(inner ? { [INNER_TRACE_HEADER]: inner } : {}) },
+        async read({ response, status, ms }: Sent) {
+          const id = response.find((h) => h.name === 'apim-trace-id')?.value;
+          if (!id) return null;
+          const first = await azure.trace(gateway.id, id);
+          const within = innerTraceId(first);
+          const second = within ? await azure.trace(gateway.id, within).catch(() => null) : null;
+          return readApimTrace(first, second, status, ms);
+        },
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  return {
+    discover: (url, token) => discoverMcp(url, safeFetch, token ? { token } : {}),
+
+    async document(url) {
+      const response = await safeFetch(url, {
+        method: 'GET',
+        headers: { accept: 'application/json, application/yaml, text/yaml, */*' },
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!response.ok) throw new Problem(502, 'document', `That address answered HTTP ${response.status}.`);
+      return response.text();
+    },
+
+    registry: (query) => searchRegistry(safeFetch, query),
+    async gateways(user) {
+      const azure = await arm(user);
+      return Promise.all(
+        (await azure.gateways()).map(async (g) => ({
+          ...g,
+          registered: g.governable ? await azure.toolsGatewayConnected(g.id).catch(() => null) : false,
+        })),
+      );
+    },
+
+    async servers(user, id) {
+      const azure = await arm(user);
+      const gateway = await azure.gateway(id);
+      const [servers, connected] = await Promise.all([
+        azure.servers(gateway),
+        azure.toolsGatewayConnected(gateway.id).catch(() => false),
+      ]);
+      return { gateway, servers, connected };
+    },
+
+    publish: putServer,
+
+    async adjust(user, c, { paused }) {
+      const gateway = azureGateway(c);
+      if (!gateway) throw new Problem(400, 'invalid', 'Choose a gateway first.');
+      const azure = await arm(user);
+      if (gateway.kind === 'api-management') {
+        if (paused) {
+          const policy = { properties: { format: 'rawxml', value: APIM_PAUSED } };
+          await azure.replace(`${gateway.id}/apis/${gateway.server}/policies/policy`, APIM_API, policy);
+          return;
+        }
+        const resources = compileApim(c, {
+          serviceId: gateway.id,
+          tenantId: config.tenantId,
+          audience: config.apimAudience,
+          scope: APIM_SCOPE_NAME,
+          spec: '{}',
+        });
+        for (const r of resources.filter((x) => !x.path.endsWith('-rest'))) {
+          await azure.replace(`${gateway.id}${r.path}`, APIM_API, r.body);
+        }
+        return;
+      }
+      const { namespace } = gateway;
+      const properties =
+        paused === undefined
+          ? { allowList: callable(c.tools).map((t) => publishedName(namespace, t.name)) }
+          : { accessState: paused ? 'blocked' : 'active' };
+      await azure.request('PATCH', toolServerId(gateway), AI_GATEWAY_API, { properties }, { 'if-match': '*' });
+    },
+
+    async settled(user, c, expected) {
+      const gateway = azureGateway(c);
+      if (!gateway) return true;
+      const { kind, namespace } = gateway;
+      const url = toolServerUrl(c);
+      const token = await gatewayToken(user, c);
+      const names = (tools: { name: string }[]) =>
+        tools
+          .map((t) => t.name)
+          .sort()
+          .join();
+      const approved = names(callable(c.tools));
+      const seen = async () => {
+        const { state, tools } = await look(kind, url, token);
+        if (expected === 'closed') return state === 'closed';
+        // The old list stays in force for some seconds, so the new one has to be seen, not just an answer.
+        if (state === 'open') return kind !== 'ai-gateway' || names(stripNamespace(namespace, tools)) === approved;
+        // Someone outside the chosen groups is refused, which still proves that the address is there.
+        return state === 'refused' && c.audience.kind === 'groups';
+      };
+      // The gateway runs as several instances that take up a change one after another, over as much as ten seconds. Each
+      // look reaches one of them and counts towards this person's own limit. So the Studio watches with single looks,
+      // and once the change appears, five at a time have to agree twice. At least half of the limit stays free.
+      let left = c.protection.callsPerMinute ? Math.floor(c.protection.callsPerMinute / 2) : 60;
+      const until = Date.now() + 60_000;
+      for (let agreed = 0; left > 0 && Date.now() < until;) {
+        await new Promise((r) => setTimeout(r, agreed ? 2500 : 1000));
+        const looks = agreed ? 5 : 1;
+        left -= looks;
+        const answers = await Promise.all(Array.from({ length: looks }, seen));
+        agreed = answers.every(Boolean) ? agreed + 1 : 0;
+        if (agreed === 3) return true;
+      }
+      return false;
+    },
+
+    async unpublish(user, c) {
+      const gateway = azureGateway(c);
+      if (!gateway) return;
+      const azure = await arm(user);
+      if (gateway.kind === 'api-management') {
+        await azure.remove(`${gateway.id}/apis/${gateway.server}`, APIM_API);
+        const behind = c.system.kind === 'openapi' ? `apis/${gateway.server}-rest` : `backends/${gateway.server}`;
+        await azure.remove(`${gateway.id}/${behind}`, APIM_API);
+        return;
+      }
+      await azure.remove(toolServerId(gateway), AI_GATEWAY_API);
+      await azure.remove(toolServerId(gateway, 'inspect'), AI_GATEWAY_API);
+    },
+
+    async inspect(user, c) {
+      if (c.gateway?.kind !== 'ai-gateway')
+        throw new Problem(400, 'invalid', 'Only an Azure AI Gateway can inspect a system.');
+      const token = await gatewayToken(user, c);
+      const client = new McpClient(toolServerUrl(c, 'inspect'), gatewayFetch, { token });
+      await client.connect();
+      return stripNamespace(c.gateway.namespace, await client.listTools()).map((t) => toTool(t));
+    },
+
+    async registered(user, c) {
+      const token = await registeredToken(user, c);
+      const client = new McpClient(c.system.url, agent365Fetch, { token, timeoutMs: 45_000 });
+      await client.connect();
+      const found = (await client.listTools()).filter((t) => t.name !== FIRST_STEP);
+      // How the gateway answers for a system that it can't reach.
+      if (found.length === 1 && found[0]!.name === 'Error') {
+        throw new Problem(502, 'scan', "Microsoft's gateway couldn't reach this system. Try again in two minutes.");
+      }
+      if (!found.length) throw connectFirst((await client.callTool(FIRST_STEP, {})).text);
+      return found.map((t) => toTool(t));
+    },
+
+    async call(user, c, tool, args) {
+      const throughGateway = isPublished(c) ? azureGateway(c) : null;
+      const known = isRegistered(c);
+      const traced = throughGateway ? await tracing(user, c) : null;
+      const started = Date.now();
+      const wire = recorded(throughGateway ? gatewayFetch : known ? agent365Fetch : safeFetch, traced?.headers);
+      const done = async (o: Omit<CallOutcome, 'ms' | 'sent' | 'route'>): Promise<CallOutcome> => {
+        const ms = Date.now() - started;
+        const sent = await wire.last();
+        const route = (sent && (await traced?.read(sent).catch(() => null))) ?? null;
+        // API Management reports success even when the REST API behind a tool turned the request down.
+        const behind = route?.exchanges.find((x) => x.point === 'system')?.status ?? 0;
+        const hidden = o.outcome === 'ok' && behind >= 400;
+        const failure = {
+          outcome: 'failed' as const,
+          message: `Your gateway let it through. The system answered HTTP ${behind}.`,
+        };
+        return { ...o, ...(hidden ? failure : {}), ms, sent, route };
+      };
+      const url = throughGateway ? toolServerUrl(c) : c.system.url;
+      const name = throughGateway?.kind === 'ai-gateway' ? `${throughGateway.namespace}_${tool}` : tool;
+      try {
+        const client = new McpClient(url, wire.fetch, {
+          ...(throughGateway
+            ? { token: await gatewayToken(user, c) }
+            : known
+              ? { token: await registeredToken(user, c) }
+              : {}),
+          timeoutMs: 45_000,
+        });
+        await client.connect();
+        const result = await client.callTool(name, args);
+        const denial = throughGateway
+          ? readDenial(result.meta, result.isError ? result.text : '')
+          : known && result.isError
+            ? readRefusal(result.text)
+            : null;
+        if (denial) return done({ outcome: 'stopped', message: denial.message, code: denial.code, text: result.text });
+        if (known && result.isError && /not have a connection/i.test(result.text)) throw connectFirst(result.text);
+        return done({
+          outcome: result.isError ? 'failed' : 'ok',
+          message: result.isError ? 'The tool ran and reported a problem.' : 'The tool answered.',
+          code: '',
+          text: (withoutNumber(result.text) || JSON.stringify(result.structured ?? '', null, 2)).slice(0, 20_000),
+        });
+      } catch (error) {
+        if (error instanceof McpRpcError) {
+          const words = `${error.message} ${JSON.stringify(error.data ?? '')}`;
+          const denial = throughGateway ? readDenial({}, words) : null;
+          return done({
+            outcome: denial ? 'stopped' : 'failed',
+            message: denial?.message ?? error.message,
+            code: denial?.code ?? String(error.code),
+            text: '',
+          });
+        }
+        if (error instanceof McpHttpError) {
+          const noAccess =
+            "You don't have access to this connection yet. New access can take a few minutes to start working.";
+          const approved = callable(c.tools).some((t) => t.name === tool);
+          const refusal = {
+            401: noAccess,
+            403: noAccess,
+            // How API Management answers for a tool of a REST API that it doesn't publish.
+            404: throughGateway && !approved && 'This tool is not approved, so the gateway did not run it.',
+            429: throughGateway && 'Too many requests in a minute, so your gateway asks this person to wait.',
+            503: throughGateway?.kind === 'ai-gateway' && RESTING,
+          }[error.status];
+          return done({
+            outcome: refusal ? 'stopped' : 'failed',
+            message: refusal || error.message,
+            code: `HTTP ${error.status}`,
+            text: '',
+          });
+        }
+        throw error;
+      }
+    },
+
+    groups: async (user, query) => (await graph(user)).groups(query),
+    people: async (user, query) => (await graph(user)).people(query),
+    memberEmails: async (user, ids) => (await graph(user)).memberEmails(ids),
+    labels: async (user) => (await graph(user)).labels(),
+    packages: async (user) => (await graph(user)).packages(),
+    startAudit: async (user, hours, person) => (await graph(user)).startAudit(hours, person),
+    readAudit: async (user, id, next) => (await graph(user)).readAudit(id, next),
+    async activity(user, hours) {
+      const { latest, totals } = await telemetry.calls(hours);
+      const name = await naming(
+        user,
+        latest.map((c) => c.person.id),
+      );
+      return {
+        latest: latest.map((c) => ({ ...c, person: name.person(c.person.id), app: name.app(c.app.id) })),
+        totals,
+      };
+    },
+
+    async route(user, trace, request) {
+      const route = await telemetry.route(trace, request);
+      const name = await naming(
+        user,
+        route.exchanges.flatMap((x) => x.caller?.person.id ?? []),
+      );
+      return {
+        ...route,
+        exchanges: route.exchanges.map((x) => ({
+          ...x,
+          caller: x.caller && {
+            ...x.caller,
+            person: name.person(x.caller.person.id),
+            app: name.app(x.caller.app.id),
+          },
+        })),
+      };
+    },
+
+    async facts(user, c) {
+      const through = isPublished(c) ? azureGateway(c) : null;
+      const known = isRegistered(c);
+      const checked = through?.kind === 'ai-gateway' && c.protection.purview !== 'off';
+      // Agent 365 keeps the address of a registered system to itself.
+      const host = !known && URL.canParse(c.system.url) ? new URL(c.system.url).hostname : '';
+      const inside = isInside(c);
+      const [network, gateway, checks, system, onInternet] = await Promise.all([
+        // Someone who can't see the network in Azure still gets the rest.
+        through?.kind === 'ai-gateway'
+          ? arm(user)
+              .then((azure) => azure.network(through.id))
+              .catch(() => null)
+          : null,
+        through ? addressesOf(through.hostname) : known ? addressesOf(AGENT365_HOST) : [],
+        checked ? addressesOf(CHECKS_HOST) : [],
+        host ? addressesOf(host) : [],
+        known ? null : inside ? isOnInternet(host) : true,
+      ]);
+      return {
+        gateway: through
+          ? { host: through.hostname, addresses: gateway }
+          : known
+            ? { host: AGENT365_HOST, addresses: gateway }
+            : null,
+        checks: checked ? { host: CHECKS_HOST, addresses: checks } : null,
+        system: { host, addresses: system, subnet: subnetOf(system[0] ?? '', network?.subnets ?? []) },
+        network: network && { name: network.name, range: network.range, entry: network.entry },
+        onInternet,
+      };
+    },
+
+    demoData: (id, token, reset = false) =>
+      fromDemo<DemoData>(config, token, reset ? 'POST' : 'GET', `${id}/${reset ? 'reset' : 'data'}`),
+    demoAsk: (id, token, question) => fromDemo<DemoAnswer>(config, token, 'POST', `${id}/ask/${question}`),
+  };
+}
+
+/** Microsoft's gateway adds the number of the call to every answer. It says nothing about the answer itself. */
+const withoutNumber = (text: string) => text.replace(/\s*CorrelationId: [^\n]*$/, '');
+
+/** Speaks to the demo systems as the signed-in person. */
+async function fromDemo<T>(config: Config, token: string, method: 'GET' | 'POST', path: string): Promise<T> {
+  if (!config.demoUrl) throw new Problem(409, 'conflict', 'The demo systems are not set up yet.');
+  let response: Response;
+  try {
+    response = await fetch(`${config.demoUrl}/${path}`, {
+      method,
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(25_000),
+    });
+  } catch {
+    throw new Problem(502, 'demo', "The demo system didn't answer. Try again in a moment.");
+  }
+  if (response.status === 401 || response.status === 403) {
+    throw new Problem(403, 'forbidden', 'The demo system refused your sign-in. Reload the page and try again.');
+  }
+  if (!response.ok) throw new Problem(502, 'demo', `The demo system answered HTTP ${response.status}.`);
+  return (await response.json()) as T;
+}

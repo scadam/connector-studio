@@ -1,0 +1,901 @@
+// Walks every screen at common window sizes in a real browser. Fails if anything scrolls, is cut off, overlaps the
+// window edge, logs an error or breaks an accessibility rule.
+// Usage: node e2e/run.mjs [--shots <folder>] [--only <name>] [--size 1280x640]
+import { spawn } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { AxeBuilder } from '@axe-core/playwright';
+import { chromium } from 'playwright-core';
+import { serve } from '../apps/local/src/server.ts';
+import {
+  CONTROLS,
+  controlsOn,
+  exampleOf,
+  GATEWAY_FACTS,
+  GATEWAY_KINDS,
+  isOwnGateway,
+  leftoversOf,
+  PATHS,
+  RECIPES,
+  takeDown,
+} from '../packages/core/src/index.ts';
+import { SETUP_VIEWS } from './setup-views.mjs';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const argument = (name) => {
+  const at = process.argv.indexOf(`--${name}`);
+  return at > 0 ? process.argv[at + 1] : '';
+};
+const shots = argument('shots');
+const only = argument('only');
+/** Tests one window size, such as 1280x640. */
+const size = argument('size');
+const MAIN = '40000000-0000-4000-8000-000000000001';
+const PRIVATE = '40000000-0000-4000-8000-000000000007';
+/** Behind a gateway of another vendor. */
+const OTHER = '40000000-0000-4000-8000-000000000010';
+/** Registered in Agent 365, where an administrator approved it. */
+const KNOWN = '40000000-0000-4000-8000-000000000011';
+const IN_AGENT_365 = encodeURIComponent(
+  'https://agent365.svc.cloud.microsoft/agents/servers/ext_travel/tenants/90000000-0000-4000-8000-000000000001',
+);
+const PLUGIN = '50000000-0000-4000-8000-000000000001';
+/** A workspace that the sample data comes with. */
+const WORKSPACE = '75000000-0000-4000-8000-000000000001';
+/** Longer than any name that setup gives an example. The main connection takes it, so every screen has to find room. */
+const LONG_NAME = 'Contoso HR and CRM (through the gateway)';
+
+/** Window sizes inside the browser: a small laptop, a common laptop, 125% scaling, and a full HD monitor. */
+const SIZES = [
+  [1280, 640],
+  [1366, 660],
+  [1440, 780],
+  [1536, 730],
+  [1920, 950],
+  // A panel beside other work.
+  [629, 1259],
+];
+
+const click = (name) => (page) => page.getByRole('button', { name, exact: false }).first().click();
+/** Opens the first item with this name, on whichever page of its list it is. */
+const turnTo = (name) => async (page) => {
+  const item = page.getByRole('button', { name }).first();
+  await page
+    .getByRole('button', { name: /^(Ran|Stopped|Failed)/ })
+    .first()
+    .waitFor();
+  while (!(await item.count())) await page.getByRole('button', { name: 'Next page' }).click();
+  await item.click();
+};
+/** Looks into one numbered stop on the route of a call. */
+const stopAt = (n) => (page) => page.getByRole('button', { name: `Stop ${n}:` }).click();
+/** Follows the newest call that ended a certain way. */
+const follow = async (page, words) => {
+  const calls = page.getByLabel('Call to follow');
+  const option = calls.locator('option', { hasText: words }).first();
+  await option.waitFor({ state: 'attached' });
+  await calls.selectOption(await option.getAttribute('value'));
+};
+/** Creates a demo from nothing: by somebody who may approve it alone, or who has to ask. */
+const createDemo = (alone, words) => async (page) => {
+  if (!alone) {
+    await page.route('**/api/me', async (route) => {
+      const me = await (await route.fetch()).json();
+      await route.fulfill({ json: { ...me, rights: ['view', 'build'] } });
+    });
+  }
+  await page.evaluate(async () => {
+    const send = async (method, path, body) => {
+      const headers = body ? { 'content-type': 'application/json' } : {};
+      const r = await fetch(`/api${path}`, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });
+      return r.json().catch(() => null);
+    };
+    const made = (await send('GET', '/connections')).filter((c) => c.demo === 'shopify').map((c) => c.id);
+    for (const p of await send('GET', '/plugins')) {
+      if (p.connections.some((id) => made.includes(id))) await send('DELETE', `/plugins/${p.id}`);
+    }
+    for (const id of made) {
+      await send('POST', `/connections/${id}/retire`);
+      await send('DELETE', `/connections/${id}`);
+    }
+  });
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: 'Create it' }).click();
+  await page.getByText(words).waitFor();
+  await page.unroute('**/api/me');
+};
+/** Shows the main connection as if somebody had refused its changed tool. The other window sizes still need it. */
+const afterRefusal = async (page) => {
+  await page.route('**/api/connections', async (route) => {
+    const all = await (await route.fetch()).json();
+    const refuse = (t) => (t.held ? { ...t, held: false, enabled: false, mark: 'refused' } : { ...t, mark: '' });
+    await route.fulfill({
+      json: all.map((c) => (c.id === MAIN ? { ...c, pending: [], tools: c.tools.map(refuse) } : c)),
+    });
+  });
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.getByText('1 tool refused').waitFor();
+  await page.unroute('**/api/connections');
+};
+/** Each ready-made demo as a workspace, and one that uses all the room that the Studio allows. */
+const STORIES = [
+  ...RECIPES,
+  {
+    id: '',
+    name: 'Month end in finance, with both ledgers.',
+    about: 'What people in finance ask in the last week of a month. '.repeat(5).slice(0, 239).trim() + '.',
+    parts: RECIPES[0].parts,
+    asks: Array.from({ length: 8 }, () => ({
+      text: 'Which invoices are still open, who has to approve them, and what happens if nobody does before Friday? '
+        .repeat(3)
+        .slice(0, 299)
+        .trim(),
+      uses: ['s4hana', 'workday', 'servicenow', 'salesforce', 'monday'],
+    })),
+  },
+].map((r, i) => ({ ...r, workspace: `76000000-0000-4000-8000-0000000000${String(i + 1).padStart(2, '0')}` }));
+/** Makes the Studio believe that all of these exist, and as many more as wanted. */
+const withStories =
+  (more = 0) =>
+  async (page) => {
+    await page.route('**/api/overview', async (route) => {
+      const { origin } = new URL(route.request().url());
+      const overview = await (await route.fetch()).json();
+      const demos = await (await page.request.get(`${origin}/api/demos`)).json();
+      const called = (id) => exampleOf(id)?.name ?? demos.find((d) => d.id === id)?.product ?? id;
+      const [first] = overview.workspaces;
+      const own = STORIES.at(-1);
+      const all = [
+        ...STORIES,
+        ...Array.from({ length: more }, (_, i) => ({
+          ...own,
+          workspace: own.workspace.replace(/..$/, String(50 + i)),
+        })),
+      ];
+      const workspaces = all.map(({ workspace, id, name, about, parts, asks }) => ({
+        ...first,
+        id: workspace,
+        name,
+        about,
+        recipe: id,
+        asks: asks.map(({ text, uses }) => ({ text, uses: uses.map(called) })),
+        connections: overview.connections.slice(0, parts.length).map((c) => c.id),
+      }));
+      await route.fulfill({ json: { ...overview, workspaces } });
+    });
+  };
+/** A Studio in which nobody has done anything yet. */
+const withNothing = async (page) => {
+  await page.route('**/api/overview', async (route) => {
+    const overview = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...overview, connections: [], plugins: [], workspaces: [] } });
+  });
+};
+/** The Studio's API, for what a screen needs beforehand. */
+const clientOf = (page) => ({
+  call: async (method, path, data) => {
+    const answer = await page.request.fetch(new URL(`/api${path}`, page.url()).href, { method, data });
+    if (!answer.ok()) throw new Error(await answer.text());
+    return answer.status() === 204 ? undefined : answer.json();
+  },
+  pause: (ms) => page.waitForTimeout(ms),
+});
+/** Starts a ready-made demo, and stops half way because the next screen loads the page again. */
+const beginDemo = async (page) => {
+  const client = clientOf(page);
+  const overview = await client.call('GET', '/overview');
+  const old = overview.workspaces.find((w) => w.recipe === 'customer-call');
+  if (old) await takeDown(client, old, leftoversOf(old, overview));
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: 'Create it' }).click();
+  await page.locator('.tasks .done').first().waitFor();
+};
+/** Carries on with it until everything is there. */
+const finishDemo = async (page) => {
+  await page.getByRole('button', { name: 'Add what is missing' }).click();
+  await page.getByText('is ready').first().waitFor({ timeout: 90_000 });
+};
+/** Opens the list of further actions for one workspace, and picks one of them. */
+const onWorkspace = (name, action) => async (page) => {
+  await page.getByRole('button', { name: `More for ${name}` }).click();
+  if (action) await page.getByRole('button', { name: action }).click();
+};
+/** Fills in a workspace of somebody's own, with a system that is there and one that isn't. */
+const ownWorkspace = async (page) => {
+  await click('New workspace')(page);
+  await page.getByLabel('Name', { exact: true }).fill('Month end in finance');
+  await page.getByLabel('What it shows').fill('What people in finance ask in the last week of a month.');
+  await page.getByLabel('What to ask Copilot').fill('What is waiting for my approval?\nWhy is this order late?');
+  for (const system of ['Expenses', 'NetSuite']) {
+    await page.getByLabel('Find one').fill(system);
+    await page.getByRole('checkbox', { name: system }).click();
+  }
+  await page.getByLabel('Find one').fill('');
+};
+/** The answer with the most to say, on each path and with each kind of gateway. */
+const ANSWERS = PATHS.flatMap((path, i) => {
+  const kinds = GATEWAY_KINDS.filter((k) => path === 'gateway' || GATEWAY_FACTS[k].registers);
+  return (isOwnGateway(path) ? kinds : ['']).map((kind) => {
+    const said = controlsOn(path, kind || undefined);
+    const words = ({ id }) => said[id].note.length + (said[id].seen ?? '').length;
+    const [{ id }] = CONTROLS.toSorted((a, b) => words(b) - words(a));
+    return {
+      name: `paths-answer-${i + 1}${kind ? `-${kind}` : ''}`,
+      path: `/paths?on=${path}&ask=${id}${kind ? `&${path}=${kind}` : ''}`,
+    };
+  });
+});
+/** Walks through the table with the arrow keys. */
+const walk = async (page) => {
+  await page.locator('.control-head button[aria-pressed]').first().focus();
+  for (const key of ['ArrowDown', 'ArrowDown', 'ArrowRight', 'ArrowRight', 'ArrowDown']) {
+    await page.keyboard.press(key);
+    await page.waitForTimeout(60);
+  }
+  await page.waitForFunction(() =>
+    document.activeElement?.matches('.control-row.on .registered [aria-pressed="true"]'),
+  );
+};
+const SCREENS = [
+  { name: 'home', path: '/' },
+  { name: 'about', path: '/', act: click('About this app') },
+  { name: 'home-parts', path: '/', act: click('One plugin works in all four') },
+  { name: 'home-empty', path: '/', before: withNothing, act: (p) => p.getByText('Create the standard demo').waitFor() },
+  // Workspaces: each story, the list, what a ready-made one needs, and how it comes together.
+  ...STORIES.map(({ id, workspace }) => ({
+    name: `home-story-${id || 'long'}`,
+    path: `/?workspace=${workspace}`,
+    before: withStories(),
+    act: (p) => p.getByRole('heading', { name: 'Ask Copilot' }).waitFor(),
+  })),
+  { name: 'home-story-own', path: `/?workspace=${WORKSPACE}` },
+  { name: 'switcher', path: '/', act: click('Choose a workspace') },
+  { name: 'switcher-many', path: '/workspaces', before: withStories(5), act: click('Choose a workspace') },
+  { name: 'workspaces', path: '/workspaces' },
+  { name: 'workspaces-many', path: '/workspaces', before: withStories(9) },
+  { name: 'workspaces-empty', path: '/workspaces', before: withNothing },
+  { name: 'workspaces-menu', path: '/workspaces', act: onWorkspace('Employee services') },
+  ...RECIPES.map(({ id }) => ({
+    name: `workspace-plan-${id}`,
+    path: `/workspaces?create=${id}`,
+    act: (p) => p.getByRole('dialog').getByRole('listitem').first().waitFor(),
+  })),
+  { name: 'workspace-begins', path: '/workspaces?create=customer-call', act: beginDemo },
+  { name: 'workspace-ready', path: '/workspaces?create=customer-call', act: finishDemo },
+  { name: 'workspace-again', path: '/workspaces', act: onWorkspace('Before the customer call', /Start the story/) },
+  {
+    name: 'workspace-remove',
+    path: '/workspaces',
+    act: async (p) => (
+      await onWorkspace('Before the customer call', 'Remove it')(p),
+      await p.getByRole('switch', { name: 'Also remove what was made for it' }).click()
+    ),
+  },
+  { name: 'workspace-new', path: '/workspaces', act: ownWorkspace },
+  {
+    name: 'workspace-new-plan',
+    path: '/workspaces',
+    act: async (p) => (
+      await ownWorkspace(p),
+      await p.getByRole('button', { name: 'Next', exact: true }).click(),
+      await p.getByText('You have it').waitFor()
+    ),
+  },
+  { name: 'workspace-change', path: '/workspaces', act: onWorkspace('Employee services', 'Change it') },
+  {
+    name: 'workspace-change-plugins',
+    path: '/workspaces',
+    act: async (p) => (
+      await onWorkspace('Employee services', 'Change it')(p),
+      await p.getByRole('tab', { name: /Plugins/ }).click()
+    ),
+  },
+  ...['connections', 'plugins', 'governance', 'purview', 'paths'].map((page) => ({
+    name: `within-${page}`,
+    path: `/${page}?workspace=${WORKSPACE}`,
+    act: (p) => p.locator('.switcher-button', { hasText: 'Employee services' }).waitFor(),
+  })),
+  { name: 'home-over', path: '/', act: (p) => p.getByRole('link', { name: /Microsoft's gateway/ }).hover() },
+  {
+    name: 'paths',
+    path: '/',
+    act: async (p) => (await p.getByText('What each lets you do').click(), await p.getByText('In short').waitFor()),
+  },
+  { name: 'paths-by-product', path: '/paths?by=product' },
+  { name: 'paths-keys', path: '/paths', act: walk },
+  ...PATHS.map((path, i) => ({ name: `paths-about-${i + 1}`, path: `/paths?on=${path}` })),
+  ...ANSWERS,
+  {
+    name: 'home-guess',
+    path: '/',
+    act: async (p) => (
+      await p.getByLabel('Server address or system name').fill('workdya'),
+      await p
+        .getByRole('button', { name: /^Workday/ })
+        .first()
+        .waitFor()
+    ),
+  },
+  {
+    name: 'home-search',
+    path: '/',
+    act: async (p) => (
+      await p.getByLabel('Server address or system name').fill('north'),
+      await p.getByText('Northwind Stock').waitFor()
+    ),
+  },
+  {
+    name: 'home-known',
+    path: '/',
+    act: async (p) => (
+      await p.getByLabel('Server address or system name').fill('sap'),
+      await p.getByText('SAP Ariba').first().waitFor()
+    ),
+  },
+  { name: 'import', path: '/', act: click('Import a list') },
+  { name: 'systems-mcp', path: '/systems' },
+  { name: 'systems-api', path: '/systems?view=api' },
+  { name: 'systems-blanks', path: '/systems?q=snowflake', act: click('Connect it') },
+  { name: 'systems-none', path: '/systems?q=nothing-like-it', act: (p) => p.getByText('Nothing matches').waitFor() },
+  { name: 'systems-guess', path: '/systems?q=saphana', act: (p) => p.getByText('Did you mean one of these').waitFor() },
+  { name: 'systems-demos', path: '/systems?view=demos', act: (p) => p.getByText("What's in it").waitFor() },
+  { name: 'demo-list', path: '/systems/monday', act: (p) => p.locator('.demo-row').first().waitFor() },
+  {
+    name: 'demo-board',
+    path: '/systems/monday',
+    act: async (p) => (await click('Customer onboarding')(p), await p.getByText('City Power').first().waitFor()),
+  },
+  {
+    name: 'demo-record',
+    path: '/systems/monday',
+    act: async (p) => (await p.locator('.demo-open').first().click(), await p.locator('.demo-fact').first().waitFor()),
+  },
+  {
+    name: 'demo-asked',
+    path: '/systems/s4hana',
+    act: async (p) => {
+      // Another window size may have asked already.
+      const again = p.getByRole('button', { name: 'Start again' });
+      if (await again.count()) {
+        await again.click();
+        await p.locator('.dialog .foot').getByRole('button', { name: 'Start again' }).click();
+      }
+      await p
+        .getByRole('button', { name: /Release the purchase order/ })
+        .first()
+        .click();
+      await p.getByText('Released 4500001287').first().waitFor();
+      await p.locator('.demo-row.touched').first().waitFor();
+    },
+  },
+  {
+    name: 'demo-answer',
+    path: '/systems/s4hana',
+    act: async (p) => (
+      await p
+        .getByRole('button', { name: /When can we ship the Desk Dock/ })
+        .first()
+        .click(),
+      await p.locator('.answer-line').first().waitFor()
+    ),
+  },
+  { name: 'demo-real', path: '/systems/workday', act: click('What is real?') },
+  {
+    name: 'demo-create-inside',
+    path: '/systems/workday?create',
+    act: async (p) => (
+      await p.getByRole('radio', { name: /Microsoft's gateway/ }).click(),
+      await p.getByText('Keep the Start-Studio window open').waitFor()
+    ),
+  },
+  {
+    name: 'demo-create-hidden',
+    path: '/systems/workday?create',
+    act: (p) => p.getByText('Keep the demo off the internet').first().click(),
+  },
+  { name: 'demo-create', path: '/systems/workday?create', act: (p) => p.getByText('How should Copilot').waitFor() },
+  {
+    name: 'demo-ready',
+    path: '/systems/shopify?create',
+    act: createDemo(true, 'Shopify is ready'),
+  },
+  // Leaves a second connection waiting, so the approval page has a list to show.
+  {
+    name: 'demo-sent',
+    path: '/systems/shopify?create',
+    act: createDemo(false, 'Shopify waits for approval'),
+  },
+  { name: 'connect-1-empty', path: '/connect' },
+  {
+    name: 'connect-1-found',
+    path: '/connect?url=https%3A%2F%2Fhr-crm.contoso.com%2Fmcp',
+    act: (p) => p.getByText('needs a sign-in before').first().waitFor(),
+  },
+  {
+    name: 'connect-1-missing',
+    path: '/connect?url=https%3A%2F%2Fhr-crm.contoso.com%2Fmcp',
+    act: async (p) => (
+      await p.getByText('needs a sign-in before').first().waitFor(),
+      await click('Continue')(p),
+      await p.getByText('how sensitive its data is first').waitFor(),
+      await p.getByRole('radio', { name: 'Confidential', exact: true }).click(),
+      await click('Continue')(p),
+      await p.getByRole('radiogroup', { name: 'Path' }).waitFor()
+    ),
+  },
+  {
+    name: 'connect-1-private',
+    path: '/connect?url=https%3A%2F%2Fdesk.internal.contoso.com%2Fmcp',
+    act: (p) => p.getByText("can't be found on the internet").first().waitFor(),
+  },
+  {
+    name: 'connect-1-registered',
+    path: `/connect?url=${IN_AGENT_365}`,
+    act: (p) => p.getByText('Registered in Agent 365, with').first().waitFor(),
+  },
+  { name: 'connect-2-path', path: `/connect?id=${MAIN}&step=path` },
+  { name: 'connect-2-path-other', path: `/connect?id=${OTHER}&step=path` },
+  { name: 'connect-2-path-known', path: `/connect?id=${KNOWN}&step=path` },
+  { name: 'connect-2-path-public', path: '/connect?id=40000000-0000-4000-8000-000000000002&step=path' },
+  { name: 'connect-2-path-private', path: `/connect?id=${PRIVATE}&step=path` },
+  { name: 'connect-2-path-rest', path: '/connect?id=40000000-0000-4000-8000-000000000003&step=path' },
+  { name: 'connect-3-access', path: `/connect?id=${MAIN}&step=access` },
+  { name: 'connect-3-access-other', path: `/connect?id=${OTHER}&step=access` },
+  { name: 'connect-3-access-known', path: `/connect?id=${KNOWN}&step=access` },
+  { name: 'connect-4-tools', path: `/connect?id=${MAIN}&step=tools` },
+  { name: 'connect-4-tools-other', path: `/connect?id=${OTHER}&step=tools` },
+  { name: 'connect-4-tools-known', path: `/connect?id=${KNOWN}&step=tools` },
+  { name: 'connect-5-review', path: `/connect?id=${MAIN}&step=review` },
+  { name: 'connect-5-data', path: `/connect?id=${MAIN}&step=review`, act: click('Where its data is') },
+  { name: 'connect-5-review-other', path: `/connect?id=${OTHER}&step=review` },
+  { name: 'connect-5-review-known', path: `/connect?id=${KNOWN}&step=review` },
+  { name: 'connect-5-problems', path: '/connect?id=40000000-0000-4000-8000-000000000006&step=review' },
+  { name: 'connections', path: '/connections' },
+  { name: 'connection-overview', path: `/connections/${MAIN}` },
+  { name: 'connection-private', path: `/connections/${PRIVATE}` },
+  { name: 'connection-other', path: `/connections/${OTHER}` },
+  { name: 'connection-other-tools', path: `/connections/${OTHER}?view=tools` },
+  { name: 'connection-known', path: `/connections/${KNOWN}` },
+  {
+    name: 'route-private',
+    path: `/connections/${PRIVATE}?view=route`,
+    act: (p) => p.locator('.told-ms').first().waitFor(),
+  },
+  {
+    name: 'route-private-1',
+    path: `/connections/${PRIVATE}?view=route`,
+    act: async (p) => (await stopAt(1)(p), await p.getByText('To see those, send a call').waitFor()),
+  },
+  {
+    name: 'route-private-2',
+    path: `/connections/${PRIVATE}?view=route`,
+    act: async (p) => (await stopAt(2)(p), await p.getByText('Your gateway asks Microsoft').waitFor()),
+  },
+  {
+    name: 'route-private-3',
+    path: `/connections/${PRIVATE}?view=route`,
+    act: async (p) => (
+      await p.getByRole('button', { name: 'Your gateway asks' }).last().click(),
+      await p.getByText('x-forwarded-for').first().waitFor()
+    ),
+  },
+  {
+    name: 'route-private-5',
+    path: `/connections/${PRIVATE}?view=route`,
+    act: async (p) => (await stopAt(5)(p), await p.getByText('Answer from').waitFor()),
+  },
+  {
+    name: 'route-sent',
+    path: `/connections/${PRIVATE}?view=route`,
+    act: async (p) => (await click('Send a call')(p), await p.locator('.told .spin').first().waitFor()),
+  },
+  {
+    name: 'route-sent-1',
+    path: `/connections/${PRIVATE}?view=route`,
+    act: async (p) => (
+      await click('Send a call')(p),
+      await p.locator('.told .spin').first().waitFor(),
+      await stopAt(1)(p),
+      await p.getByText('exactly as it left').waitFor()
+    ),
+  },
+  {
+    name: 'route-sent-answer',
+    path: `/connections/${PRIVATE}?view=route`,
+    act: async (p) => (
+      await click('Send a call')(p),
+      await p.locator('.told .spin').first().waitFor(),
+      await stopAt(5)(p),
+      await p.getByRole('radio', { name: 'Content' }).click(),
+      await p.waitForFunction(() => !document.querySelector('.wire.waiting'))
+    ),
+  },
+  { name: 'route-gateway', path: `/connections/${MAIN}?view=route`, act: stopAt(3) },
+  {
+    name: 'route-stopped-by-checks',
+    path: `/connections/${MAIN}?view=route`,
+    act: async (p) => (await follow(p, 'Create case'), await p.getByText('Purview and Defender say no').waitFor()),
+  },
+  {
+    name: 'route-stopped-by-gateway',
+    path: `/connections/${PRIVATE}?view=route`,
+    act: async (p) => (
+      await follow(p, 'Export accounts'),
+      await p.getByText('Your gateway says no').waitFor(),
+      await stopAt(1)(p)
+    ),
+  },
+  { name: 'route-direct', path: '/connections/40000000-0000-4000-8000-000000000002?view=route' },
+  {
+    name: 'route-direct-sent',
+    path: '/connections/40000000-0000-4000-8000-000000000002?view=route',
+    act: async (p) => (
+      await click('Send a call')(p),
+      await p.getByText('This Studio asks').waitFor(),
+      await stopAt(1)(p),
+      await p.getByText('exactly as it left').waitFor()
+    ),
+  },
+  { name: 'route-rest', path: '/connections/40000000-0000-4000-8000-000000000003?view=route' },
+  {
+    name: 'route-api-management',
+    path: '/connections/40000000-0000-4000-8000-000000000008?view=route',
+    act: async (p) => (
+      await click('Send a call')(p),
+      await p.getByText('This Studio asks').waitFor(),
+      await stopAt(1)(p),
+      await p.getByText('exactly as it left').waitFor(),
+      await p.getByRole('radio', { name: 'Arrived' }).click()
+    ),
+  },
+  {
+    name: 'route-api-management-rules',
+    path: '/connections/40000000-0000-4000-8000-000000000008?view=route',
+    act: async (p) => (
+      await click('Send a call')(p),
+      await p.getByText('This Studio asks').waitFor(),
+      await stopAt(1)(p),
+      await p.getByText('exactly as it left').waitFor(),
+      await p.getByRole('radio', { name: 'Rules' }).click()
+    ),
+  },
+  { name: 'route-draft', path: '/connections/40000000-0000-4000-8000-000000000004?view=route' },
+  { name: 'route-managed', path: '/connections/40000000-0000-4000-8000-000000000005?view=route' },
+  { name: 'route-other', path: `/connections/${OTHER}?view=route` },
+  { name: 'route-known', path: `/connections/${KNOWN}?view=route` },
+  { name: 'connection-tools', path: `/connections/${MAIN}?view=tools` },
+  {
+    name: 'connection-test',
+    path: `/connections/${MAIN}?view=test`,
+    act: async (p) => (await click('Run')(p), await p.getByText('The tool answered').waitFor()),
+  },
+  { name: 'connection-test-details', path: '/connections/40000000-0000-4000-8000-000000000003?view=test' },
+  {
+    name: 'connection-test-route',
+    path: `/connections/${MAIN}?view=test`,
+    act: async (p) => (
+      await click('Run')(p),
+      await p.getByRole('link', { name: 'See its route' }).click(),
+      await p.getByText('This Studio asks').waitFor()
+    ),
+  },
+  { name: 'connection-history', path: `/connections/${MAIN}?view=history` },
+  { name: 'plugins', path: '/plugins' },
+  { name: 'plugin-about', path: `/plugins/${PLUGIN}?view=about` },
+  { name: 'plugin-connections', path: `/plugins/${PLUGIN}?view=connections` },
+  { name: 'plugin-skills', path: `/plugins/${PLUGIN}?view=skills` },
+  { name: 'plugin-deploy', path: `/plugins/${PLUGIN}?view=deploy` },
+  { name: 'governance-overview', path: '/governance' },
+  { name: 'governance-approvals', path: '/governance?view=approvals' },
+  { name: 'governance-send-back', path: '/governance?view=approvals', act: click('Send back') },
+  { name: 'governance-refused', path: '/governance', act: afterRefusal },
+  { name: 'governance-changes', path: '/governance?view=changes' },
+  { name: 'governance-new-tools', path: '/governance?view=changes', act: click('1 new tool') },
+  { name: 'governance-rules', path: '/governance?view=rules' },
+  { name: 'governance-activity', path: '/governance?view=activity' },
+  {
+    name: 'purview-overview',
+    path: '/purview',
+    act: (p) => p.getByText('stopped:').first().waitFor({ state: 'attached' }),
+  },
+  { name: 'purview-features', path: '/purview?view=features' },
+  {
+    name: 'purview-checks',
+    path: '/purview?view=checks&try=unapproved',
+    act: async (p) => (await click('Send it')(p), await p.getByText('not approved').first().waitFor()),
+  },
+  {
+    name: 'purview-journey',
+    path: '/purview?view=checks',
+    act: turnTo(/^Ran/),
+  },
+  {
+    name: 'purview-journey-stopped',
+    path: '/purview?view=checks',
+    act: turnTo(/^Stopped/),
+  },
+  {
+    name: 'purview-other-system',
+    path: '/purview?view=checks',
+    act: async (p) => (
+      await p.getByRole('radio', { name: /A made-up password/ }).click(),
+      await p.getByText('so this one goes to').waitFor()
+    ),
+  },
+  { name: 'purview-what-stops', path: '/purview?view=checks', act: click('What stops a call?') },
+  {
+    name: 'purview-audit',
+    path: '/purview?view=audit',
+    act: async (p) => (
+      await click('Search the audit log')(p),
+      await p.getByText('List my expenses on Expenses').waitFor()
+    ),
+  },
+  {
+    name: 'purview-audit-record',
+    path: '/purview?view=audit',
+    act: async (p) => (
+      await click('Search the audit log')(p),
+      await p.getByRole('radio', { name: 'Tool calls' }).click(),
+      await p.getByText(`List my cases on ${LONG_NAME}`).click(),
+      await p.getByText('Everything that Purview kept').waitFor()
+    ),
+  },
+  // The address that this page had before.
+  { name: 'gateways', path: '/gateways', act: (p) => p.getByText('can block single tools').waitFor() },
+  // The setup page, drawn from made-up states.
+  ...Object.keys(SETUP_VIEWS).map((name) => ({ name, setup: name })),
+  { name: 'setup-3-changes', setup: 'setup-3-choose', act: click('What changes in my tenant') },
+  { name: 'setup-5-confirm', setup: 'setup-5-ready', act: click('Remove everything') },
+];
+
+/** Runs in the page. Reports scrolling, clipping and anything that leaves the window. */
+function inspect() {
+  const problems = [];
+  const page = document.scrollingElement;
+  const { innerWidth: w, innerHeight: h } = window;
+  if (page.scrollHeight > h + 1 || page.scrollWidth > w + 1) {
+    problems.push(`the page scrolls: ${page.scrollWidth}x${page.scrollHeight} in ${w}x${h}`);
+  }
+  const label = (el) => {
+    const cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/).slice(0, 2).join('.') : '';
+    return `${el.tagName.toLowerCase()}${cls ? `.${cls}` : ''} "${(el.textContent ?? '').trim().slice(0, 40)}"`;
+  };
+  const shortened = (el) =>
+    el.closest('.clip, .clip-2, .clip-3, .clip-4, .clip-6, .map-system, .answer, .code, svg, select, textarea');
+  /** Part of a line that ends in "…" when it is too long. The line itself is measured instead. */
+  const inLine = (el) => el.parentElement.closest('.clip');
+  for (const el of document.querySelectorAll('#root *')) {
+    const style = getComputedStyle(el);
+    if (style.visibility === 'hidden' || style.display === 'none' || el.closest('[aria-hidden="true"], .sr')) continue;
+    if (inLine(el)) continue;
+    // Text for screen readers only.
+    if (style.clipPath.startsWith('inset(50%')) continue;
+    const scrolls = /(auto|scroll)/.test(style.overflowY + style.overflowX);
+    if (
+      scrolls &&
+      (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1) &&
+      !el.matches('textarea, .code')
+    ) {
+      problems.push(`scrolls inside: ${label(el)}`);
+    }
+    const box = el.getBoundingClientRect();
+    if (box.width < 1 || box.height < 1) continue;
+    if (box.right > w + 1 || box.bottom > h + 1 || box.left < -1 || box.top < -1) {
+      if (!el.closest('.petal, svg'))
+        problems.push(`outside the window: ${label(el)} at ${Math.round(box.right)}x${Math.round(box.bottom)}`);
+    }
+    if (
+      style.overflowY === 'hidden' &&
+      !shortened(el) &&
+      el.scrollHeight > el.clientHeight + 2 &&
+      !el.matches('button, .window')
+    ) {
+      problems.push(`cut off by ${el.scrollHeight - el.clientHeight}px: ${label(el)}`);
+    }
+    if (el.matches('.window') && el.scrollHeight > el.clientHeight + 8) {
+      problems.push(`list cut off by ${el.scrollHeight - el.clientHeight}px: ${label(el)}`);
+    }
+    // Shortened text must end on a whole line, never halfway through one.
+    if (el.matches('.clip-2, .clip-3, .clip-4, .clip-6')) {
+      const line = parseFloat(style.lineHeight);
+      const part = (el.clientHeight + 0.5) % line;
+      if (line && part > 2) problems.push(`line cut in half: ${label(el)}`);
+    }
+  }
+  // Children taller or wider than the card that holds them.
+  for (const card of document.querySelectorAll(
+    '.card, .glass, .path-card, .item, .panel, .finding, .dialog, .line, .option, .piece, .cards > section',
+  )) {
+    const outer = card.getBoundingClientRect();
+    // A dialog floats above the page, also when a card opened it.
+    const floats = (el) => el.closest('.veil') !== card.closest('.veil');
+    for (const el of card.querySelectorAll('*')) {
+      if (
+        inLine(el) ||
+        floats(el) ||
+        el.closest('.sr, .sheet, .found, svg, [aria-hidden="true"]') ||
+        getComputedStyle(el).position === 'fixed'
+      )
+        continue;
+      const inner = el.getBoundingClientRect();
+      if (inner.width < 1 || inner.height < 1) continue;
+      if (inner.bottom > outer.bottom + 1 || inner.right > outer.right + 1) {
+        problems.push(
+          `spills out of ${label(card)}: ${label(el)} by ${Math.round(Math.max(inner.bottom - outer.bottom, inner.right - outer.right))}px`,
+        );
+        break;
+      }
+    }
+  }
+  // Neighbours that sit on top of each other.
+  for (const parent of document.querySelectorAll('#root *')) {
+    if (parent.closest('svg, .sr, .found, [aria-hidden="true"]')) continue;
+    const boxes = [...parent.children]
+      .filter((el) => /static|relative/.test(getComputedStyle(el).position) && !el.matches('.petal, .sr, .window'))
+      .map((el) => ({ el, box: el.getBoundingClientRect() }))
+      .filter(({ box }) => box.width >= 1 && box.height >= 1);
+    for (let i = 1; i < boxes.length; i++) {
+      const [a, b] = [boxes[i - 1], boxes[i]];
+      const down = Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top);
+      const across = Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left);
+      // Lines of wrapped text share a box, so only blocks are compared.
+      if (
+        down > 2 &&
+        across > 2 &&
+        getComputedStyle(a.el).display !== 'inline' &&
+        getComputedStyle(b.el).display !== 'inline'
+      ) {
+        problems.push(`overlap of ${Math.round(Math.min(down, across))}px: ${label(a.el)} and ${label(b.el)}`);
+      }
+    }
+  }
+  // The map places its parts itself, so they are compared with each other as well.
+  const parts = [...document.querySelectorAll('.map-hub, .map-system, .map-head, .map-empty, .map-copilot')];
+  parts.forEach((a, i) => {
+    for (const b of parts.slice(i + 1)) {
+      const [x, y] = [a.getBoundingClientRect(), b.getBoundingClientRect()];
+      const down = Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top);
+      const across = Math.min(x.right, y.right) - Math.max(x.left, y.left);
+      if (down > 1 && across > 1) problems.push(`overlap on the map: ${label(a)} and ${label(b)}`);
+    }
+  });
+  // Buttons and words side by side that are wider than their column.
+  for (const row of document.querySelectorAll('#root .row, #root .uses')) {
+    // The number of a path sticks out of its sign on purpose.
+    const over = row.scrollWidth - row.clientWidth - (row.querySelector('.tile-number') ? 4 : 0);
+    if (over > 1 && getComputedStyle(row).overflowX === 'visible')
+      problems.push(`too wide by ${over}px: ${label(row)}`);
+  }
+  // Lines that a browser leaves out: a gradient measured against a line that has no height or no width of its own.
+  for (const line of document.querySelectorAll('#root svg [stroke^="url(#"]')) {
+    const gradient = document.getElementById(line.getAttribute('stroke').slice(5, -1));
+    const { width, height } = line.getBBox();
+    const own = gradient?.getAttribute('gradientUnits') !== 'userSpaceOnUse';
+    if (!gradient || (own && (width < 0.01 || height < 0.01)))
+      problems.push(`line not drawn: ${line.id || line.tagName}`);
+  }
+  // Contents that no longer fit the space they were given, and words cut off at the side.
+  for (const el of document.querySelectorAll('.flow, .step-grid, .stack, .fill, .step, .thirds, .review-body, .form')) {
+    const outer = el.getBoundingClientRect();
+    for (const child of el.children) {
+      const inner = child.getBoundingClientRect();
+      if (inner.height < 1 || /absolute|fixed/.test(getComputedStyle(child).position)) continue;
+      const over = Math.max(outer.top - inner.top, inner.bottom - outer.bottom);
+      if (over > 2) {
+        problems.push(`no room in ${label(el)}: ${label(child)} by ${Math.round(over)}px`);
+        break;
+      }
+    }
+  }
+  for (const el of document.querySelectorAll('.flow h3, .piece b, .tile + span b, .stat-text > *, .switcher-button')) {
+    if (!el.matches('.clip') && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline') {
+      problems.push(`word cut off: ${label(el)}`);
+    }
+  }
+  return [...new Set(problems)].slice(0, 8);
+}
+
+/** A Studio with sample data. Each window size has its own, so none of them sees what another one did. */
+async function studio(port) {
+  const server = spawn(process.execPath, ['apps/api/dist/server.mjs'], {
+    cwd: root,
+    env: { ...process.env, STUDIO_MODE: 'sample', PORT: String(port), WEB_ROOT: join(root, 'apps/web/dist') },
+    stdio: ['ignore', 'ignore', 'inherit'],
+  });
+  const base = `http://127.0.0.1:${port}`;
+  const answers = () =>
+    fetch(`${base}/healthz`).then(
+      (r) => r.ok,
+      () => false,
+    );
+  for (let i = 0; !(await answers()); i++) {
+    if (i > 80) throw new Error('The Studio did not start.');
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  const main = `${base}/api/connections/${MAIN}`;
+  const renamed = await fetch(main, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ...(await (await fetch(main)).json()), displayName: LONG_NAME }),
+  });
+  if (!renamed.ok) throw new Error(`The main connection could not be renamed: ${await renamed.text()}`);
+  return { base, stop: () => server.kill() };
+}
+
+/** Goes through all screens in one window size. Returns how many of them have problems. */
+async function walkThrough(browser, [width, height], port) {
+  const { base, stop } = await studio(port);
+  const setup = { view: {}, snapshot: () => setup.view };
+  const setupPage = await serve(setup, 0);
+  const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  const errors = [];
+  let failed = 0;
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(`${m.text()} ${m.location().url.replace(base, '')}`));
+  for (const screen of SCREENS) {
+    if (only && !screen.name.includes(only)) continue;
+    errors.length = 0;
+    let problems = [];
+    try {
+      await screen.before?.(page);
+      if (screen.setup) {
+        setup.view = SETUP_VIEWS[screen.setup];
+        // Leaving first makes the browser load the page again, because only the part after # differs.
+        await page.goto('about:blank');
+        await page.goto(`http://127.0.0.1:${setupPage.port}/#${setupPage.secret}`, { waitUntil: 'networkidle' });
+      } else {
+        await page.goto(`${base}${screen.path}`, { waitUntil: 'networkidle' });
+      }
+      await page.locator('.app').waitFor();
+      await screen.act?.(page);
+      await page.waitForTimeout(250);
+      // On a busy PC, a short animation can still be on its way.
+      await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))));
+      problems = await page.evaluate(inspect);
+      if (width === 1440) {
+        const { violations } = await new AxeBuilder({ page })
+          .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+          .analyze();
+        problems.push(
+          ...violations.map(
+            (v) =>
+              `accessibility: ${v.id} on ${v.nodes
+                .slice(0, 2)
+                .map((n) => n.target.join(' '))
+                .join('; ')}`,
+          ),
+        );
+      }
+    } catch (error) {
+      problems = [`could not be tested: ${error.message.split('\n')[0]}`];
+    }
+    problems.push(...errors.map((e) => `error: ${e.slice(0, 160)}`));
+    if (shots) await page.screenshot({ path: join(shots, `${screen.name}-${width}x${height}.png`) });
+    if (problems.length) {
+      failed++;
+      console.log(`\n✗ ${screen.name} at ${width}x${height}\n  ${problems.join('\n  ')}`);
+    }
+    // The next screen starts without a workspace, and with the real answers.
+    await page.evaluate(() => localStorage.removeItem('studio.workspace')).catch(() => undefined);
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  }
+  await context.close();
+  stop();
+  return failed;
+}
+
+try {
+  if (shots) mkdirSync(shots, { recursive: true });
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'msedge' });
+  const sizes = SIZES.filter(([w, h]) => !size || size === `${w}x${h}`);
+  const failed = (await Promise.all(sizes.map((s, i) => walkThrough(browser, s, 8792 + i)))).reduce((a, b) => a + b, 0);
+  await browser.close();
+  console.log(failed ? `\n${failed} screens have problems.` : '\nAll screens fit at every size.');
+  process.exit(failed ? 1 : 0);
+} catch (error) {
+  console.error(error);
+  process.exit(1);
+}

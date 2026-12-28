@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Account pipeline</title>
+<style>
+/*__BASE_CSS__*/
+.account { display: block; font-size: 12px; color: var(--fg-muted); }
+</style>
+</head>
+<body>
+<main>
+  <div class="row">
+    <h1 id="title">Pipeline</h1>
+    <div class="actions">
+      <button id="refresh" type="button" disabled>Refresh</button>
+      <button id="expand" type="button" hidden>Full screen</button>
+    </div>
+  </div>
+  <p id="status" class="muted" role="status">Waiting for pipeline data…</p>
+
+  <section id="content" hidden>
+    <p id="totals" class="muted"></p>
+    <table>
+      <thead>
+        <tr><th>Opportunity</th><th>Stage</th><th class="num">Amount</th><th>Close</th><th class="num">Prob.</th></tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p id="refreshed" class="muted"></p>
+  </section>
+</main>
+<script>
+/*__BRIDGE__*/
+</script>
+<script>
+(function () {
+  "use strict";
+
+  var $ = function (id) {
+    return document.getElementById(id);
+  };
+  var state = { account: null };
+
+  function locale() {
+    return ContosoApp.hostContext().locale || navigator.language || "en-US";
+  }
+
+  function money(value, currency) {
+    try {
+      return new Intl.NumberFormat(locale(), { style: "currency", currency: currency || "USD", maximumFractionDigits: 0 }).format(value);
+    } catch (error) {
+      return String(value);
+    }
+  }
+
+  function day(value) {
+    try {
+      return new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeZone: "UTC" }).format(new Date(value + "T00:00:00Z"));
+    } catch (error) {
+      return value;
+    }
+  }
+
+  function cell(row, text, className) {
+    var td = document.createElement("td");
+    td.textContent = text;
+    if (className) {
+      td.className = className;
+    }
+    row.appendChild(td);
+    return td;
+  }
+
+  function render(data) {
+    var totals = data.totals || {};
+    state.account = data.account ? data.account.id : null;
+    $("title").textContent = data.account ? data.account.name + " pipeline" : "Pipeline across all accounts";
+    $("totals").textContent =
+      totals.count + " open opportunities · " + money(totals.amount, totals.currency) +
+      " total · " + money(totals.weighted_amount, totals.currency) + " weighted";
+
+    var body = $("rows");
+    body.textContent = "";
+    (data.opportunities || []).forEach(function (opp) {
+      var row = document.createElement("tr");
+      var name = cell(row, opp.name);
+      if (!data.account) {
+        var account = document.createElement("span");
+        account.className = "account";
+        account.textContent = opp.account_name;
+        name.appendChild(account);
+      }
+      var stage = cell(row, "");
+      var chip = document.createElement("span");
+      chip.className = "chip";
+      chip.textContent = opp.stage;
+      stage.appendChild(chip);
+      cell(row, money(opp.amount, opp.currency), "num");
+      cell(row, day(opp.close_date));
+      cell(row, opp.probability + "%", "num");
+      body.appendChild(row);
+    });
+
+    $("refreshed").textContent = data.refreshed_at
+      ? "Refreshed " + new Date(data.refreshed_at).toLocaleTimeString(locale()) + " (refresh #" + data.refresh_count + ")"
+      : "";
+    $("status").hidden = true;
+    $("content").hidden = false;
+    $("refresh").disabled = false;
+  }
+
+  $("refresh").addEventListener("click", function () {
+    $("refresh").disabled = true;
+    var args = state.account ? { account: state.account } : {};
+    ContosoApp.callTool("refresh_pipeline", args).then(function (result) {
+      if (result && result.isError) {
+        $("refreshed").textContent = ContosoApp.toolError(result);
+        return;
+      }
+      var data = ContosoApp.toolData(result);
+      if (data) {
+        render(data);
+      }
+    }).catch(function (error) {
+      $("refreshed").textContent = error.message;
+    }).then(function () {
+      $("refresh").disabled = false;
+    });
+  });
+
+  function syncDisplayMode() {
+    var context = ContosoApp.hostContext();
+    var modes = context.availableDisplayModes || [];
+    $("expand").hidden = modes.indexOf("fullscreen") === -1;
+    $("expand").textContent = context.displayMode === "fullscreen" ? "Exit full screen" : "Full screen";
+  }
+
+  $("expand").addEventListener("click", function () {
+    var target = ContosoApp.hostContext().displayMode === "fullscreen" ? "inline" : "fullscreen";
+    ContosoApp.requestDisplayMode(target).then(function (result) {
+      ContosoApp.hostContext().displayMode = (result && result.mode) || target;
+      syncDisplayMode();
+    }).catch(function () {});
+  });
+
+  ContosoApp.onHostContext(syncDisplayMode);
+  ContosoApp.on("ui/notifications/tool-input", function () {});
+  ContosoApp.on("ui/notifications/tool-result", function (result) {
+    if (result && result.isError) {
+      $("status").textContent = ContosoApp.toolError(result);
+      return;
+    }
+    var data = ContosoApp.toolData(result);
+    if (data) {
+      render(data);
+    }
+  });
+  ContosoApp.init({ name: "contoso-account-pipeline", version: "0.1.0" }).catch(function (error) {
+    $("status").textContent = "Could not reach the host: " + error.message;
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,64 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Azure prices",
+    "version": "1.0.0",
+    "description": "Public retail prices for Azure services. This API needs no sign-in."
+  },
+  "servers": [{ "url": "https://prices.azure.com/api/retail" }],
+  "paths": {
+    "/prices": {
+      "get": {
+        "operationId": "search_prices",
+        "summary": "Search Azure prices",
+        "description": "Finds public retail prices for Azure services. Returns the price per unit, the unit, the region and the product. Use it for questions such as what a service costs in a region. Always filter by service and region, because the answer holds every match, up to 1,000.",
+        "parameters": [
+          {
+            "name": "$filter",
+            "in": "query",
+            "required": true,
+            "description": "What to look for. Combine conditions with and. Values are case-sensitive. Example: serviceName eq 'Azure Container Apps' and armRegionName eq 'eastus2' and priceType eq 'Consumption'",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "currencyCode",
+            "in": "query",
+            "description": "Currency of the prices, such as USD, EUR or GBP.",
+            "schema": { "type": "string", "default": "USD" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching prices.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "Count": { "type": "integer" },
+                    "Items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "serviceName": { "type": "string" },
+                          "productName": { "type": "string" },
+                          "skuName": { "type": "string" },
+                          "meterName": { "type": "string" },
+                          "armRegionName": { "type": "string" },
+                          "currencyCode": { "type": "string" },
+                          "retailPrice": { "type": "number" },
+                          "unitOfMeasure": { "type": "string" }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

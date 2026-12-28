@@ -1,0 +1,869 @@
+import {
+  ArrowSync20Regular,
+  Delete20Regular,
+  DocumentArrowDown20Regular,
+  Edit20Regular,
+  Flash20Regular,
+  History20Regular,
+  Pause20Regular,
+  Play20Regular,
+  PuzzlePiece20Regular,
+  SearchInfo20Regular,
+  Shield20Regular,
+} from '@fluentui/react-icons';
+import {
+  ACCESS_LABEL,
+  approvalStatus,
+  audienceOf,
+  azureGateway,
+  callable,
+  calledByCopilot,
+  classOf,
+  type Connection,
+  type Control,
+  type ControlId,
+  controlsOf,
+  describeFlow,
+  endsSoon,
+  type Has,
+  isManaged,
+  isOwnGateway,
+  isPublished,
+  isReady,
+  isRegistered,
+  newTools,
+  onlyCowork,
+  PATH_FACTS,
+  pointsOf,
+  type Tool,
+  toolTitle,
+  unguarded,
+  workspacesOf,
+} from '@studio/core';
+import { useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Compare, inputsOf } from '../components/compare.tsx';
+import { answersFor, Mark, Meters } from '../components/controls.tsx';
+import { Flow } from '../components/flow.tsx';
+import {
+  Button,
+  Dialog,
+  Empty,
+  Field,
+  LevelIcon,
+  Loading,
+  Menu,
+  Name,
+  Note,
+  Paged,
+  PathTile,
+  Pill,
+  Standing,
+  StatusPill,
+  Tabs,
+} from '../components/ui.tsx';
+import { api, type CallOutcome, type Etag, openFile, readAgain } from '../lib/api.ts';
+import { ago, count, day, tally, time } from '../lib/format.ts';
+import { setQuery, useAction, useQuery } from '../lib/query.ts';
+import { useStudio } from '../lib/studio.ts';
+import { useWorkspace } from '../lib/workspace.ts';
+import { ToolRow } from './connect-steps.tsx';
+import { SecretDialog } from './connect.tsx';
+import { RouteView } from './route.tsx';
+
+/** Connections that WIQD makes, and that Microsoft runs from then on. */
+const isMade = (c: Connection) => isManaged(c.path) && !isRegistered(c);
+
+type View = 'overview' | 'route' | 'tools' | 'test' | 'history';
+
+/** What each view is for, in one line under the title. */
+const purposeOf = (view: View, c: Connection): string =>
+  ({
+    overview: 'What Copilot reaches here, who the system sees, and what protects it.',
+    route: PATH_FACTS[c.path].line,
+    tools: `A tool is one thing that the system can do. ${
+      isPublished(c)
+        ? 'Copilot sees only the ones that are switched on here.'
+        : isRegistered(c)
+          ? 'Copilot sees every one that no administrator blocked.'
+          : 'On this path, Copilot sees all of them.'
+    }`,
+    test: 'Make sure that it works before people use it.',
+    history: 'Everything that happened to this connection, and who did it.',
+  })[view];
+
+export function ConnectionPage() {
+  const { id = '' } = useParams();
+  const [params, setParams] = useSearchParams();
+  const view = (params.get('view') as View | null) ?? 'overview';
+  const query = useQuery(`connection-${id}`, () => api.connection(id), 15_000);
+  const c = query.data;
+  if (query.error && !c) {
+    return (
+      <div className="screen">
+        <span />
+        <Empty title={query.error.message} action={<Link to="/connections">See all connections</Link>} />
+      </div>
+    );
+  }
+  if (!c) return <Loading />;
+  const { status, warning } = PATH_FACTS[c.path];
+  return (
+    <div className="screen explained">
+      <header className="head">
+        <div className="row">
+          <PathTile path={c.path} />
+          <h1 className="clip" title={c.displayName}>
+            <Name of={c.displayName} />
+          </h1>
+          <Standing connection={c} />
+        </div>
+        <Tabs
+          label="View"
+          value={view}
+          onChange={(v) => setParams(v === 'overview' ? {} : { view: v }, { replace: true })}
+          options={[
+            { id: 'overview', label: 'Overview' },
+            { id: 'route', label: 'Route' },
+            { id: 'tools', label: 'Tools', count: c.pending.length + newTools(c).length },
+            { id: 'test', label: 'Test' },
+            { id: 'history', label: 'History' },
+          ]}
+        />
+        <Actions c={c} />
+        <p className="purpose muted">
+          {purposeOf(view, c)}{' '}
+          {status === 'released' ? null : (
+            <span title={warning}>
+              <StatusPill status={status} />
+            </span>
+          )}
+        </p>
+      </header>
+      {view === 'overview' ? <Overview c={c} /> : null}
+      {view === 'route' ? <RouteView key={c.id} c={c} /> : null}
+      {view === 'tools' ? <Tools c={c} /> : null}
+      {view === 'test' ? <Test key={c.id} c={c} /> : null}
+      {view === 'history' ? <History c={c} /> : null}
+    </div>
+  );
+}
+
+function Actions({ c }: { c: Etag<Connection> }) {
+  const { me } = useStudio();
+  const navigate = useNavigate();
+  const [asking, setAsking] = useState(false);
+  const [confirm, setConfirm] = useState<'retire' | 'delete' | null>(null);
+  const keep = (next: Etag<Connection>) => {
+    setQuery(`connection-${c.id}`, next, 'overview', 'connections');
+    return next;
+  };
+  /** The Studio's newest finding about the connection, such as whether the gateway has acted on a change yet. */
+  const finding = (n: Connection) => `${n.evidence[0]?.title.replace(/\.$/, '') ?? 'Done'}.`;
+  const [act, busy] = useAction(
+    async (action: 'submit' | 'pause' | 'resume' | 'retire') => keep(await api.act(c.id, action)),
+    (n) => (n.state === 'retired' ? 'Retired.' : finding(n)),
+  );
+  const [publish, publishing] = useAction(
+    async (secret: string) => {
+      const next = keep(await api.publish(c.id, secret));
+      setAsking(false);
+      return next;
+    },
+    (n) => (n.state === 'live' && !isMade(n) ? finding(n) : 'WIQD is creating it in Agent 365.'),
+  );
+  const [remove] = useAction(async () => {
+    await api.deleteConnection(c.id);
+    setQuery(`connection-${c.id}`, undefined, 'overview', 'connections');
+    void navigate('/connections');
+  }, 'Deleted.');
+
+  const build = me.rights.includes('build');
+  const approved = approvalStatus(c) === 'valid';
+  const stale = c.state === 'live' && c.deployed && approved && c.approval?.hash !== c.deployed.hash;
+  // WIQD can't renew the sign-in of a connection that Microsoft runs, so it makes the connection again.
+  const ending = c.state === 'live' && isMade(c) && endsSoon(c);
+  const through = isPublished(c);
+  const needsSecret = through && ['api-key', 'oauth', 'oauth-dynamic'].includes(c.signIn.kind);
+  const main = !build ? null : c.state === 'retired' ? null : c.review.state === 'waiting' ? (
+    me.rights.includes('approve') && <Button onClick={() => void navigate(`/governance?id=${c.id}`)}>Review</Button>
+  ) : c.state === 'paused' ? (
+    <Button busy={busy} icon={<Play20Regular />} onClick={() => void act('resume')}>
+      Resume
+    </Button>
+  ) : approved && (c.state === 'approved' || stale || ending) ? (
+    <Button busy={publishing} onClick={() => (needsSecret ? setAsking(true) : void publish(''))}>
+      {publishing && through
+        ? 'Opening the address'
+        : stale
+          ? 'Publish changes'
+          : ending
+            ? 'Renew its sign-in'
+            : 'Publish'}
+    </Button>
+  ) : !approved ? (
+    <Button onClick={() => void navigate(`/connect?id=${c.id}&step=review`)}>
+      {c.state === 'draft' ? 'Finish' : 'Get approval'}
+    </Button>
+  ) : (
+    <Button icon={<PuzzlePiece20Regular />} onClick={() => void navigate(`/plugins/new?connection=${c.id}`)}>
+      Use in a plugin
+    </Button>
+  );
+
+  return (
+    <span className="end">
+      {main}
+      {build ? (
+        <Menu label="More actions">
+          {c.state !== 'retired' ? (
+            <button type="button" onClick={() => void navigate(`/connect?id=${c.id}`)}>
+              <Edit20Regular /> Edit
+            </button>
+          ) : null}
+          {c.state === 'live' ? (
+            <button type="button" onClick={() => void act('pause')}>
+              <Pause20Regular /> Pause
+            </button>
+          ) : null}
+          <button type="button" onClick={() => void openFile(`/connections/${c.id}/riskpack`)}>
+            <DocumentArrowDown20Regular /> Open the risk pack
+          </button>
+          {c.state !== 'draft' && c.state !== 'retired' ? (
+            <button type="button" onClick={() => setConfirm('retire')}>
+              <Delete20Regular /> Retire
+            </button>
+          ) : (
+            <button type="button" onClick={() => setConfirm('delete')}>
+              <Delete20Regular /> Delete
+            </button>
+          )}
+        </Menu>
+      ) : null}
+      {asking ? (
+        <SecretDialog
+          kind={c.signIn.kind}
+          system={c.displayName}
+          busy={publishing}
+          onClose={() => setAsking(false)}
+          onUse={(s) => void publish(s)}
+        />
+      ) : null}
+      {confirm ? (
+        <Dialog
+          title={confirm === 'retire' ? `Retire ${c.displayName}?` : `Delete ${c.displayName}?`}
+          onClose={() => setConfirm(null)}
+          foot={
+            <span className="end">
+              <Button kind="quiet" onClick={() => setConfirm(null)}>
+                Keep it
+              </Button>
+              <Button
+                kind="danger"
+                onClick={() => {
+                  setConfirm(null);
+                  void (confirm === 'retire' ? act('retire') : remove());
+                }}
+              >
+                {confirm === 'retire' ? 'Retire' : 'Delete'}
+              </Button>
+            </span>
+          }
+        >
+          <p>
+            {confirm === 'delete'
+              ? 'The connection and its settings are removed. This cannot be undone.'
+              : through
+                ? 'The address on your gateway is removed, so nothing can call it. The history stays.'
+                : `New plugins can no longer use it. The history stays.${
+                    isMade(c)
+                      ? ' The connection itself stays in Agent 365 with nothing using it, because WIQD has no way to delete one yet.'
+                      : isRegistered(c)
+                        ? ' The system stays registered in Agent 365, where an administrator can remove it.'
+                        : ''
+                  }`}
+          </p>
+        </Dialog>
+      ) : null}
+    </span>
+  );
+}
+
+function Overview({ c }: { c: Connection }) {
+  const flow = describeFlow(c);
+  const through = isPublished(c);
+  const controls = controlsOf(c);
+  const approved = approvalStatus(c) === 'valid';
+  const open = unguarded(c);
+  const plugins = useQuery('plugins', api.plugins).data?.filter((p) => p.connections.includes(c.id)) ?? [];
+  const shownIn = workspacesOf(c.id, useWorkspace().all);
+  const today = useQuery('calls-24', () => api.calls(24)).data?.totals ?? [];
+  const calls = tally(today.filter((t) => through && t.server === azureGateway(c)?.server));
+  const label = c.protection.label?.name;
+  const facts: [string, string][] = [
+    ['Copilot calls', calledByCopilot(c)],
+    [
+      'System',
+      isRegistered(c)
+        ? 'Its address is in Agent 365'
+        : isReady(c) && isOwnGateway(c.path)
+          ? 'Its address is in your gateway'
+          : c.system.url,
+    ],
+    ['Owner', c.business.owner?.name ?? 'None'],
+    ['Data', label ? `${classOf(c)}, labeled ${label}` : classOf(c)],
+    ['People', audienceOf(c, c.createdBy.name)],
+    ['Approved', c.approval ? `${c.approval.by.name}, until ${day(c.approval.until)}` : 'Not yet'],
+  ];
+  return (
+    <div className="overview fill">
+      {c.review.state === 'returned' ? (
+        <Note tone="warn">
+          <b>{c.review.by?.name} asked for changes:</b> {c.review.comment}
+        </Note>
+      ) : null}
+      <section className="glass pad overview-flow">
+        <Flow connection={c} still={c.state !== 'live'} />
+        {pointsOf(c).length ? (
+          <Link className="inspect-link small roomy-only" to="?view=route" replace>
+            <SearchInfo20Regular /> Look inside each step
+          </Link>
+        ) : null}
+      </section>
+      <div className="thirds fill">
+        <section className="card pad fill">
+          <p className="eyebrow">Identity</p>
+          <h2>{flow.identity.label}</h2>
+          <p className="muted small clip-3 roomy-only">{flow.identity.detail}</p>
+          <dl className="facts">
+            {facts.map(([k, v]) => (
+              <div key={k}>
+                <dt>{k}</dt>
+                <dd className="clip" title={v}>
+                  {v}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <span className="push" />
+          <div className="row roomy-only">
+            <span className="small muted">Used in</span>
+            {plugins.slice(0, 2).map((p) => (
+              <Link key={p.id} className="chip" to={`/plugins/${p.id}`}>
+                {p.name}
+              </Link>
+            ))}
+            {plugins.length > 2 ? <span className="small muted">and {plugins.length - 2} more</span> : null}
+            {!plugins.length ? <span className="small muted">no plugin yet</span> : null}
+            {shownIn.length ? (
+              <span className="small muted clip push" title={shownIn.map((w) => w.name).join('\n')}>
+                {count(shownIn.length, 'workspace')}
+              </span>
+            ) : null}
+          </div>
+        </section>
+        <section className="card pad fill">
+          <p className="eyebrow">Protection</p>
+          <h2>
+            {count(callable(c.tools).length, approved ? 'approved tool' : 'tool')}
+            {approved ? '' : ' switched on'}
+          </h2>
+          <p className="muted small clip-3">
+            {through
+              ? approved
+                ? 'Your gateway publishes these and nothing else.'
+                : 'Once somebody approves them, your gateway publishes these and nothing else.'
+              : open.length
+                ? `Copilot can reach all ${c.tools.length}, because ${isRegistered(c) ? 'nobody blocked the others in the admin center' : isOwnGateway(c.path) ? 'your gateway offers the others too' : 'no gateway hides the others'}.`
+                : 'Copilot reads the tool list from the server each time, so a new tool works right away.'}
+          </p>
+          <ul className="ticks">
+            {TICKS.map(({ id, say }) => (
+              <Tick
+                key={id}
+                control={controls[id]}
+                text={
+                  id === 'limit' && through && c.protection.callsPerMinute
+                    ? `At most ${c.protection.callsPerMinute} calls a minute for each person`
+                    : (say[controls[id].has] ?? controls[id].text)
+                }
+              />
+            ))}
+          </ul>
+          <span className="push" />
+          <Link className="meters-link roomy-only" to={answersFor(c)} title="See all fifteen answers for this path">
+            <Meters controls={controls} />
+          </Link>
+          {through && c.gateway?.kind === 'ai-gateway' ? (
+            <Link className="row roomy-only small" to="/purview?view=checks">
+              {count(calls.all, 'call')} in the last day, {calls.stopped.toLocaleString()} stopped
+            </Link>
+          ) : null}
+        </section>
+        <section className="card pad fill evidence">
+          <p className="eyebrow">Evidence</p>
+          {c.evidence.length ? (
+            <Paged
+              label="Evidence"
+              items={c.evidence}
+              height={44}
+              gap={2}
+              keyOf={(e) => e.at + e.title}
+              render={(e) => (
+                <div className="row plain-row" title={e.detail || e.title}>
+                  <LevelIcon level={e.result === 'pass' ? 'ok' : e.result === 'fail' ? 'stop' : 'warn'} />
+                  <span className="grow clip">{e.title}</span>
+                  <small className="muted">{ago(e.at)}</small>
+                </div>
+              )}
+            />
+          ) : (
+            <Empty title="No tests yet" action={<Link to="?view=test">Test it now</Link>} />
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+/** The four answers that people look for first. The rest are one press away. */
+const TICKS: { id: ControlId; say: Partial<Record<Has, string>> }[] = [
+  {
+    id: 'calls',
+    say: {
+      yes: 'Purview records each call',
+      partly: "Each call is in your gateway's log",
+      no: 'Only the supplier sees each call',
+      unknown: "A record of each call isn't proven",
+    },
+  },
+  {
+    id: 'threats',
+    say: {
+      yes: 'Defender checks each call',
+      partly: 'Defender checks one direction only',
+      no: 'Nothing checks the calls for threats',
+      unknown: "A threat check isn't proven",
+    },
+  },
+  {
+    id: 'tool',
+    say: {
+      yes: 'Admins can block a single tool',
+      partly: 'Your gateway can leave out a tool',
+      no: 'Nobody can block a single tool',
+    },
+  },
+  { id: 'limit', say: { yes: 'Your gateway can limit the calls', no: 'No limit on calls' } },
+];
+const Tick = ({ text, control }: { text: string; control: Control }) => (
+  <li title={control.note}>
+    <Mark control={control} />
+    <span className="clip">{text}</span>
+  </li>
+);
+
+function Tools({ c }: { c: Etag<Connection> }) {
+  const { me } = useStudio();
+  const [picked, setPicked] = useState<string | null>(c.pending[0]?.name ?? null);
+  const keep = (next: Etag<Connection>) => {
+    setQuery(`connection-${c.id}`, next, 'overview', 'connections');
+    return next;
+  };
+  const [scan, scanning] = useAction(
+    async () => keep(await readAgain(c, false)),
+    (n) => {
+      const s = n.lastScan;
+      const total = (s?.added.length ?? 0) + (s?.changed.length ?? 0) + (s?.removed.length ?? 0);
+      return total ? `${count(total, 'tool')} changed. Nothing new was switched on.` : 'No tools have changed.';
+    },
+  );
+  const tool = c.tools.find((t) => t.name === picked) ?? null;
+  const pending = c.pending.find((t) => t.name === picked) ?? null;
+  const sorted = [...c.tools].sort(
+    (a, b) =>
+      Number(b.held) - Number(a.held) ||
+      Number(b.mark === 'new') - Number(a.mark === 'new') ||
+      Number(b.enabled) - Number(a.enabled),
+  );
+  const decide = me.rights.includes('approve') ? (
+    <Link className="btn" to={`/governance?view=changes&id=${c.id}`}>
+      Decide about it
+    </Link>
+  ) : (
+    <Note>An approver decides about it, under Governance.</Note>
+  );
+  return (
+    <div className="split">
+      <section className="card pad fill tools-view">
+        <div className="row">
+          <p className="grow muted">
+            {c.lastScan ? `Checked for changes ${ago(c.lastScan.at)}` : 'Not checked since it was set up'}
+          </p>
+          {me.rights.includes('build') && c.state !== 'retired' ? (
+            <Button
+              kind="ghost"
+              size="compact"
+              busy={scanning}
+              icon={<ArrowSync20Regular />}
+              onClick={() => void scan()}
+            >
+              Check now
+            </Button>
+          ) : null}
+        </div>
+        <Paged
+          label="Tools"
+          items={sorted}
+          height={58}
+          gap={8}
+          keyOf={(t) => t.name}
+          empty={<Empty title="No tools yet" action={<Link to={`/connect?id=${c.id}&step=tools`}>Read them</Link>} />}
+          render={(t) => (
+            <button type="button" className="bare" aria-pressed={picked === t.name} onClick={() => setPicked(t.name)}>
+              <ToolRow tool={t} way={c} />
+            </button>
+          )}
+        />
+      </section>
+      <aside className="card pad fill tool-detail">
+        {pending && tool ? (
+          <>
+            <h2>The supplier changed this tool</h2>
+            <p className="muted small">
+              {isPublished(c)
+                ? "It is on hold, so your gateway doesn't offer it."
+                : 'Copilot already sees the new version, because nothing holds it back on this path.'}
+            </p>
+            <Compare title="Approved" tone="ok" tool={tool} other={pending} />
+            <Compare title="Now" tone="warn" tool={pending} other={tool} />
+            <span className="push" />
+            {decide}
+          </>
+        ) : tool ? (
+          <>
+            <h2 className="clip">{toolTitle(tool)}</h2>
+            <div className="row">
+              <Pill tone={tool.access === 'read' ? '' : 'info'}>{ACCESS_LABEL[tool.access]}</Pill>
+              {isPublished(c) || tool.enabled ? (
+                <Pill tone={tool.enabled ? 'ok' : ''}>{tool.enabled ? 'On' : 'Off'}</Pill>
+              ) : (
+                <Pill tone="warn">Not approved, still reachable</Pill>
+              )}
+              {tool.mark ? (
+                <Pill tone={tool.mark === 'new' ? 'info' : 'stop'}>{tool.mark === 'new' ? 'New' : 'Refused'}</Pill>
+              ) : null}
+            </div>
+            <p className="clip-6">{tool.description}</p>
+            <Inputs tool={tool} />
+            <span className="push" />
+            {tool.mark === 'new' ? (
+              decide
+            ) : tool.mark === 'refused' ? (
+              <p className="small muted">
+                Somebody refused it. The history says who. To use it after all, switch it on under Edit, and have that
+                approved.
+              </p>
+            ) : null}
+          </>
+        ) : (
+          <Empty title="Choose a tool">See what it does and what it needs.</Empty>
+        )}
+      </aside>
+    </div>
+  );
+}
+
+function Inputs({ tool }: { tool: Tool }) {
+  const inputs = inputsOf(tool);
+  if (!inputs.length) return <p className="small muted">It needs no details.</p>;
+  return (
+    <dl className="facts">
+      {inputs.slice(0, 7).map(([name, s]) => (
+        <div key={name}>
+          <dt>{name}</dt>
+          <dd className="clip" title={s.description}>
+            {s.description || s.type || 'any'}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function Test({ c }: { c: Etag<Connection> }) {
+  const [name, setName] = useState(callable(c.tools)[0]?.name ?? c.tools[0]?.name ?? '');
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [result, setResult] = useState<CallOutcome | null>(null);
+  const tool = c.tools.find((t) => t.name === name);
+  const through = isPublished(c);
+  const allowed = tool ? tool.enabled && !tool.held : false;
+  const changes = allowed && tool?.access !== 'read';
+  const [confirming, setConfirming] = useState(false);
+  const [reading, setReading] = useState(false);
+  const [run, busy] = useAction(async (confirmed: boolean) => {
+    if (!tool) return;
+    setConfirming(false);
+    setResult(null);
+    const args: Record<string, unknown> = {};
+    for (const [key, s] of inputsOf(tool)) {
+      const raw = (values[key] ?? '').trim();
+      if (!raw) continue;
+      args[key] =
+        s.type === 'number' || s.type === 'integer'
+          ? Number(raw)
+          : s.type === 'boolean'
+            ? raw === 'true'
+            : /^[[{]/.test(raw)
+              ? JSON.parse(raw)
+              : raw;
+    }
+    setResult(await api.call(c.id, tool.name, args, confirmed));
+    void api.connection(c.id).then((next) => setQuery(`connection-${c.id}`, next));
+  });
+
+  if (isMade(c) || (isReady(c) && !isRegistered(c) && c.signIn.kind !== 'none')) {
+    return (
+      <Empty
+        icon={<Flash20Regular />}
+        title={`Test this one in ${onlyCowork(c) ? 'Cowork' : 'Copilot'}`}
+        action={
+          <div className="row">
+            <Link to={`/plugins/new?connection=${c.id}`}>Put it in a plugin</Link>
+            {c.demo ? <Link to={`/systems/${c.demo}`}>Try its questions here</Link> : null}
+          </div>
+        }
+      >
+        Each person signs in to this system themselves, so the Studio can't call it for you.
+      </Empty>
+    );
+  }
+  if (through && !c.deployed) {
+    return (
+      <Empty icon={<Flash20Regular />} title="Publish it first">
+        Then you can call its tools here, as yourself.
+      </Empty>
+    );
+  }
+  const reached = result
+    ? result.outcome === 'stopped'
+      ? {
+          node: result.code.startsWith('ToolEvaluation') ? 'purview' : isRegistered(c) ? 'agent365' : 'gateway',
+          stopped: true,
+        }
+      : { node: 'system', stopped: false }
+    : null;
+  return (
+    <div className="split test">
+      <section className="card pad fill test-form">
+        <div className="row">
+          <h2 className="grow">Call a tool as yourself</h2>
+          {through || isRegistered(c) ? (
+            <span className="small muted">Goes through {azureGateway(c)?.name ?? "Microsoft's gateway"}</span>
+          ) : null}
+        </div>
+        <Field label="Tool">
+          <select
+            className="input"
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              setResult(null);
+              setValues({});
+            }}
+          >
+            <optgroup label="Approved">
+              {callable(c.tools).map((t) => (
+                <option key={t.name} value={t.name}>
+                  {toolTitle(t)}
+                </option>
+              ))}
+            </optgroup>
+            {through ? (
+              <optgroup label="Not approved: your gateway should refuse these">
+                {c.tools
+                  .filter((t) => !t.enabled || t.held)
+                  .map((t) => (
+                    <option key={t.name} value={t.name}>
+                      {toolTitle(t)}
+                    </option>
+                  ))}
+              </optgroup>
+            ) : null}
+          </select>
+        </Field>
+        <div className="inputs">
+          {tool
+            ? inputsOf(tool)
+                .slice(0, 4)
+                .map(([key, s]) => (
+                  <Field
+                    key={key}
+                    label={key}
+                    hint={
+                      s.description ? (
+                        <span className="clip" style={{ display: 'block' }}>
+                          {s.description}
+                        </span>
+                      ) : undefined
+                    }
+                  >
+                    <input
+                      className="input"
+                      value={values[key] ?? ''}
+                      onChange={(e) => setValues((v) => ({ ...v, [key]: e.target.value }))}
+                    />
+                  </Field>
+                ))
+            : null}
+        </div>
+        <div className="row">
+          <Button
+            busy={busy}
+            icon={<Flash20Regular />}
+            disabled={!tool}
+            onClick={() => (changes ? setConfirming(true) : void run(false))}
+          >
+            Run
+          </Button>
+          <span className="small muted">
+            {!allowed
+              ? "This tool isn't approved. Run it to prove that it is refused."
+              : changes
+                ? c.demo
+                  ? 'This changes the demo, for everyone who uses it.'
+                  : 'This can change real data.'
+                : 'Read-only.'}
+          </span>
+        </div>
+        {result ? (
+          <div className={`outcome ${result.outcome} rise`} role="status">
+            <div className="row">
+              <LevelIcon level={result.outcome === 'ok' ? 'ok' : result.outcome === 'stopped' ? 'warn' : 'stop'} />
+              <b className="grow">{result.message}</b>
+              <span className="small muted">{result.ms} ms</span>
+              {c.demo && result.outcome === 'ok' ? (
+                <Link className="small" to={`/systems/${c.demo}`}>
+                  See its records
+                </Link>
+              ) : null}
+              {result.sent ? (
+                <Link className="small" to={`?view=route&call=${result.sent.trace}.`}>
+                  See its route
+                </Link>
+              ) : null}
+              {result.text.length > 400 ? (
+                <Button kind="quiet" size="compact" onClick={() => setReading(true)}>
+                  See all of it
+                </Button>
+              ) : null}
+            </div>
+            {result.text ? <pre className="answer">{result.text}</pre> : null}
+          </div>
+        ) : (
+          <div className="outcome waiting">
+            <p className="muted">
+              {busy
+                ? 'Calling the tool…'
+                : 'The answer appears here and is never stored. Only the outcome is kept, as evidence.'}
+            </p>
+          </div>
+        )}
+      </section>
+      <aside className="glass pad fill test-result">
+        <Flow connection={c} direction="down" still={!busy} reached={reached} />
+      </aside>
+      {reading && result ? (
+        <Dialog wide title={`Answer from ${tool ? toolTitle(tool) : 'the tool'}`} onClose={() => setReading(false)}>
+          <pre className="code">{result.text}</pre>
+        </Dialog>
+      ) : null}
+      {confirming ? (
+        <Dialog
+          title={c.demo ? 'This changes the demo' : 'This can change real data'}
+          onClose={() => setConfirming(false)}
+          foot={
+            <span className="end">
+              <Button kind="quiet" onClick={() => setConfirming(false)}>
+                Cancel
+              </Button>
+              <Button onClick={() => void run(true)}>Run it</Button>
+            </span>
+          }
+        >
+          <p>
+            {tool ? toolTitle(tool) : 'It'} runs as you, in {c.displayName}.
+          </p>
+        </Dialog>
+      ) : null}
+    </div>
+  );
+}
+
+function History({ c }: { c: Connection }) {
+  const { data } = useQuery(`history-${c.id}`, () => api.history(c.id));
+  const published = c.gateway !== null && isPublished(c);
+  const plan = useQuery(published ? `plan-${c.id}` : null, () => api.plan(c.id));
+  const [showing, setShowing] = useState(false);
+  return (
+    <div className="split">
+      <section className="card pad fill" style={{ display: 'grid' }}>
+        {data ? (
+          <Paged
+            label="History"
+            items={data}
+            height={50}
+            gap={2}
+            keyOf={(e) => e.id}
+            empty={<Empty icon={<History20Regular />} title="Nothing yet" />}
+            render={(e) => (
+              <div className="row plain-row">
+                <span className="dotline" />
+                <span className="grow">
+                  <b>{e.action}</b> <span className="muted">by {e.who.name}</span>
+                  {e.detail ? (
+                    <span className="small muted clip" style={{ display: 'block' }} title={e.detail}>
+                      {e.detail}
+                    </span>
+                  ) : null}
+                </span>
+                <small className="muted">{time(e.at)}</small>
+              </div>
+            )}
+          />
+        ) : (
+          <Loading />
+        )}
+      </section>
+      <aside className="card pad fill stack">
+        <span className="tile s gateway">
+          <Shield20Regular />
+        </span>
+        <h2>For your security team</h2>
+        <p className="muted">
+          The risk pack is one page with the route, the identity, the tools, the controls, the Purview coverage and what
+          is still unknown.
+        </p>
+        <Button icon={<DocumentArrowDown20Regular />} onClick={() => void openFile(`/connections/${c.id}/riskpack`)}>
+          Open the risk pack
+        </Button>
+        {published ? (
+          <Button kind="ghost" onClick={() => setShowing(true)}>
+            See what is created in Azure
+          </Button>
+        ) : null}
+      </aside>
+      {showing ? (
+        <Dialog wide title="What publishing creates in Azure" onClose={() => setShowing(false)}>
+          <pre className="code">
+            {plan.data
+              ? plan.data.resources
+                  .map((r) => `// ${r.title}  ${r.path}\n${JSON.stringify(r.body, null, 2)}`)
+                  .join('\n\n')
+              : (plan.error?.message ?? 'Loading…')}
+          </pre>
+        </Dialog>
+      ) : null}
+    </div>
+  );
+}

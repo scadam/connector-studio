@@ -1,0 +1,50 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "demo-systems"
+version = "1.0.0"
+description = "Made-up business systems for Connector Studio: 17 that stand in for well-known ones, and Contoso HR and CRM."
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "fastmcp>=2.14.5,<2.15",
+    "starlette>=0.40",
+    "uvicorn>=0.30",
+    "PyJWT[crypto]>=2.8",
+    "httpx>=0.27",
+    "structlog>=24.1",
+    "pydantic>=2.7",
+]
+
+[project.optional-dependencies]
+# Sends each request to a trace collector. See src/contoso/tracing.py.
+tracing = ["opentelemetry-exporter-otlp-proto-http>=1.39"]
+# Keeps the demo systems' records in Azure Cosmos DB. See src/demo_systems/shelf.py.
+demo = ["azure-cosmos>=4.17", "azure-identity>=1.27", "aiohttp>=3.14"]
+dev = [
+    "demo-systems[tracing,demo]",
+    "pytest>=8",
+    "ruff>=0.14,<0.15",
+    "cryptography>=42",
+    "jsonschema>=4.21",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/contoso", "src/demo_systems"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["contoso", "demo_systems"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

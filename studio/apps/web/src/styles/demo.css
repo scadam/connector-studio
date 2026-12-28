@@ -1,0 +1,880 @@
+/* The list of demo systems */
+.demo-item .clip {
+  display: block;
+}
+
+.demo-item b {
+  font-size: 15.5px;
+  color: var(--ink);
+}
+
+.demo-item small {
+  font-size: 12.5px;
+  line-height: 17px;
+}
+
+.demo-ways {
+  gap: 7px;
+  height: 24px;
+}
+
+.demo-ways .tile.xs {
+  width: 22px;
+  height: 22px;
+}
+
+.demo-asks,
+.demo-links {
+  display: grid;
+  gap: 4px;
+}
+
+/* Choosing a path for a new demo, and watching it come to life */
+.demo-paths {
+  display: grid;
+  gap: 8px;
+}
+
+.demo-path {
+  min-height: 56px;
+  padding-block: 7px;
+}
+
+.demo-path b,
+.demo-path small,
+.progress b,
+.progress small {
+  display: block;
+}
+
+.demo-path small {
+  font-size: 13px;
+  line-height: 17px;
+}
+
+.demo-path .path-picture {
+  flex: 0 0 214px;
+}
+
+.demo-path .path-picture small {
+  font-size: 11.5px;
+  line-height: 14px;
+}
+
+.demo-status {
+  flex: 0 0 104px;
+  text-align: right;
+}
+
+.demo-path:disabled {
+  background: #f5f7fa;
+  cursor: not-allowed;
+}
+
+.demo-path:disabled .tile {
+  filter: grayscale(1);
+  opacity: 0.55;
+}
+
+.progress {
+  display: grid;
+  gap: 14px;
+}
+
+.progress li {
+  display: flex;
+  gap: 12px;
+  min-height: 40px;
+}
+
+.progress li > svg,
+.progress li > .spin {
+  flex: none;
+  margin-top: 1px;
+}
+
+.progress .waiting b {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.progress .failed small {
+  color: var(--stop);
+}
+
+/* One demo: its window, and what to ask beside it */
+.demo-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 318px;
+  gap: 16px;
+  min-height: 0;
+}
+
+.demo-way {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 11px 3px 4px;
+  border-radius: 100px;
+  background: #fff;
+  box-shadow: var(--shadow-1);
+  color: var(--body);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.demo-side {
+  display: grid;
+  grid-template-rows: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 14px;
+  min-height: 0;
+}
+
+.demo-side > section {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 7px;
+  min-height: 0;
+  padding: 14px 14px 10px;
+}
+
+.demo-side > section:last-child {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.ask {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  padding-right: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.ask > :first-child {
+  flex: 1;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 0 4px 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  font-size: 13.5px;
+  line-height: 18px;
+  text-align: left;
+}
+
+.ask:hover {
+  border-color: #b8c6dc;
+  background: #f8fbff;
+}
+
+.ask svg,
+.ask .spin {
+  flex: none;
+  color: var(--navy);
+}
+
+.ask .spin {
+  width: 16px;
+  height: 16px;
+}
+
+.ask .btn {
+  width: 28px;
+  height: 28px;
+  min-height: 0;
+}
+
+/* What a system sent back, one value on each line */
+.answer-line {
+  grid-template-columns: minmax(0, 0.62fr) minmax(0, 1.4fr);
+}
+
+.answer-line.first > :last-child {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.answer-line.heading > :first-child {
+  font-weight: 600;
+  color: var(--navy);
+}
+
+.demo-event {
+  display: grid;
+  align-content: center;
+  width: 100%;
+  padding: 0 8px;
+  border: 0;
+  border-left: 3px solid #e5a300;
+  border-radius: 4px 8px 8px 4px;
+  background: #fffaf0;
+  text-align: left;
+}
+
+.demo-event:not(:disabled):hover {
+  background: #fff3d9;
+}
+
+.demo-event:disabled {
+  cursor: default;
+}
+
+.demo-event .clip {
+  display: block;
+}
+
+.demo-event .row small {
+  flex: none;
+}
+
+.demo-event b {
+  font-size: 13.5px;
+  line-height: 18px;
+}
+
+.demo-event small {
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* The window. Its colors come from lib/looks.ts. */
+.demo-window {
+  display: grid;
+  grid-template: 'bar bar' 46px 'menu page' minmax(0, 1fr) / 190px minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: var(--shadow-2);
+  color: #1f2733;
+}
+
+.menu-top {
+  grid-template: 'bar' 46px 'menu' 40px 'page' minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+.demo-bar {
+  grid-area: bar;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 16px;
+  border-bottom: 1px solid rgb(9 31 44 / 0.12);
+  background: var(--bar-back);
+  color: var(--bar-ink);
+}
+
+.demo-bar b {
+  font: 600 16.5px/22px var(--display);
+  white-space: nowrap;
+}
+
+.demo-tag {
+  padding: 1px 8px;
+  border: 1.5px solid currentcolor;
+  border-radius: 100px;
+  font-size: 11.5px;
+  line-height: 16px;
+  font-weight: 600;
+}
+
+.demo-me {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-left: auto;
+  font-size: 13px;
+}
+
+.demo-menu {
+  grid-area: menu;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 8px;
+  border-right: 1px solid #e3e7ed;
+  background: #f7f8fa;
+}
+
+.demo-menu button {
+  min-width: 0;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--corner);
+  background: none;
+  color: #323b49;
+  font-size: 13.5px;
+  line-height: 19px;
+  text-align: left;
+}
+
+.demo-menu .clip {
+  display: block;
+}
+
+.demo-menu button:hover {
+  background: rgb(9 31 44 / 0.06);
+}
+
+.demo-menu [aria-current] {
+  background: color-mix(in srgb, var(--accent) 13%, #fff);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.menu-dark-side .demo-menu {
+  background: color-mix(in srgb, var(--bar-ink) 0%, #26323f);
+}
+
+.menu-dark-side .demo-menu button {
+  color: #e8edf3;
+}
+
+.menu-dark-side .demo-menu button:hover {
+  background: rgb(255 255 255 / 0.1);
+}
+
+.menu-dark-side .demo-menu [aria-current] {
+  background: rgb(255 255 255 / 0.18);
+  color: #fff;
+}
+
+.menu-top .demo-menu {
+  flex-direction: row;
+  gap: 4px;
+  padding: 0 12px;
+  border-right: 0;
+  border-bottom: 1px solid #e3e7ed;
+  background: #fff;
+}
+
+.menu-top .demo-menu button {
+  flex: 0 1 auto;
+  padding: 0 11px;
+  border-radius: 0;
+  border-bottom: 3px solid transparent;
+  border-top: 3px solid transparent;
+}
+
+.menu-top .demo-menu [aria-current] {
+  border-bottom-color: var(--accent);
+  background: none;
+}
+
+.demo-page {
+  grid-area: page;
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  padding: 4px 14px 8px;
+}
+
+.demo-face {
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  flex: none;
+  border-radius: 50%;
+  background: hsl(var(--hue) 45% 88%);
+  color: hsl(var(--hue) 55% 26%);
+  font-size: 10.5px;
+  line-height: 1;
+  font-weight: 700;
+}
+
+/* A list */
+.demo-sheet {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.demo-rows {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.demo-head,
+.demo-row {
+  display: grid;
+  align-items: center;
+  gap: 14px;
+  padding: 0 8px;
+}
+
+.demo-head {
+  height: 34px;
+  border-bottom: 1px solid #cfd6e0;
+  color: #566173;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.demo-group {
+  display: flex;
+  align-items: end;
+  height: 34px;
+  padding: 0 8px 5px;
+  border-bottom: 1px solid #dfe4eb;
+  color: var(--accent);
+  font-size: 14px;
+  line-height: 19px;
+}
+
+.demo-group span {
+  margin-left: 5px;
+  color: #566173;
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+.demo-row {
+  position: relative;
+  border-bottom: 1px solid #e9edf2;
+  font-size: 13.5px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.demo-row:hover {
+  background: color-mix(in srgb, var(--accent) 5%, #fff);
+}
+
+.demo-row.touched::before {
+  content: '';
+  position: absolute;
+  inset: 5px auto 5px -3px;
+  width: 4px;
+  border-radius: 4px;
+  background: #e5a300;
+}
+
+.demo-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 30px;
+  border-radius: 7px;
+}
+
+.lit {
+  background: #ffefc2;
+  box-shadow: 0 0 0 5px #ffefc2;
+  animation: lit 1.6s var(--ease);
+}
+
+@keyframes lit {
+  from {
+    background: #ffc93c;
+    box-shadow: 0 0 0 5px #ffc93c;
+  }
+}
+
+.demo-new {
+  flex: none;
+  padding: 0 7px;
+  border-radius: 100px;
+  background: #7a4b00;
+  color: #fff;
+  font-size: 11px;
+  line-height: 17px;
+  font-style: normal;
+  font-weight: 600;
+}
+
+.demo-open {
+  display: flex;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #17202c;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+}
+
+.demo-row:hover .demo-open {
+  color: var(--accent);
+}
+
+.demo-two {
+  display: grid;
+  min-width: 0;
+}
+
+.demo-two .clip {
+  display: block;
+}
+
+.demo-two small {
+  color: #5a6474;
+  font-size: 12.5px;
+  line-height: 16px;
+  font-weight: 400;
+}
+
+.demo-person {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.of-money,
+.of-number {
+  justify-content: flex-end;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.demo-percent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.demo-percent > i {
+  flex: 1;
+  height: 6px;
+  max-width: 90px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #dfe5ed;
+}
+
+.demo-percent i i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+/* The same status in five habits */
+.demo-status {
+  --tone: #56606f;
+  --soft: #e9edf2;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+  color: var(--tone);
+  font-size: 12.5px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.demo-status.ok {
+  --tone: #14653a;
+  --soft: #dcf3e4;
+}
+
+.demo-status.warn {
+  --tone: #7d4a00;
+  --soft: #ffecc9;
+}
+
+.demo-status.stop {
+  --tone: #a3211f;
+  --soft: #fde1df;
+}
+
+.demo-status.info {
+  --tone: #0d5191;
+  --soft: #ddecfb;
+}
+
+.status-pill .demo-status {
+  padding: 0 10px;
+  border-radius: 100px;
+  background: var(--soft);
+}
+
+.status-tag .demo-status {
+  padding: 0 7px;
+  border-radius: 3px;
+  background: var(--soft);
+}
+
+.status-fill .demo-status {
+  justify-content: center;
+  width: 100%;
+  padding: 0 8px;
+  border-radius: 3px;
+  background: var(--tone);
+  color: #fff;
+  line-height: 28px;
+}
+
+.status-dot .demo-status {
+  gap: 7px;
+  color: #1f2733;
+  font-weight: 400;
+  font-size: 13.5px;
+}
+
+.status-dot .demo-status::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--tone);
+}
+
+/* A board */
+.demo-board {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  padding-top: 8px;
+}
+
+.demo-board > section {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+  padding: 8px 8px 6px;
+  border-radius: calc(var(--corner) + 2px);
+  background: #f1f3f7;
+}
+
+.demo-board h3 {
+  display: flex;
+  gap: 6px;
+  padding: 0 4px;
+  color: #39424f;
+  font-size: 13.5px;
+}
+
+.demo-board h3 > span:last-child {
+  color: #566173;
+  font-weight: 400;
+}
+
+.demo-card {
+  position: relative;
+  display: grid;
+  align-content: space-between;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--corner);
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(9 31 44 / 0.2);
+  color: inherit;
+  font-size: 13px;
+  line-height: 17px;
+  text-align: left;
+}
+
+.demo-card:hover {
+  box-shadow: 0 0 0 1.5px var(--accent);
+}
+
+.demo-card.touched {
+  background: #fff6dc;
+  box-shadow: 0 0 0 1.5px #e5a300;
+}
+
+.demo-card-facts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  color: #4d5767;
+  white-space: nowrap;
+}
+
+/* The date and the amount keep their width. The status and the name give way. */
+.demo-card-facts > * {
+  flex: none;
+}
+
+.demo-card-facts > .demo-status,
+.demo-card-facts > .demo-person {
+  flex: 0 1 auto;
+  width: auto;
+}
+
+.demo-card .demo-face {
+  width: 20px;
+  height: 20px;
+  font-size: 9px;
+}
+
+.status-fill .demo-card .demo-status {
+  line-height: 20px;
+}
+
+.demo-card .demo-new {
+  margin-left: auto;
+}
+
+/* One record */
+.demo-record {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  padding: 8px 6px 0;
+}
+
+.demo-record h2 {
+  font-size: 17px;
+}
+
+.demo-back {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--accent);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.demo-back:hover {
+  background: color-mix(in srgb, var(--accent) 10%, #fff);
+}
+
+.demo-change {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  align-self: start;
+  padding: 4px 11px;
+  border-radius: 100px;
+  background: #ffefc2;
+  color: #5e3a00;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.demo-record-body {
+  flex: 1;
+  display: grid;
+  gap: 20px;
+  min-height: 0;
+  padding-top: 4px;
+}
+
+.demo-record-body.two-parts {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.demo-fact {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  border-radius: 7px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.demo-fact > small {
+  color: #566173;
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.demo-fact .clip {
+  display: block;
+}
+
+.demo-fact .demo-status .clip {
+  display: inline;
+}
+
+.demo-fact .demo-status {
+  justify-self: start;
+  width: auto;
+  line-height: 20px;
+}
+
+.demo-lines {
+  display: grid;
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+@media (max-height: 699px) {
+  .demo-split {
+    gap: 14px;
+  }
+
+  .demo-side > section {
+    padding: 10px 12px 6px;
+    gap: 5px;
+  }
+
+  .demo-window {
+    grid-template-rows: 40px minmax(0, 1fr);
+  }
+
+  .demo-window.menu-top {
+    grid-template-rows: 40px 36px minmax(0, 1fr);
+  }
+
+  .demo-path {
+    min-height: 50px;
+    padding-block: 4px;
+  }
+}
+
+/* What in a demo is real, and what isn't */
+.reality {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reality li {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.reality li > svg {
+  margin-top: 1px;
+  color: var(--link);
+}
+
+.reality b,
+.reality small {
+  display: block;
+}
+
+.reality small {
+  font-size: 14px;
+  line-height: 20px;
+}

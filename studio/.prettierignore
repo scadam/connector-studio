@@ -1,0 +1,8 @@
+node_modules
+dist
+package-lock.json
+test-results
+
+# One entry per line, so a change to one system is one changed line.
+packages/core/data
+

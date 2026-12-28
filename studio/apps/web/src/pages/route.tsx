@@ -1,0 +1,242 @@
+import { Send20Regular } from '@fluentui/react-icons';
+import {
+  azureGateway,
+  callable,
+  type Connection,
+  isPublished,
+  isReady,
+  isRegistered,
+  isWhole,
+  type PointId,
+  pointsOf,
+  tellStop,
+  type Tool,
+  toolTitle,
+} from '@studio/core';
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
+import { Inspector } from '../components/inspector.tsx';
+import { OUTCOME } from '../components/journey.tsx';
+import { type PointState, RouteMap } from '../components/route-map.tsx';
+import { Story } from '../components/story.tsx';
+import { Button, Pill } from '../components/ui.tsx';
+import { api, sentCalls, type ToolCall } from '../lib/api.ts';
+import { ago } from '../lib/format.ts';
+import { reload, useAction, useQuery } from '../lib/query.ts';
+import { useStudio } from '../lib/studio.ts';
+
+const keyOf = (x: Pick<ToolCall, 'trace' | 'request'>) => `${x.trace}.${x.request}`;
+
+/** A tool that can be called without any details, so one press is enough to see the whole route. */
+const isEasy = (t: Tool) => t.access === 'read' && !(t.inputSchema.required as string[] | undefined)?.length;
+
+/** How long the Studio keeps looking for a new call in the log. It normally takes about ten seconds. */
+const PATIENCE = 45_000;
+
+/** Follows one call along its route. Every numbered stop shows what passed there, or says why nobody can see it. */
+export function RouteView({ c }: { c: Connection }) {
+  const { me } = useStudio();
+  const [params, setParams] = useSearchParams();
+  /** The stop that people look into. Empty while the route is told in plain words. */
+  const [point, setPoint] = useState<PointId | ''>('');
+  const published = isPublished(c);
+  const logged = published && c.gateway?.kind === 'ai-gateway';
+  /** The call that was just sent, here or on another page, and that may not be in the log yet. */
+  const [awaited, setAwaited] = useState(() => {
+    const [first = ''] = (params.get('call') ?? '').split('.');
+    return logged && sentCalls.has(first) ? first : '';
+  });
+  const facts = useQuery(`facts-${c.id}`, () => api.facts(c.id)).data ?? null;
+  const calls = useQuery(logged ? 'calls-24' : null, () => api.calls(24), 15_000);
+
+  const recent = (calls.data?.latest ?? []).filter((x) => x.server === azureGateway(c)?.server && x.tool).slice(0, 25);
+  const [trace = '', request = ''] = (params.get('call') || (recent[0] ? keyOf(recent[0]) : '')).split('.');
+  const entry = recent.find((x) => x.trace === trace && (!request || x.request === request));
+  const own = sentCalls.get(trace);
+  const waiting = trace !== '' && awaited === trace;
+  const log = useQuery(
+    logged && trace ? `route-${trace}-${request}` : null,
+    () => api.route(trace, request),
+    waiting ? 2500 : 0,
+  );
+  const seen = [own?.route, log.data].find((r) => r?.found) ?? null;
+  const outcome = (own ?? entry)?.outcome;
+  const verdict = entry?.stages.find((s) => s.verdict === 'stopped')?.id;
+  const byChecks = own ? own.code.startsWith('ToolEvaluation') : verdict !== undefined;
+  const stoppedBy = outcome !== 'stopped' ? '' : byChecks ? 'checks' : 'gateway';
+  const points = pointsOf(c);
+  const complete = seen !== null && isWhole(points, seen, stoppedBy);
+  useEffect(() => {
+    if (!waiting) return;
+    if (complete) return setAwaited('');
+    const timer = setTimeout(() => setAwaited(''), PATIENCE);
+    return () => clearTimeout(timer);
+  }, [waiting, complete]);
+
+  const easy = callable(c.tools).filter(isEasy);
+  const refused = published ? c.tools.find((t) => !t.enabled || t.held) : undefined;
+  const [tool, setTool] = useState(easy[0]?.name ?? '');
+  const [send, sending] = useAction(async () => {
+    const { sent } = await api.call(c.id, tool, {}, false);
+    if (!sent) return;
+    if (logged) setAwaited(sent.trace);
+    setParams({ view: 'route', call: `${sent.trace}.` }, { replace: true });
+    if (logged) setTimeout(() => reload('calls-24'), 12_000);
+  });
+
+  if (c.path === 'managed' && !isRegistered(c)) {
+    return (
+      <div className="route single">
+        <section className="glass pad fill route-panel">
+          <RouteMap
+            connection={c}
+            facts={facts}
+            caller={{ app: 'Copilot', person: '' }}
+            entry=""
+            states={{}}
+            times={{}}
+            titles={{}}
+            picked=""
+            onPick={setPoint}
+            moving={false}
+            halted=""
+          />
+        </section>
+      </div>
+    );
+  }
+
+  const stateOf = (id: PointId): PointState => {
+    if (!trace) return 'idle';
+    if (own && (id === 'in' || id === 'out')) return 'seen';
+    if (seen && (id === 'out' || seen.exchanges.some((x) => x.point === id))) return 'seen';
+    if (waiting || log.loading) return 'waiting';
+    // Only a call that was stopped can have ended before this point. Otherwise the log misses a part.
+    if (seen && stoppedBy) return 'never';
+    return logged ? 'missing' : 'blind';
+  };
+  const timeOf = (id: PointId) =>
+    id === 'out'
+      ? (own?.sent?.ms ?? seen?.exchanges[0]?.ms)
+      : id === 'in'
+        ? undefined
+        : seen?.exchanges.findLast((x) => x.point === id)?.ms;
+  const each = <T,>(read: (id: PointId) => T) =>
+    Object.fromEntries(points.map((id) => [id, read(id)])) as Record<PointId, T>;
+  const states = each(stateOf);
+
+  const titleOf = (name: string) => toolTitle(c.tools.find((t) => t.name === name) ?? { title: '', name });
+  const canBuild = me.rights.includes('build');
+  // The Studio holds a sign-in for an Azure gateway and for Agent 365. Elsewhere it can only call what needs none.
+  const callsAlone = isRegistered(c) || (isReady(c) && c.signIn.kind === 'none');
+  const canSend = canBuild && (published ? Boolean(c.deployed) : callsAlone);
+  const who = seen?.exchanges[0]?.caller ?? entry;
+  const nothing = own
+    ? `${titleOf(own.tool)}, sent from here just now`
+    : trace
+      ? 'An earlier call'
+      : calls.loading && logged
+        ? 'Reading the log'
+        : 'No call to follow yet';
+  const arrived = seen?.exchanges.findLast((x) => x.point === 'system')?.capture?.from ?? '';
+  const caller = own
+    ? { app: 'this Studio', person: me.name }
+    : { app: who ? who.app.name : 'Copilot', person: who?.person.name ?? '' };
+  // The checks can stop a call before the tool runs, or hold back what it answered.
+  const checkedAt = seen?.exchanges.find((x) => x.verdict === 'stopped')?.point ?? verdict;
+  const stoppedAt = !stoppedBy ? '' : stoppedBy === 'gateway' ? 'in' : checkedAt === 'after' ? 'after' : 'before';
+  const reason = (own?.message || entry?.reason) ?? '';
+  const told = each((id) => tellStop(id, c, { ...caller, stoppedAt, reason }));
+  const times = each(timeOf);
+  const about = own
+    ? `${titleOf(own.tool)}, sent from here just now`
+    : entry
+      ? `${titleOf(entry.tool)}, ${ago(entry.at)}${entry.person.name ? `, for ${entry.person.name}` : ''}`
+      : 'What happens each time somebody uses this connection';
+
+  return (
+    <div className="route">
+      <section className="glass pad fill route-panel">
+        <div className="row route-bar">
+          <select
+            className="input grow"
+            aria-label="Call to follow"
+            value={entry ? keyOf(entry) : ''}
+            onChange={(e) => setParams({ view: 'route', call: e.target.value }, { replace: true })}
+          >
+            {entry ? null : <option value="">{nothing}</option>}
+            {recent.map((x) => (
+              <option key={keyOf(x)} value={keyOf(x)}>
+                {x.app.name === 'this Studio' ? 'Studio' : x.app.name || 'Another program'}: {titleOf(x.tool)},{' '}
+                {ago(x.at)}
+                {x.person.name ? `, ${x.person.name}` : ''}
+              </option>
+            ))}
+          </select>
+          {outcome ? <Pill tone={OUTCOME[outcome].tone}>{OUTCOME[outcome].label}</Pill> : null}
+          {canSend && easy.length ? (
+            <>
+              <select
+                className="input"
+                aria-label="Tool to call"
+                value={tool}
+                onChange={(e) => setTool(e.target.value)}
+              >
+                {easy.map((t) => (
+                  <option key={t.name} value={t.name}>
+                    {toolTitle(t)}
+                  </option>
+                ))}
+                {refused ? <option value={refused.name}>Not approved: {titleOf(refused.name)}</option> : null}
+              </select>
+              <Button busy={sending} icon={<Send20Regular />} onClick={() => void send()}>
+                Send a call
+              </Button>
+            </>
+          ) : canSend ? (
+            // Every tool here needs details. The test page asks for them, and its result leads back here.
+            <Link className="btn" to="?view=test">
+              <Send20Regular /> Send a call
+            </Link>
+          ) : null}
+        </div>
+        <RouteMap
+          connection={c}
+          facts={facts}
+          caller={caller}
+          entry={arrived}
+          states={states}
+          times={times}
+          titles={each((id) => told[id].does)}
+          picked={point}
+          onPick={setPoint}
+          moving={sending}
+          halted={stoppedBy}
+        />
+      </section>
+      {point ? (
+        <Inspector
+          key={`${trace}-${point}`}
+          c={c}
+          point={point}
+          title={told[point].does}
+          state={states[point]}
+          onPick={setPoint}
+          onAgain={() => {
+            setAwaited(trace);
+            void log.refresh();
+          }}
+          canSend={canSend}
+          waiting="Waiting for the log. It has a new call after about ten seconds."
+          facts={facts}
+          seen={seen}
+          own={own}
+          call={entry}
+          error={log.error && !seen ? log.error.message : ''}
+        />
+      ) : (
+        <Story c={c} about={about} told={told} states={states} times={times} stoppedAt={stoppedAt} onPick={setPoint} />
+      )}
+    </div>
+  );
+}

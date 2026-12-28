@@ -1,0 +1,26 @@
+# Node.js
+node_modules/
+dist/
+*.tsbuildinfo
+studio/test-results/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets never belong in here
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

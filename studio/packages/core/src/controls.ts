@@ -1,0 +1,516 @@
+import { GATEWAY_FACTS, type GatewayKind, gatewayKind, type Source, SOURCES, type Status } from './facts.ts';
+import { identityOf } from './identity.ts';
+import {
+  type ConnectionInput,
+  isInside,
+  isManaged,
+  isOwnGateway,
+  isRegistered,
+  type PathId,
+  type Protection,
+} from './model.ts';
+import { count } from './words.ts';
+
+// What each path lets an organization monitor, govern and secure, and with which Microsoft product. Every page, the
+// checks and the risk pack take their answers from here.
+
+export const GOALS = {
+  monitor: { title: 'Monitor', asks: 'What can you see?' },
+  govern: { title: 'Govern', asks: 'What can you decide?' },
+  secure: { title: 'Secure', asks: 'What is checked and stopped?' },
+} as const;
+export type Goal = keyof typeof GOALS;
+
+export const OWNERS = {
+  purview: 'Purview',
+  defender: 'Defender',
+  agent365: 'Agent 365',
+  entra: 'Entra',
+  own: 'Your own',
+} as const;
+export type Owner = keyof typeof OWNERS;
+
+export type ControlId =
+  | 'answers'
+  | 'calls'
+  | 'activity'
+  | 'hunting'
+  | 'requests'
+  | 'plugin'
+  | 'approval'
+  | 'inventory'
+  | 'block'
+  | 'tool'
+  | 'person'
+  | 'threats'
+  | 'content'
+  | 'limit'
+  | 'hidden';
+
+export const CONTROLS: { id: ControlId; goal: Goal; owner: Owner; title: string }[] = [
+  { id: 'answers', goal: 'monitor', owner: 'purview', title: 'Who used which tool' },
+  { id: 'calls', goal: 'monitor', owner: 'purview', title: 'Each call and its result' },
+  { id: 'hunting', goal: 'monitor', owner: 'defender', title: 'Search for suspicious use' },
+  { id: 'activity', goal: 'monitor', owner: 'agent365', title: 'Use of each system' },
+  { id: 'requests', goal: 'monitor', owner: 'own', title: 'Addresses and headers' },
+  { id: 'plugin', goal: 'govern', owner: 'agent365', title: 'Who gets the plugin' },
+  { id: 'approval', goal: 'govern', owner: 'agent365', title: 'Approval before first use' },
+  { id: 'inventory', goal: 'govern', owner: 'agent365', title: 'One list of all systems' },
+  { id: 'block', goal: 'govern', owner: 'agent365', title: 'Block a system' },
+  { id: 'tool', goal: 'govern', owner: 'agent365', title: 'Block a single tool' },
+  { id: 'person', goal: 'secure', owner: 'entra', title: 'The system knows who asks' },
+  { id: 'threats', goal: 'secure', owner: 'defender', title: 'Threat check on each call' },
+  { id: 'content', goal: 'secure', owner: 'purview', title: 'Sensitive data check' },
+  { id: 'limit', goal: 'secure', owner: 'own', title: 'Limit the number of calls' },
+  { id: 'hidden', goal: 'secure', owner: 'own', title: 'System off the internet' },
+];
+
+/** The whole table in a few sentences, each with the product that it is about. */
+export const IN_SHORT: { owner: Owner; text: string }[] = [
+  { owner: 'purview', text: 'Records who asked and which tools Copilot used, on every path.' },
+  {
+    owner: 'purview',
+    text: "Records each single call at Microsoft's gateway and at an Azure AI Gateway. Elsewhere, only the gateway or the supplier has it.",
+  },
+  { owner: 'defender', text: 'Reads calls at the same two gateways. It stops one once you add a rule.' },
+  {
+    owner: 'agent365',
+    text: 'Lists the systems of a gateway that you register, and lets administrators block them. The route stays the same.',
+  },
+  {
+    owner: 'own',
+    text: 'AWS, Apigee and Kong filter, limit and log calls well. None of that reaches Purview, Defender or Agent 365.',
+  },
+];
+
+/** "moot" when the system gives this control nothing to do, and "unknown" when neither Microsoft nor a test says. */
+export type Has = 'yes' | 'partly' | 'no' | 'unknown' | 'moot';
+
+export interface Control {
+  has: Has;
+  /** A few words for a table. */
+  text: string;
+  /** What it means, and where it ends. */
+  note: string;
+  /** Set where it isn't released. */
+  status?: Status;
+  /** Where and when this was seen to work, in a real tenant. */
+  seen?: string;
+  /** Where Microsoft, or the gateway's vendor, says so. */
+  source?: Source;
+}
+export type Controls = Record<ControlId, Control>;
+
+/** Everything that an answer depends on. The last three are known for a single connection only. */
+export interface Setting {
+  path: PathId;
+  /** The kind of gateway. It matters on the customer's own paths only. */
+  kind: GatewayKind;
+  /** Whether an administrator approved the system in Agent 365. It matters on Microsoft's own path only. */
+  registered: boolean;
+  inside?: boolean;
+  protection?: Protection;
+  signIn?: ConnectionInput['signIn'];
+}
+
+const say =
+  (has: Has) =>
+  (text: string, note: string, more: Pick<Control, 'status' | 'seen' | 'source'> = {}): Control => ({
+    has,
+    text,
+    note,
+    ...more,
+  });
+const [yes, partly, no, unknown] = [say('yes'), say('partly'), say('no'), say('unknown')];
+
+const PREVIEW = { status: 'preview' } as const;
+/** The checks that an Azure AI Gateway has done by Defender and Purview. */
+const CHECKS = { ...PREVIEW, seen: 'On December 27, 2026.', source: SOURCES.toolThreat };
+const UNSEEN = "WIQD made this connection, and nobody has used one of those in Copilot yet. So this isn't proven.";
+const RULE = 'By default it only records what it finds. A rule of yours in Defender makes it stop the call.';
+
+const JUDGE: Record<ControlId, (s: Setting) => Control> = {
+  answers: ({ path, registered }) => {
+    const seen = !isOwnGateway(path) && (path === 'direct' || registered);
+    return yes(
+      'Recorded',
+      "Purview's audit log has a record of each answer: who asked, when, and the name of every tool that Copilot used. In Cowork it also has each permission that Copilot asked for, and what the person chose. It doesn't have what was sent or what came back.",
+      {
+        seen: seen
+          ? 'In Cowork, between October 17 and November 21, 2026.'
+          : 'In Cowork on other paths. Copilot writes this record itself, whatever stands in between.',
+        source: SOURCES.auditCopilot,
+      },
+    );
+  },
+
+  calls: ({ path, kind, registered, protection }) => {
+    if (path === 'direct')
+      return no('Supplier only', "Only the system's own log has each call. Ask its supplier what they keep.");
+    if (isManaged(path)) {
+      return registered
+        ? yes(
+            'Recorded',
+            "Purview's audit log has a record of each call, with nothing to switch on: person, program, tool, start and end, and the reason when it fails. It doesn't have what was sent or what came back.",
+            {
+              seen: 'For a call from Cowork, on November 21, 2026. On December 28, a test call was on record after 18 minutes.',
+              source: SOURCES.byo,
+            },
+          )
+        : unknown('Not proven', UNSEEN);
+    }
+    if (kind === 'ai-gateway' && protection?.purview !== 'off') {
+      return yes(
+        'Recorded',
+        "Your gateway's log has each call: person, tool, time and result. While the checks are on, Purview's audit log has it too, though it names the gateway as the program.",
+        { ...PREVIEW, seen: 'On December 27, 2026: 205 records for 218 checks.', source: SOURCES.toolThreat },
+      );
+    }
+    const why = {
+      'ai-gateway': 'The checks are off for this connection, so Purview has nothing about single calls.',
+      'api-management': 'Purview has nothing about single calls.',
+      litellm: 'With its guardrail for Agent 365, Microsoft records each call as well.',
+      databricks: 'It is a table in Unity Catalog. Purview has nothing about single calls.',
+      other: 'AWS, Apigee and Kong can all log tool calls. Purview has nothing about single calls.',
+    }[kind];
+    return partly("Gateway's log", `Your gateway's own log has each call. ${why}`, {
+      source: GATEWAY_FACTS[kind].source,
+    });
+  },
+
+  hunting: (s) => {
+    const calls = JUDGE.calls(s).has === 'yes';
+    return (calls ? yes : partly)(
+      calls ? 'Each call' : 'Answers only',
+      `Defender can search the same records as Purview${calls ? '' : ', so single calls are missing there too'}. An administrator switches on its Microsoft 365 connector first.`,
+      { source: isManaged(s.path) && s.registered ? SOURCES.byo : SOURCES.defenderConnector },
+    );
+  },
+
+  activity: ({ path, kind, registered }) => {
+    const counts =
+      'Calls, programs and errors of the last 30 days, on the Activity tab of the system in the admin center.';
+    if (path === 'direct') {
+      return unknown(
+        'Nobody says',
+        "Microsoft doesn't say whether the admin center counts calls that go straight to a server.",
+      );
+    }
+    if (path === 'gateway') return no('No', "Agent 365 doesn't know your gateway, so it can't count its calls.");
+    if (isManaged(path)) {
+      return registered
+        ? yes('Last 30 days', counts, { ...PREVIEW, source: SOURCES.toolsPage })
+        : unknown('Not proven', UNSEEN);
+    }
+    if (kind === 'ai-gateway') return yes('Last 30 days', counts, { ...PREVIEW, source: SOURCES.apimAgent365 });
+    if (kind === 'api-management') {
+      return no('No', 'Agent 365 has this for Azure AI Gateway, but not for API Management.', {
+        source: SOURCES.apimAgent365,
+      });
+    }
+    return unknown('Nobody says', "Microsoft doesn't say whether this works with this gateway.", {
+      source: GATEWAY_FACTS[kind].source,
+    });
+  },
+
+  requests: ({ path, kind }) => {
+    if (path === 'direct') return no('Supplier only', 'Nobody but the supplier sees the request arrive.');
+    if (path === 'managed')
+      return partly(
+        'At your system',
+        "Microsoft's gateway shows you nothing of this. A system of your own sees the request arrive, with every header.",
+      );
+    return kind === 'ai-gateway'
+      ? partly(
+          'At your system',
+          'Azure AI Gateway logs neither headers nor the address of the caller. Your own system can. This Studio shows both for calls that it sends itself.',
+          { seen: 'On December 27, 2026.' },
+        )
+      : yes('Your gateway', 'Your gateway and your own system both see every request, with every header.');
+  },
+
+  plugin: () =>
+    yes(
+      'Admin center',
+      'An administrator chooses the people and groups who get a plugin, or blocks it for everybody.',
+      { source: SOURCES.manageServers },
+    ),
+
+  approval: ({ path, registered }) => {
+    if (path === 'direct') {
+      return partly(
+        'Only the plugin',
+        "Publishing a plugin to everybody needs an administrator. Sharing it with a few people doesn't, and nobody approves the server itself.",
+        { source: SOURCES.coworkManage },
+      );
+    }
+    if (isOwnGateway(path)) {
+      return partly(
+        'Your gateway',
+        `Whoever runs your gateway decides what it offers. Agent 365 ${path === 'registered' ? 'lists it after a sync, and asks nobody first' : 'has no part in it'}.`,
+        path === 'registered' ? { source: SOURCES.toolsGateway } : {},
+      );
+    }
+    return registered
+      ? yes(
+          'By an admin',
+          'The system waits under Requests in the admin center until an administrator has seen its tools, approved it and given consent.',
+          { ...PREVIEW, seen: 'On October 18, 2026.', source: SOURCES.byo },
+        )
+      : no(
+          'Nobody is asked',
+          'WIQD makes the connection right away. Only this Studio asks somebody to approve it first.',
+          {
+            source: SOURCES.wiqdConnector,
+          },
+        );
+  },
+
+  inventory: ({ path, registered }) => {
+    if (path === 'direct') {
+      return partly(
+        'Via its plugins',
+        'The admin center lists the servers that plugins bring, and which plugins use each one.',
+        { source: SOURCES.manageServers },
+      );
+    }
+    if (path === 'gateway') {
+      return partly(
+        'Address only',
+        "The admin center lists the address that a plugin brings. It doesn't show that a gateway is behind it, or what else that offers.",
+        { source: SOURCES.manageServers },
+      );
+    }
+    if (path === 'registered') {
+      return yes(
+        'After each sync',
+        'Every MCP server on your gateway appears under Agents, Tools. An administrator starts each sync by hand.',
+        { ...PREVIEW, source: SOURCES.toolsGateway },
+      );
+    }
+    return registered
+      ? yes('Admin center', 'Every registered system is under Agents, Tools, with its tools.', {
+          ...PREVIEW,
+          source: SOURCES.toolsPage,
+        })
+      : unknown('Not proven', UNSEEN);
+  },
+
+  block: ({ path, registered }) => {
+    if (path === 'direct') {
+      return partly(
+        'Plugins too',
+        'Blocking the server in the admin center also blocks every plugin that uses it. Other programs can still call it.',
+        { source: SOURCES.manageServers },
+      );
+    }
+    if (path === 'gateway') {
+      return partly(
+        'Your gateway',
+        'Take it off your gateway. In the admin center you can only block the plugins that use it.',
+      );
+    }
+    if (path === 'registered') {
+      return yes('Admin center', 'Agent 365 tells your gateway, which then refuses every call.', {
+        ...PREVIEW,
+        source: SOURCES.apimAgent365,
+      });
+    }
+    return registered
+      ? partly(
+          'Not at once',
+          "Microsoft's gateway should then refuse every call. In our one test, in October 2026, calls still got through 20 minutes later. Blocking its tools one by one was quicker.",
+          { ...PREVIEW, source: SOURCES.byo },
+        )
+      : partly(
+          'As a connector',
+          "Cowork obeys what the admin center allows and blocks for Power Platform connectors. Whether that covers one that WIQD made isn't proven.",
+          { source: SOURCES.coworkConnectors },
+        );
+  },
+
+  tool: ({ path, kind, registered }) => {
+    if (path === 'direct') return no('All or nothing', 'Copilot can use every tool that the server offers.');
+    if (path === 'registered' && kind === 'ai-gateway') {
+      return yes('Admin center', 'One by one, in the admin center or in this Studio. Your gateway enforces it.', {
+        ...PREVIEW,
+        source: SOURCES.apimAgent365,
+      });
+    }
+    if (isOwnGateway(path)) {
+      const more = {
+        'ai-gateway': 'This Studio does that for you.',
+        'api-management': 'This Studio does that for you. From the admin center, only a whole system can be blocked.',
+        litellm: 'Whether the admin center can do it depends on the server.',
+        databricks: 'Whether the admin center can do it depends on the server.',
+        other: 'AWS, Apigee and Kong can all do that.',
+      }[kind];
+      return partly('Your gateway', `Let your gateway offer only the tools that you approve. ${more}`, {
+        source: GATEWAY_FACTS[kind].source,
+      });
+    }
+    return registered
+      ? yes(
+          'Admin center',
+          'One by one. It took about eight minutes when we tried it. Microsoft calls this planned for servers of your own.',
+          { ...PREVIEW, seen: 'On October 18, 2026.', source: SOURCES.manageServers },
+        )
+      : no('All or nothing', 'Copilot can use every tool that the server offers.');
+  },
+
+  person: ({ path, kind, signIn }) => {
+    const who = signIn && signIn.kind !== 'unknown' ? identityOf({ path, signIn }).who : 'person';
+    if (who === 'nobody') return say('moot')('No sign-in', 'The system answers anyone, so it is not told who asks.');
+    if (who === 'shared') {
+      return no(
+        'Shared account',
+        "The gateway signs in for everyone. Its own log has who asked, and the system can't tell people apart.",
+      );
+    }
+    if (path === 'direct')
+      return yes('Yes', 'People sign in to the system themselves, so their own permissions apply.');
+    if (isManaged(path)) {
+      return yes(
+        'Yes',
+        'Each person connects once. After that the system sees that person, with their own permissions.',
+        {
+          seen: 'On December 28, 2026.',
+        },
+      );
+    }
+    return kind === 'ai-gateway' || kind === 'api-management'
+      ? yes('Yes', 'Your gateway exchanges the Microsoft Entra sign-in for one that names the same person.', {
+          seen: 'On December 27, 2026.',
+        })
+      : partly('Not always', 'Your gateway has to pass the person on. Many sign in with one account for everybody.');
+  },
+
+  threats: ({ path, kind, registered, protection }) => {
+    if (path === 'direct') return no('No', 'Defender only checks calls that pass a gateway which asks it to.');
+    if (isManaged(path)) {
+      return registered
+        ? yes('Both ways', `Defender reads what is sent and what comes back. ${RULE}`, {
+            status: 'released',
+            source: SOURCES.defenderRules,
+          })
+        : unknown('Not proven', UNSEEN);
+    }
+    if (kind === 'ai-gateway') {
+      const part = checkedPart(protection, 'Defender', RULE);
+      return part ?? yes('Both ways', `Defender reads what is sent and what comes back. ${RULE}`, CHECKS);
+    }
+    if (kind === 'api-management')
+      return no('No', 'Azure API Management has no such check. An Azure AI Gateway has.', {
+        source: SOURCES.apimAgent365,
+      });
+    if (kind === 'litellm') {
+      return partly(
+        'Requests only',
+        "LiteLLM's guardrail for Agent 365 asks Defender before each call. Microsoft has to switch it on for your tenant first.",
+        { ...PREVIEW, source: SOURCES.litellmGuardrail },
+      );
+    }
+    return no('No', "Neither Microsoft nor the gateway's vendor documents a link to Defender.", {
+      source: GATEWAY_FACTS[kind].source,
+    });
+  },
+
+  content: ({ path, kind, protection }) => {
+    if (path === 'direct') return no('No', 'Purview sees the conversation, but not what goes to the server.');
+    if (isManaged(path)) {
+      return unknown(
+        'Nobody says',
+        'Microsoft names only Defender for checks at its own gateway. Purview keeps a record that each call took place.',
+        { source: SOURCES.defenderRules },
+      );
+    }
+    if (kind === 'ai-gateway') {
+      const does = 'Purview takes part in the same check, and looks for sensitive information.';
+      return checkedPart(protection, 'Purview', does) ?? yes('Both ways', does, CHECKS);
+    }
+    return no(
+      'No',
+      kind === 'api-management'
+        ? 'Azure API Management has no such check. An Azure AI Gateway has.'
+        : kind === 'litellm'
+          ? "LiteLLM's guardrail for Purview reads what goes to AI models, not what goes to tools."
+          : "Neither Microsoft nor the gateway's vendor documents a link to Purview for tool calls.",
+      { source: GATEWAY_FACTS[kind].source },
+    );
+  },
+
+  limit: ({ path, kind, protection }) => {
+    if (path === 'direct') return no('No', "Only the supplier's own limits apply.");
+    if (isManaged(path)) return no('No', "You can't set one at Microsoft's gateway. Your own system or firewall can.");
+    if (kind !== 'ai-gateway' && kind !== 'api-management') {
+      return yes('Your gateway', "Set it there. This Studio can't see or change it.", {
+        source: GATEWAY_FACTS[kind].source,
+      });
+    }
+    return protection && !protection.callsPerMinute
+      ? no('Not set', 'No limit is set for this connection.')
+      : yes(
+          protection ? `${protection.callsPerMinute} a minute` : 'Per person',
+          `${protection ? `${count(protection.callsPerMinute, 'request')} a minute for each person.` : 'As many a minute as you choose, for each person.'} Connecting and listing tools count too.`,
+        );
+  },
+
+  hidden: ({ path, inside }) => {
+    if (isOwnGateway(path)) {
+      return inside === false
+        ? no('Not here', 'This system has a public address. Your gateway could also reach one that has none.')
+        : yes(
+            'Possible',
+            'Your gateway can reach into your network. Then only the gateway has a public address, and the system has none.',
+            { ...PREVIEW, seen: 'On December 27, 2026.', source: SOURCES.aiGatewayNetwork },
+          );
+    }
+    return path === 'direct'
+      ? no('No', 'The server must be on the internet.')
+      : no('No', "Microsoft's gateway needs a public address to call.", { source: SOURCES.byo });
+  },
+};
+
+/** What the checks of one connection cover, when that isn't everything. */
+function checkedPart(protection: Protection | undefined, who: string, does: string): Control | null {
+  switch (protection?.purview) {
+    case 'arguments':
+      return partly('Requests only', `${who} doesn't read what comes back. ${does}`, CHECKS);
+    case 'results':
+      return partly('Answers only', `${who} doesn't read what is sent. ${does}`, CHECKS);
+    case 'off':
+      return no('Switched off', `The checks are off for this connection, so ${who} reads none of its calls.`);
+    default:
+      return null;
+  }
+}
+
+/** What a path offers in general, for a gateway of this kind. Servers behind Microsoft's gateway count as registered. */
+export const controlOf = (id: ControlId, path: PathId, kind: GatewayKind = 'ai-gateway'): Control =>
+  JUDGE[id]({ path, kind, registered: true });
+
+/** Everything that a path offers in general. */
+export const controlsOn = (path: PathId, kind?: GatewayKind): Controls =>
+  Object.fromEntries(CONTROLS.map(({ id }) => [id, controlOf(id, path, kind)])) as Controls;
+
+/** What one connection has in place, with its own settings. */
+export function controlsOf(
+  c: Pick<ConnectionInput, 'path' | 'signIn' | 'gateway' | 'system'> & Partial<Pick<ConnectionInput, 'protection'>>,
+): Controls {
+  const setting: Setting = {
+    path: c.path,
+    kind: gatewayKind(c.gateway),
+    registered: isRegistered(c),
+    signIn: c.signIn,
+    ...(c.system.reachable === 'unknown' ? {} : { inside: isInside(c) }),
+    ...(c.protection ? { protection: c.protection } : {}),
+  };
+  return Object.fromEntries(CONTROLS.map(({ id }) => [id, JUDGE[id](setting)])) as Controls;
+}
+
+/** How much of a goal a path covers, from 0 to 5. Half a point for what only works in part. */
+export const scoreOf = (goal: Goal, controls: Controls): number =>
+  CONTROLS.filter((c) => c.goal === goal).reduce(
+    (sum, { id }) => sum + ({ yes: 1, moot: 1, partly: 0.5, no: 0, unknown: 0 } as const)[controls[id].has],
+    0,
+  );
