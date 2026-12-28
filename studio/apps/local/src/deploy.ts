@@ -34,10 +34,28 @@ interface Group {
   name: string;
   location: string;
   tags?: Record<string, string>;
+  /** Set when the group belongs to another Azure resource, such as the one behind an app environment. */
+  managedBy?: string | null;
   properties?: { provisioningState: string };
 }
 
+/** Azure copies tags to the groups that it manages itself, so the tag alone doesn't make one the Studio's own. */
+const isStudio = (g: Group) => g.tags?.app === TAG && !g.managedBy;
+
 const isGoing = (g: Group) => g.properties?.provisioningState === 'Deleting';
+
+/** What setup can switch on, by the names that it writes on the resource group. */
+const OPTIONS = ['private', 'apim', 'managed', 'studio'];
+const optionsOf = (g: Group) => g.tags?.options?.split(' ').filter(Boolean) ?? [];
+
+/** Whether another copy of the code made this Studio, with options that this one doesn't have and would break. */
+const isForeign = (g: Group) => isStudio(g) && optionsOf(g).some((o) => !OPTIONS.includes(o));
+
+/** The same for the resource group that somebody chose. Asked before setup changes anything. */
+export async function holdsForeignStudio(azure: Azure, choice: Choice): Promise<boolean> {
+  const found = await azure.find(azure.arm<Group>('GET', groupId(choice), undefined, { api: GROUPS }));
+  return found !== null && isForeign(found);
+}
 
 /** Creates the resource group, or checks that an existing one belongs to the Studio. */
 export async function ensureGroup(
@@ -49,17 +67,17 @@ export async function ensureGroup(
   const id = groupId(choice);
   const read = () => azure.find(azure.arm<Group>('GET', id, undefined, { api: GROUPS }));
   let found = await read();
-  while (found?.tags?.app === TAG && isGoing(found)) {
+  while (found && isStudio(found) && isGoing(found)) {
     onProgress('Waiting for Azure to delete the old one');
     await pause(10_000);
     found = await read();
   }
   if (found) {
-    if (found.tags?.app === TAG) return;
+    if (isStudio(found)) return;
     const { value } = await azure.arm<{ value: unknown[] }>('GET', `${id}/resources?$top=1`, undefined, {
       api: GROUPS,
     });
-    if (value.length) {
+    if (value.length || found.managedBy) {
       throw new SetupError(
         `The resource group ${choice.resourceGroup} already holds other things.`,
         'Go back and enter a different name.',
@@ -399,13 +417,15 @@ export async function findStudios(azure: Azure, subscriptionIds: string[]): Prom
     subscriptionIds.map(async (subscriptionId) => {
       const filter = encodeURIComponent(`tagName eq 'app' and tagValue eq '${TAG}'`);
       const at = `/subscriptions/${subscriptionId}/resourcegroups?$filter=${filter}`;
-      const groups = (await azure.all<Group>(at, GROUPS).catch(() => [])).filter((g) => !isGoing(g));
+      const groups = (await azure.all<Group>(at, GROUPS).catch(() => [])).filter(
+        (g) => isStudio(g) && !isGoing(g) && !isForeign(g),
+      );
       return groups.map((g) => ({
         subscriptionId,
         resourceGroup: g.name,
         region: g.location,
         url: g.tags?.url ?? '',
-        options: g.tags?.options?.split(' ') ?? [],
+        options: optionsOf(g),
         allowedWiqd: g.tags?.wiqd === 'allowed',
       }));
     }),
@@ -433,7 +453,7 @@ export async function removeGroup(
   const read = () => azure.find(azure.arm<Group>('GET', id, undefined, { api: GROUPS }));
   const group = await read();
   if (group) {
-    if (group.tags?.app !== TAG) {
+    if (!isStudio(group) || isForeign(group)) {
       throw new SetupError(`Setup didn't create ${choice.resourceGroup}, so it won't delete it.`);
     }
     if (!isGoing(group)) {

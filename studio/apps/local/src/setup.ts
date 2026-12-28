@@ -12,6 +12,7 @@ import {
   type Existing,
   findApiManagement,
   findStudios,
+  holdsForeignStudio,
   IMAGES,
   note,
   type Operation,
@@ -426,6 +427,12 @@ export class Setup {
       if (!subscription) throw new SetupError('Choose a subscription.');
       if (!subscription.owner) throw new SetupError(`You need the Owner role on ${subscription.name}.`);
       if (view.administrator === false) throw new SetupError('Sign in as a Global Administrator of this tenant.');
+      if (await holdsForeignStudio(this.azure, choice)) {
+        throw new SetupError(
+          `Another copy of the code set up the Studio in ${choice.resourceGroup}, with options that this one doesn't have.`,
+          'Enter a different name for the resource group.',
+        );
+      }
       // Asked of Azure, not of the tags, so an instance from an attempt that never finished isn't left running.
       const dropping = !choice.apiManagement && Boolean(await findApiManagement(this.azure, choice).catch(() => null));
 
@@ -497,12 +504,14 @@ export class Setup {
     const suffix = suffixFor(choice.subscriptionId, choice.resourceGroup);
     const tags = { app: TAG };
 
+    // Nothing else starts before the resource group turned out to be the right one.
+    const group = ensureGroup(azure, choice, suffix, (detail) => this.set('services', 'working', detail));
     const services = this.work('services', async (say) => {
-      await ensureGroup(azure, choice, suffix, say);
+      await group;
       await registerServices(azure, choice, say);
       if (choice.apiManagement) await releaseApiManagement(azure, choice, say);
     });
-    const apps = this.work('apps', (say) => ensureApps(azure, suffix, choice.apiManagement, say));
+    const apps = group.then(() => this.work('apps', (say) => ensureApps(azure, suffix, choice.apiManagement, say)));
     const dropped = dropping && this.work('remove', (say) => this.dropApiManagement(choice, suffix, apps, say));
     const base = services.then(() => this.base(choice, suffix, tags));
     const registry = `acrstudio${suffix}`;

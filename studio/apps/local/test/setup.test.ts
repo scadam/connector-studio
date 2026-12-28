@@ -10,6 +10,7 @@ import {
   ensureGroup,
   findStudios,
   groupId,
+  holdsForeignStudio,
   imageTag,
   removeApiManagement,
   removeGroup,
@@ -110,6 +111,30 @@ describe('the resource group', () => {
     await expect(removeGroup(a, choice, () => undefined, accepted)).rejects.toThrow("didn't create");
     expect(written(a)).toEqual([]);
     expect(accepted).not.toHaveBeenCalled();
+  });
+
+  it('is left alone when another copy of the code made it, with more options than this one has', async () => {
+    const tags = { app: TAG, url: 'https://studio.example', options: 'private teleport studio' };
+    const a = azure({ tags, properties: { provisioningState: 'Succeeded' } });
+    expect(await holdsForeignStudio(a, choice)).toBe(true);
+    await expect(removeGroup(a, choice, () => undefined)).rejects.toThrow("didn't create");
+    expect(written(a)).toEqual([]);
+    const all = async () => [{ name: 'theirs', location: 'eastus2', tags }];
+    expect(await findStudios({ all } as unknown as Azure, ['s1'])).toEqual([]);
+
+    const ours = { app: TAG, options: 'private managed studio' };
+    expect(await holdsForeignStudio(azure({ tags: ours }), choice)).toBe(false);
+  });
+
+  it("isn't one that Azure manages itself, although Azure copies the Studio's tag to it", async () => {
+    const managed = { name: 'ME_env', location: 'eastus2', tags: { app: TAG }, managedBy: '/subscriptions/s1/env' };
+    const a = azure({ ...managed, properties: { provisioningState: 'Succeeded' } });
+    await expect(ensureGroup(a, choice, 'abc123', () => undefined)).rejects.toThrow('already holds other things');
+    await expect(removeGroup(a, choice, () => undefined)).rejects.toThrow("didn't create");
+    expect(written(a)).toEqual([]);
+    // What is left of a Studio while Azure deletes it, so nobody may carry on in there.
+    const all = async () => [managed];
+    expect(await findStudios({ all } as unknown as Azure, ['s1'])).toEqual([]);
   });
 
   it('takes the call log with it for good, before anything else', async () => {
