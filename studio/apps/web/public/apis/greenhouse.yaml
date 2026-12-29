@@ -1,0 +1,154 @@
+# What the app may do is set in Greenhouse. The name of a permission has to be sent all the same.
+openapi: 3.0.3
+info:
+  title: Greenhouse
+  version: '3'
+servers:
+  - url: https://harvest.greenhouse.io/v3
+security:
+  - app: []
+components:
+  securitySchemes:
+    app:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://auth.greenhouse.io/token
+          scopes: { 'harvest:candidates:list': Read candidates }
+paths:
+  /jobs:
+    get:
+      operationId: list_jobs
+      summary: List jobs
+      description: Returns the jobs that you hire for.
+      parameters:
+        - name: status
+          in: query
+          description: Only jobs in this state.
+          schema: { type: string, enum: [open, draft, closed] }
+        - name: per_page
+          in: query
+          description: 'How many to return, up to 500.'
+          schema: { type: integer }
+        - name: cursor
+          in: query
+          description: Continues a list. Use the one from the answer before.
+          schema: { type: string }
+      responses: { '200': { description: Jobs. } }
+  /candidates:
+    get:
+      operationId: find_candidates
+      summary: Find candidates
+      description: Returns people who applied or whom somebody added. The newest come first.
+      parameters:
+        - name: email
+          in: query
+          description: Exact email address.
+          schema: { type: string }
+        - name: tag
+          in: query
+          description: Only candidates with this tag.
+          schema: { type: string }
+        - name: ids
+          in: query
+          description: 'Only these IDs, separated with commas.'
+          schema: { type: string }
+        - name: per_page
+          in: query
+          description: 'How many to return, up to 500.'
+          schema: { type: integer }
+      responses: { '200': { description: Candidates. } }
+    post:
+      operationId: add_candidate
+      summary: Add a candidate
+      description: Adds a person, and an application for a job if you name one. Repeat it to the person who asks first.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [first_name, last_name]
+              properties:
+                first_name: { type: string }
+                last_name: { type: string }
+                company: { type: string, description: Where the person works now. }
+                title: { type: string, description: Current job title. }
+                email_addresses:
+                  type: array
+                  items:
+                    type: object
+                    required: [value, type]
+                    properties:
+                      value: { type: string }
+                      type: { type: string, enum: [personal, work, other] }
+                application:
+                  type: object
+                  required: [job_id]
+                  properties: { job_id: { type: integer, description: ID of the job. } }
+      responses: { '201': { description: The candidate. } }
+  /applications:
+    get:
+      operationId: list_applications
+      summary: List applications
+      description: Returns applications with their stage and state. Use it for how far candidates for a job have come.
+      parameters:
+        - name: job_ids
+          in: query
+          description: 'Only for these jobs. IDs, separated with commas.'
+          schema: { type: string }
+        - name: candidate_ids
+          in: query
+          description: 'Only of these candidates. IDs, separated with commas.'
+          schema: { type: string }
+        - name: status
+          in: query
+          description: Only in this state.
+          schema: { type: string, enum: [active, in_process, hired, rejected, converted] }
+        - name: per_page
+          in: query
+          description: 'How many to return, up to 500.'
+          schema: { type: integer }
+      responses: { '200': { description: Applications. } }
+  /interviews:
+    get:
+      operationId: list_interviews
+      summary: List interviews
+      description: Returns interviews with their times and states.
+      parameters:
+        - name: application_ids
+          in: query
+          description: 'Only for these applications. IDs, separated with commas.'
+          schema: { type: string }
+        - name: starts_at
+          in: query
+          description: 'Only in this span of time. Example: gte|2027-01-04T00:00:00Z'
+          schema: { type: string }
+        - name: status
+          in: query
+          description: 'Only in this state. Example: scheduled, awaiting_feedback, complete'
+          schema: { type: string }
+        - name: per_page
+          in: query
+          description: 'How many to return, up to 500.'
+          schema: { type: integer }
+      responses: { '200': { description: Interviews. } }
+  /offers:
+    get:
+      operationId: list_offers
+      summary: List offers
+      description: Returns offers to candidates with their state and start date.
+      parameters:
+        - name: status
+          in: query
+          description: Only in this state.
+          schema: { type: string, enum: [Created, Accepted, Rejected, Deprecated] }
+        - name: job_ids
+          in: query
+          description: 'Only for these jobs. IDs, separated with commas.'
+          schema: { type: string }
+        - name: per_page
+          in: query
+          description: 'How many to return, up to 500.'
+          schema: { type: integer }
+      responses: { '200': { description: Offers. } }

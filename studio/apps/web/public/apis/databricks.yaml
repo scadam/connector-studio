@@ -1,0 +1,129 @@
+openapi: 3.0.3
+info:
+  title: Databricks
+  version: '2'
+servers:
+  - url: https://{workspaceHost}/api
+security:
+  - app: []
+components:
+  securitySchemes:
+    app:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://{workspaceHost}/oidc/v1/token
+          scopes: { all-apis: Use the workspace }
+paths:
+  /2.0/sql/warehouses:
+    get:
+      operationId: list_sql_warehouses
+      summary: List SQL warehouses
+      description: Returns the SQL warehouses with their IDs and states. You need the ID of one to run a query.
+      responses: { '200': { description: Warehouses. } }
+  /2.1/unity-catalog/tables:
+    get:
+      operationId: list_tables
+      summary: List tables
+      description: Returns the tables of a schema with their columns. Use it before you write a query.
+      parameters:
+        - name: catalog_name
+          in: query
+          required: true
+          description: Name of the catalog.
+          schema: { type: string }
+        - name: schema_name
+          in: query
+          required: true
+          description: Name of the schema.
+          schema: { type: string }
+        - name: max_results
+          in: query
+          description: 'How many tables to return, up to 50.'
+          schema: { type: integer }
+      responses: { '200': { description: Tables. } }
+  /2.2/jobs/list:
+    get:
+      operationId: list_jobs
+      summary: List jobs
+      description: Returns the jobs with their IDs and schedules.
+      parameters:
+        - name: name
+          in: query
+          description: Exact name of one job.
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many jobs to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: Jobs. } }
+  /2.2/jobs/runs/list:
+    get:
+      operationId: list_job_runs
+      summary: List runs of jobs
+      description: 'Returns the latest runs, the newest first. Use it for whether a job has worked, and why not.'
+      parameters:
+        - name: job_id
+          in: query
+          description: Only the runs of this job.
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many runs to return, up to 25.'
+          schema: { type: integer }
+      responses: { '200': { description: Runs. } }
+  /2.0/sql/statements:
+    post:
+      operationId: run_sql
+      summary: Run SQL
+      description: >-
+        Runs one SQL statement and returns its rows. If it takes longer than the time you allow, the answer has an
+        ID for "Get the result of SQL". SQL can also change or delete data, so show the statement to the person
+        before you run anything but a SELECT.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [warehouse_id, statement]
+              properties:
+                warehouse_id: { type: string, description: ID of the SQL warehouse. }
+                statement:
+                  type: string
+                  description: 'The statement. Example: SELECT * FROM sales.orders LIMIT 10'
+                catalog: { type: string, description: Catalog for names that don't say it. }
+                schema: { type: string, description: Schema for names that don't say it. }
+                row_limit: { type: integer, description: How many rows to return at most. }
+                wait_timeout:
+                  type: string
+                  description: 'How long to wait, from 5s to 50s. Example: 30s'
+      responses: { '200': { description: Rows or an ID. } }
+  /2.0/sql/statements/{statement_id}:
+    get:
+      operationId: get_sql_result
+      summary: Get the result of SQL
+      description: >-
+        Returns the state and the rows of a statement that was still running. A long result comes in parts, and this
+        returns the first one.
+      parameters:
+        - name: statement_id
+          in: path
+          required: true
+          description: ID of the statement.
+          schema: { type: string }
+      responses: { '200': { description: State and rows. } }
+  /2.2/jobs/run-now:
+    post:
+      operationId: start_job
+      summary: Start a job
+      description: Starts a job now. Repeat its name to the person before you do it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [job_id]
+              properties: { job_id: { type: integer, description: ID of the job. } }
+      responses: { '200': { description: The run. } }

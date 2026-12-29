@@ -1,0 +1,143 @@
+openapi: 3.0.3
+info:
+  title: Intercom
+  version: '2.19'
+servers:
+  - url: https://api.intercom.io
+security:
+  - token: []
+components:
+  securitySchemes:
+    token: { type: http, scheme: bearer, x-asks: [Access token] }
+x-headers:
+  Intercom-Version: '2.19'
+paths:
+  /conversations/search:
+    post:
+      operationId: search_conversations
+      summary: Search conversations
+      description: Finds conversations with customers. Use it for what is still open or for what somebody wrote about.
+      x-reads: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query:
+                  type: object
+                  required: [field, operator, value]
+                  properties:
+                    field:
+                      type: string
+                      description: 'Examples: state, source.body, contact_ids, updated_at'
+                    operator:
+                      type: string
+                      enum: ['=', '!=', '>', '<', '~']
+                      description: 'The sign ~ means contains.'
+                    value:
+                      type: string
+                      description: 'Example: open. Write a time as a Unix time in seconds.'
+                pagination:
+                  type: object
+                  properties:
+                    per_page: { type: integer, description: 'How many to return, up to 150.' }
+      responses: { '200': { description: Conversations. } }
+  /conversations/{conversation_id}:
+    get:
+      operationId: get_conversation
+      summary: Get a conversation
+      description: Returns one conversation with everything that was written.
+      parameters:
+        - name: conversation_id
+          in: path
+          required: true
+          description: ID of the conversation.
+          schema: { type: string }
+        - name: display_as
+          in: query
+          description: Write plaintext to get the messages without HTML.
+          schema: { type: string }
+      responses: { '200': { description: The conversation. } }
+  /contacts/search:
+    post:
+      operationId: search_contacts
+      summary: Search contacts
+      description: 'Finds customers and visitors by their name, their email address or another field.'
+      x-reads: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query:
+                  type: object
+                  required: [field, operator, value]
+                  properties:
+                    field: { type: string, description: 'Examples: email, name, created_at' }
+                    operator:
+                      type: string
+                      enum: ['=', '!=', '>', '<', '~']
+                      description: 'The sign ~ means contains.'
+                    value: { type: string }
+                pagination:
+                  type: object
+                  properties:
+                    per_page: { type: integer, description: 'How many to return, up to 150.' }
+      responses: { '200': { description: Contacts. } }
+  /articles/search:
+    get:
+      operationId: search_articles
+      summary: Search help articles
+      description: Finds articles in your help center.
+      parameters:
+        - name: phrase
+          in: query
+          required: true
+          description: Words to look for.
+          schema: { type: string }
+        - name: state
+          in: query
+          description: Only articles in this state.
+          schema: { type: string, enum: [published, draft, all] }
+      responses: { '200': { description: Articles. } }
+  /admins:
+    get:
+      operationId: list_teammates
+      summary: List teammates
+      description: Returns the people of your own team with their IDs. You need the ID of one to write a note.
+      responses: { '200': { description: Teammates. } }
+  /conversations/{conversation_id}/reply:
+    post:
+      operationId: write_in_conversation
+      summary: Write a note or a reply
+      description: >-
+        Writes a note for your own team, or a reply that the customer gets. Show the text to the person before you
+        send a reply.
+      parameters:
+        - name: conversation_id
+          in: path
+          required: true
+          description: ID of the conversation.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message_type, type, admin_id, body]
+              properties:
+                message_type:
+                  type: string
+                  enum: [note, comment]
+                  description: A note is for your team. A comment goes to the customer.
+                type: { type: string, enum: [admin] }
+                admin_id: { type: string, description: ID of the teammate who writes it. }
+                body: { type: string, description: The text. Simple HTML is allowed. }
+      responses: { '200': { description: The conversation. } }

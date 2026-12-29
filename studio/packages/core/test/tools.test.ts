@@ -3,6 +3,7 @@ import {
   acceptPending,
   classify,
   diffTools,
+  exampleIn,
   fingerprint,
   maySay,
   mergeScan,
@@ -39,6 +40,22 @@ describe('classify', () => {
   ] as const)('%j is %s, decided by the %s', (tool, access, accessFrom) => {
     expect(classify(tool)).toEqual({ access, accessFrom });
   });
+});
+
+describe('the example in a hint', () => {
+  it.each([
+    ['Two-letter country code. Example: DE', 'DE'],
+    ['The number of the company at the SEC (CIK), with 10 digits. Example: 0000789019 for Microsoft', '0000789019'],
+    ["Combine conditions with and. Example: name eq 'Megan Bowen' and age gt 5", "name eq 'Megan Bowen' and age gt 5"],
+    ['Separate several with a semicolon. Example: DE;FR. Use all for every country.', 'DE;FR'],
+    ['Examples: state:in:open,closed or state:eq:open', 'state:in:open,closed'],
+    ['Kind of record. Example: Leads, Contacts, Accounts', 'Leads'],
+    ['Fields to return. Example: id,name,status', 'id,name,status'],
+    ['A query. Example: select Name, Stage from Deals order by Name', 'select Name, Stage from Deals order by Name'],
+    ['JSON text. Example: {"a": ["b", "c"], "size": 25}. Use {} for all.', '{"a": ["b", "c"], "size": 25}'],
+    ['How many to return.', ''],
+    [undefined, ''],
+  ])('%s', (hint, example) => expect(exampleIn(hint)).toBe(example));
 });
 
 describe('a new scan never widens access', () => {

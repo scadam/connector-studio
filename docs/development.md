@@ -10,6 +10,7 @@ You need [Node.js](https://nodejs.org) 24.15 or later. For the demo systems, als
 | `studio/packages/core` | The model, the checks, the recommendations, and the builders for gateway settings, plugins and workspaces |
 | `studio/packages/core/data` | The lists of systems, and what the demo systems offer |
 | `studio/apps/web` | The web app |
+| `studio/apps/web/public/apis` | A short description of each REST API in the list |
 | `studio/apps/api` | Its API: sign-in, storage, Azure, Microsoft Graph and the gateway |
 | `studio/apps/local` | The setup page. It needs nothing but Node.js, so it opens right after somebody got the code |
 | `studio/infra` | Bicep for everything in Azure |
@@ -45,6 +46,18 @@ ruff check . && pytest
 ## The lists of systems
 
 `mcp-servers.json` and `rest-apis.json` in `studio/packages/core/data` have one system on each line. In the `studio` folder, `npm run catalog` tests every address again, the way Copilot would call it, but without a sign-in. With `-- --save` it keeps what it saw. What a system *needs* is a person's judgment, from the supplier's documentation.
+
+**To add a REST API,** add a line to the list, and a description to `studio/apps/web/public/apis` with the same ID. It is an OpenAPI file with the few operations that people need most. A few words of our own say how to sign in:
+
+| Word | What it is for |
+| --- | --- |
+| `x-asks` | What somebody enters when they publish it, such as `[Email address, API token]` |
+| `x-format` | How that becomes a header, such as `Bearer {}` or `Basic {}:{}` |
+| `x-headers` | Headers that never change, such as the version of the API |
+| `x-token-parameters` | What a request for a token needs besides the app and its secret |
+| `x-reads: true` | A `POST` that only looks something up |
+
+A test checks each entry against its description, and that an Azure gateway can use it.
 
 ## Update your own Studio
 

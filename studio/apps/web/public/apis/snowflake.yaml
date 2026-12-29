@@ -1,0 +1,96 @@
+openapi: 3.0.3
+info:
+  title: Snowflake
+  version: '2'
+servers:
+  - url: https://{accountIdentifier}.snowflakecomputing.com/api/v2
+security:
+  - token: []
+components:
+  securitySchemes:
+    token: { type: http, scheme: bearer, x-asks: [Programmatic access token] }
+x-headers:
+  User-Agent: Connector-Studio/1.0
+  X-Snowflake-Authorization-Token-Type: PROGRAMMATIC_ACCESS_TOKEN
+paths:
+  /databases:
+    get:
+      operationId: list_databases
+      summary: List databases
+      description: Returns the databases that the token may see.
+      parameters:
+        - name: like
+          in: query
+          description: 'Pattern for the name. Example: SALES%'
+          schema: { type: string }
+        - name: showLimit
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: Databases. } }
+  /databases/{database}/schemas/{schema}/tables:
+    get:
+      operationId: list_tables
+      summary: List tables
+      description: Returns the tables of a schema. Use it before you write a query.
+      parameters:
+        - name: database
+          in: path
+          required: true
+          description: 'Name of the database. Example: SALES'
+          schema: { type: string }
+        - name: schema
+          in: path
+          required: true
+          description: 'Name of the schema. Example: PUBLIC'
+          schema: { type: string }
+        - name: like
+          in: query
+          description: 'Pattern for the name. Example: ORDER%'
+          schema: { type: string }
+        - name: showLimit
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: Tables. } }
+  /statements:
+    post:
+      operationId: run_sql
+      summary: Run SQL
+      description: >-
+        Runs one SQL statement and returns its rows. If it takes longer than 45 seconds, the answer has a handle for
+        "Get the result of SQL". SQL can also change or delete data, so show the statement to the person before you
+        run anything but a SELECT.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [statement]
+              properties:
+                statement:
+                  type: string
+                  description: 'The statement. Example: SELECT * FROM ORDERS LIMIT 10'
+                database: { type: string, description: Database for names that don't say it. }
+                schema: { type: string, description: Schema for names that don't say it. }
+                warehouse: { type: string, description: Warehouse that does the work. }
+                role: { type: string, description: Role to use. }
+                timeout: { type: integer, description: Seconds after which to give up. }
+      responses: { '200': { description: Rows or a handle. } }
+  /statements/{statementHandle}:
+    get:
+      operationId: get_sql_result
+      summary: Get the result of SQL
+      description: Returns the state and the rows of a statement that was still running.
+      parameters:
+        - name: statementHandle
+          in: path
+          required: true
+          description: Handle of the statement.
+          schema: { type: string }
+        - name: partition
+          in: query
+          description: 'Which part of a long result to return, starting with 0.'
+          schema: { type: integer }
+      responses: { '200': { description: State and rows. } }

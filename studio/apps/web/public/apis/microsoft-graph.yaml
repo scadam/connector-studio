@@ -1,0 +1,115 @@
+# Copilot reaches mail, files and meetings by itself. These tools are for what it can't see: people, licenses, devices.
+openapi: 3.0.3
+info:
+  title: Microsoft Graph
+  version: '1.0'
+servers:
+  - url: https://graph.microsoft.com/v1.0
+security:
+  - person: []
+components:
+  securitySchemes:
+    person:
+      type: oauth2
+      flows:
+        authorizationCode:
+          authorizationUrl: https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize
+          tokenUrl: https://login.microsoftonline.com/organizations/oauth2/v2.0/token
+          scopes:
+            https://graph.microsoft.com/User.Read.All: Read all users
+            https://graph.microsoft.com/LicenseAssignment.Read.All: Read licenses
+            https://graph.microsoft.com/ServiceHealth.Read.All: Read the state of Microsoft 365
+            https://graph.microsoft.com/DeviceManagementManagedDevices.Read.All: Read managed devices
+paths:
+  /users:
+    get:
+      operationId: find_users
+      summary: Find users
+      description: 'Returns people in your organization with their jobs, departments and contact details.'
+      parameters:
+        - name: $filter
+          in: query
+          description:
+            "Condition. Examples: startswith(displayName,'Megan') or department eq 'Finance' or accountEnabled eq
+            false"
+          schema: { type: string }
+        - name: $select
+          in: query
+          required: true
+          description: 'Fields to return. Example: id,displayName,userPrincipalName,jobTitle,department,officeLocation'
+          schema: { type: string }
+        - name: $top
+          in: query
+          description: 'How many to return, up to 999.'
+          schema: { type: integer }
+      responses: { '200': { description: People. } }
+  /users/{id}/manager:
+    get:
+      operationId: get_manager
+      summary: Get somebody's manager
+      description: Returns the manager of a person.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID or sign-in name of the person.
+          schema: { type: string }
+      responses: { '200': { description: The manager. } }
+  /users/{id}/directReports:
+    get:
+      operationId: list_direct_reports
+      summary: List somebody's direct reports
+      description: Returns the people who report to a person.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID or sign-in name of the person.
+          schema: { type: string }
+        - name: $select
+          in: query
+          description: 'Fields to return. Example: id,displayName,jobTitle'
+          schema: { type: string }
+      responses: { '200': { description: People. } }
+  /subscribedSkus:
+    get:
+      operationId: list_licenses
+      summary: List licenses
+      description: Returns the licenses that your organization has bought and how many of each are in use.
+      responses: { '200': { description: Licenses. } }
+  /admin/serviceAnnouncement/issues:
+    get:
+      operationId: list_service_issues
+      summary: List problems with Microsoft 365
+      description: 'Returns problems with Exchange, Teams and other services that affect your organization.'
+      parameters:
+        - name: $filter
+          in: query
+          description: 'Condition. Example: isResolved eq false'
+          schema: { type: string }
+        - name: $top
+          in: query
+          description: 'How many to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: Problems. } }
+  /deviceManagement/managedDevices:
+    get:
+      operationId: find_devices
+      summary: Find devices
+      description: 'Returns the PCs and phones that Intune manages, with their owners and whether they meet your rules.'
+      parameters:
+        - name: $filter
+          in: query
+          description: "Condition. Examples: userPrincipalName eq 'megan@contoso.com' or complianceState eq 'noncompliant'"
+          schema: { type: string }
+        - name: $select
+          in: query
+          required: true
+          description: 'Fields to return. Example:
+            deviceName,userPrincipalName,operatingSystem,osVersion,complianceState,lastSyncDateTime'
+          schema: { type: string }
+        - name: $top
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: Devices. } }

@@ -1,5 +1,5 @@
 import { azureGateway, type Connection } from './model.ts';
-import { NotReadyError } from './gateway.ts';
+import { headersFor, NotReadyError } from './gateway.ts';
 import { INNER_TRACE_HEADER } from './route.ts';
 import { callable } from './tools.ts';
 
@@ -40,6 +40,9 @@ const limitCalls = (perMinute: number) =>
 
 /** The token was meant for the gateway. The system behind it never sees it. */
 const dropToken = '<set-header name="Authorization" exists-action="delete" />';
+
+const setHeader = ({ name, value }: { name: string; value: string }) =>
+  `<set-header name="${xml(name)}" exists-action="override"><value>${xml(value)}</value></set-header>`;
 
 /** Lets the Studio see the second hop too. It needs a token from Azure that only people who run this service can get. */
 const traceBoth = `<choose>
@@ -158,7 +161,11 @@ export function compileApim(c: Connection, o: ApimOptions): ApimResource[] {
       },
     },
     // The MCP server passes the caller's token on to this API, so nobody can go around the first check.
-    policy(rest, 'Check the token here too, and keep it from the system', [checkToken(o), dropToken]),
+    policy(rest, 'Check the token here too, and keep it from the system', [
+      checkToken(o),
+      dropToken,
+      ...headersFor(c).map(setHeader),
+    ]),
     {
       path: `/apis/${name}`,
       title: 'Create the MCP server',

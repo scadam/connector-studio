@@ -118,7 +118,7 @@ function ConnectionCard({ connection: c }: { connection: Connection }) {
       <span className="row card-foot">
         <Standing connection={c} />
         <span className="small muted clip">
-          {count(callable(c.tools).length, 'tool')} · {ago(c.updatedAt)}
+          {c.tools.length ? count(callable(c.tools).length, 'tool') : 'Tools not known'} · {ago(c.updatedAt)}
         </span>
       </span>
     </Link>

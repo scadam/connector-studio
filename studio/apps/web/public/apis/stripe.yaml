@@ -1,0 +1,107 @@
+# These tools only read. Stripe takes changes as a form, which an Azure gateway can't send.
+openapi: 3.0.3
+info:
+  title: Stripe
+  version: '1'
+servers:
+  - url: https://api.stripe.com/v1
+security:
+  - key: []
+components:
+  securitySchemes:
+    key: { type: http, scheme: bearer, x-asks: [Restricted API key] }
+paths:
+  /customers/search:
+    get:
+      operationId: search_customers
+      summary: Search customers
+      description: Finds customers by email address or name.
+      parameters:
+        - name: query
+          in: query
+          required: true
+          description: 'Condition. Examples: email:"megan@contoso.com" or name~"contoso"'
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: Customers. } }
+  /invoices:
+    get:
+      operationId: list_invoices
+      summary: List invoices
+      description: Returns invoices. Use it for what is still unpaid. Amounts are in the smallest unit of the currency.
+      parameters:
+        - name: customer
+          in: query
+          description: Only of this customer. The ID starts with cus_.
+          schema: { type: string }
+        - name: status
+          in: query
+          description: Only in this state.
+          schema: { type: string, enum: [draft, open, paid, uncollectible, void] }
+        - name: 'due_date[lte]'
+          in: query
+          description: Only those due by this Unix time in seconds.
+          schema: { type: integer }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: Invoices. } }
+  /payment_intents:
+    get:
+      operationId: list_payments
+      summary: List payments
+      description: Returns payments and why some of them failed. Amounts are in the smallest unit of the currency.
+      parameters:
+        - name: customer
+          in: query
+          description: Only of this customer. The ID starts with cus_.
+          schema: { type: string }
+        - name: 'created[gte]'
+          in: query
+          description: Only those since this Unix time in seconds.
+          schema: { type: integer }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: Payments. } }
+  /subscriptions:
+    get:
+      operationId: list_subscriptions
+      summary: List subscriptions
+      description: Returns subscriptions with their prices and when they renew.
+      parameters:
+        - name: customer
+          in: query
+          description: Only of this customer. The ID starts with cus_.
+          schema: { type: string }
+        - name: status
+          in: query
+          description: 'Only in this state. Example: active, past_due, canceled, all'
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: Subscriptions. } }
+  /disputes:
+    get:
+      operationId: list_disputes
+      summary: List disputes
+      description: Returns payments that customers dispute with their banks and until when you have to answer.
+      parameters:
+        - name: limit
+          in: query
+          description: 'How many to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: Disputes. } }
+  /balance:
+    get:
+      operationId: get_balance
+      summary: Get the balance
+      description: Returns how much money is in your Stripe account and how much of it you can pay out now.
+      responses: { '200': { description: The balance. } }

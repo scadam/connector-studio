@@ -1,0 +1,87 @@
+openapi: 3.0.3
+info:
+  title: Veeva Vault
+  version: '26.2'
+servers:
+  - url: https://{vaultDns}/api/v26.2
+security:
+  - token: []
+components:
+  securitySchemes:
+    token: { type: http, scheme: bearer, x-asks: [API access token] }
+paths:
+  /objects/documents:
+    get:
+      operationId: search_documents
+      summary: Search documents
+      description: 'Finds documents by their names, numbers and other fields, or by their text.'
+      parameters:
+        - name: search
+          in: query
+          required: true
+          description: Words to look for.
+          schema: { type: string }
+        - name: scope
+          in: query
+          description: Where to look.
+          schema: { type: string, enum: [contents, all] }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 200.'
+          schema: { type: integer }
+      responses: { '200': { description: Documents. } }
+  /objects/documents/{doc_id}:
+    get:
+      operationId: get_document
+      summary: Get facts about a document
+      description: 'Returns the fields of a document, such as its state, version, owner and product.'
+      parameters:
+        - name: doc_id
+          in: path
+          required: true
+          description: ID of the document. It is a number.
+          schema: { type: string }
+      responses: { '200': { description: The document. } }
+  /metadata/vobjects:
+    get:
+      operationId: list_objects
+      summary: List kinds of records
+      description: 'Returns the kinds of records in this vault, such as products, studies and countries.'
+      responses: { '200': { description: Kinds of records. } }
+  /vobjects/{object_name}:
+    get:
+      operationId: list_records
+      summary: List records
+      description: Returns the records of one kind.
+      parameters:
+        - name: object_name
+          in: path
+          required: true
+          description: 'Kind of record. Example: product__v'
+          schema: { type: string }
+        - name: fields
+          in: query
+          description: 'Fields to return, separated with commas. Example: id,name__v,status__v'
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 200.'
+          schema: { type: integer }
+      responses: { '200': { description: Records. } }
+  /vobjects/{object_name}/{object_record_id}:
+    get:
+      operationId: get_record
+      summary: Get a record
+      description: Returns one record with its fields.
+      parameters:
+        - name: object_name
+          in: path
+          required: true
+          description: 'Kind of record. Example: product__v'
+          schema: { type: string }
+        - name: object_record_id
+          in: path
+          required: true
+          description: ID of the record.
+          schema: { type: string }
+      responses: { '200': { description: The record. } }

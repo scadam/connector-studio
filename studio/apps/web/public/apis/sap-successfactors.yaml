@@ -1,0 +1,121 @@
+# SAP ends sign-ins with a password on November 12, 2027. "$format=json" keeps it from answering in XML.
+openapi: 3.0.3
+info:
+  title: SAP SuccessFactors
+  version: '2'
+servers:
+  - url: https://{apiServer}/odata/v2
+security:
+  - account: []
+components:
+  securitySchemes:
+    account:
+      type: http
+      scheme: basic
+      x-format: 'Basic {}@{}:{}'
+      x-asks: [User name, Company ID, Password]
+paths:
+  /User?$format=json:
+    get:
+      operationId: find_people
+      summary: Find people
+      description: >-
+        Returns people with their names, email addresses, titles and departments. Dates come as milliseconds since
+        1970. Use it first to find somebody's userId.
+      parameters:
+        - name: $filter
+          in: query
+          description: "Condition. Example: lastName eq 'Vance' and department eq 'Sales'"
+          schema: { type: string }
+        - name: $select
+          in: query
+          required: true
+          description: 'Fields to return. Example: userId,firstName,lastName,email,title,department,division,location,hireDate'
+          schema: { type: string }
+        - name: $top
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: People. } }
+  /EmpJob?$format=json:
+    get:
+      operationId: get_job
+      summary: Get somebody's job
+      description: Returns the job that somebody has today, with its title, department, location and manager.
+      parameters:
+        - name: $filter
+          in: query
+          required: true
+          description: "Condition. Examples: userId eq 'avance' or managerId eq 'avance' for the people who report to somebody"
+          schema: { type: string }
+        - name: $select
+          in: query
+          required: true
+          description: 'Fields to return. Example: userId,jobTitle,jobCode,department,location,company,managerId,position,startDate'
+          schema: { type: string }
+        - name: $top
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: Jobs. } }
+  /EmployeeTime?$format=json:
+    get:
+      operationId: list_time_off
+      summary: List somebody's time off
+      description: Returns when somebody is or was away, of which kind that was, and whether it is approved.
+      parameters:
+        - name: $filter
+          in: query
+          required: true
+          description: "Condition. Example: userId eq 'avance' and startDate ge datetime'2027-01-01T00:00:00'"
+          schema: { type: string }
+        - name: $select
+          in: query
+          required: true
+          description: 'Fields to return. Example: externalCode,userId,timeType,startDate,endDate,quantityInDays,approvalStatus'
+          schema: { type: string }
+        - name: $top
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: Time off. } }
+  /Position?$format=json:
+    get:
+      operationId: find_positions
+      summary: Find positions
+      description: Returns positions in the organization. Use it for which ones are vacant.
+      parameters:
+        - name: $filter
+          in: query
+          description: "Condition. Example: vacant eq true and effectiveStatus eq 'A' and department eq 'SALES'"
+          schema: { type: string }
+        - name: $select
+          in: query
+          required: true
+          description: 'Fields to return. Example: code,externalName_defaultValue,vacant,department,location,company'
+          schema: { type: string }
+        - name: $top
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: Positions. } }
+  /FODepartment?$format=json:
+    get:
+      operationId: list_departments
+      summary: List departments
+      description: Returns departments with their codes, names and the people who lead them.
+      parameters:
+        - name: $filter
+          in: query
+          description: "Condition. Example: status eq 'A'"
+          schema: { type: string }
+        - name: $select
+          in: query
+          required: true
+          description: 'Fields to return. Example: externalCode,name,headOfUnit,parent,status'
+          schema: { type: string }
+        - name: $top
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: Departments. } }

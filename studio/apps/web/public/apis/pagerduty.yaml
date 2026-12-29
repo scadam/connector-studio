@@ -1,0 +1,149 @@
+openapi: 3.0.3
+info:
+  title: PagerDuty
+  version: '2'
+servers:
+  - url: https://api.pagerduty.com
+security:
+  - token: []
+components:
+  securitySchemes:
+    token:
+      type: apiKey
+      in: header
+      name: Authorization
+      x-format: 'Token token={}'
+      x-asks: [API token]
+paths:
+  /incidents:
+    get:
+      operationId: list_incidents
+      summary: List incidents
+      description: Returns incidents with their service, urgency and the people who work on them.
+      parameters:
+        - name: 'statuses[]'
+          in: query
+          description: Only in this state.
+          schema: { type: string, enum: [triggered, acknowledged, resolved] }
+        - name: 'urgencies[]'
+          in: query
+          description: Only with this urgency.
+          schema: { type: string, enum: [high, low] }
+        - name: since
+          in: query
+          description: 'Start. Example: 2027-01-04T00:00:00Z'
+          schema: { type: string }
+        - name: until
+          in: query
+          description: 'End. Example: 2027-01-05T00:00:00Z'
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: Incidents. } }
+  /incidents/{id}:
+    get:
+      operationId: get_incident
+      summary: Get an incident
+      description: Returns one incident.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID of the incident.
+          schema: { type: string }
+      responses: { '200': { description: The incident. } }
+    put:
+      operationId: update_incident
+      summary: Acknowledge or resolve an incident
+      description: Says that somebody is working on an incident, or that it is over. Repeat it to the person first.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID of the incident.
+          schema: { type: string }
+        - name: From
+          in: header
+          required: true
+          description: Email address of the PagerDuty user who does it.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [incident]
+              properties:
+                incident:
+                  type: object
+                  required: [type, status]
+                  properties:
+                    type: { type: string, enum: [incident_reference] }
+                    status: { type: string, enum: [acknowledged, resolved] }
+      responses: { '200': { description: The incident. } }
+  /incidents/{id}/notes:
+    post:
+      operationId: add_note
+      summary: Add a note to an incident
+      description: Adds a note that everybody who works on the incident can read.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID of the incident.
+          schema: { type: string }
+        - name: From
+          in: header
+          required: true
+          description: Email address of the PagerDuty user who writes it.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              properties:
+                note:
+                  type: object
+                  required: [content]
+                  properties: { content: { type: string, description: The note. } }
+      responses: { '200': { description: The note. } }
+  /oncalls:
+    get:
+      operationId: see_who_is_on_call
+      summary: See who is on call
+      description: 'Returns who is on call now or in a span of time, and for what.'
+      parameters:
+        - name: since
+          in: query
+          description: 'Start. Without it, the present counts. Example: 2027-01-04T00:00:00Z'
+          schema: { type: string }
+        - name: until
+          in: query
+          description: 'End. Example: 2027-01-05T00:00:00Z'
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: People and times. } }
+  /services:
+    get:
+      operationId: find_services
+      summary: Find services
+      description: Returns services with their states.
+      parameters:
+        - name: query
+          in: query
+          description: Words in the name.
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: Services. } }

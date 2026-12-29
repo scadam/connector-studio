@@ -1,0 +1,188 @@
+openapi: 3.0.3
+info:
+  title: Asana
+  version: '1.0'
+servers:
+  - url: https://app.asana.com/api/1.0
+security:
+  - token: []
+components:
+  securitySchemes:
+    token: { type: http, scheme: bearer, x-asks: [Personal access token] }
+paths:
+  /workspaces:
+    get:
+      operationId: list_workspaces
+      summary: List workspaces
+      description: Returns the workspaces that the token may use, with their IDs. Most other tools need the ID of a workspace.
+      responses: { '200': { description: Workspaces. } }
+  /projects:
+    get:
+      operationId: list_projects
+      summary: List projects
+      description: Returns the projects of a workspace, with their IDs.
+      parameters:
+        - name: workspace
+          in: query
+          required: true
+          description: ID of the workspace.
+          schema: { type: string }
+        - name: archived
+          in: query
+          description: Write false to leave out archived projects.
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many projects to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: Projects. } }
+  /tasks:
+    get:
+      operationId: list_tasks
+      summary: List the tasks of a project
+      description: Returns the tasks of one project. Use it for how a project is going.
+      parameters:
+        - name: project
+          in: query
+          required: true
+          description: ID of the project.
+          schema: { type: string }
+        - name: completed_since
+          in: query
+          description: Write now for only the tasks that are still open, or a date for those completed since then as well.
+          schema: { type: string }
+        - name: opt_fields
+          in: query
+          description: 'Fields to return, separated with commas. Example: name,completed,due_on,assignee.name'
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many tasks to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: Tasks. } }
+    post:
+      operationId: create_task
+      summary: Create a task
+      description: Creates a task in a project or a workspace.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: object
+                  required: [name]
+                  properties:
+                    name: { type: string, description: What has to be done. }
+                    notes: { type: string, description: Details. }
+                    assignee:
+                      type: string
+                      description: 'Email address or ID of the person, or me.'
+                    due_on: { type: string, description: 'Due date. Example: 2027-01-31' }
+                    projects:
+                      type: array
+                      items: { type: string }
+                      description: IDs of the projects it belongs to.
+                    workspace:
+                      type: string
+                      description: 'ID of the workspace. Only needed without a project.'
+      responses: { '201': { description: The new task. } }
+  /tasks/{task_gid}:
+    get:
+      operationId: get_task
+      summary: Get a task
+      description: 'Returns one task with its details, its assignee and its dates.'
+      parameters:
+        - name: task_gid
+          in: path
+          required: true
+          description: ID of the task.
+          schema: { type: string }
+      responses: { '200': { description: The task. } }
+    put:
+      operationId: update_task
+      summary: Update a task
+      description: 'Changes a task, for example to complete it, to give it to somebody else or to move its due date.'
+      parameters:
+        - name: task_gid
+          in: path
+          required: true
+          description: ID of the task.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: object
+                  description: Only what changes.
+                  properties:
+                    name: { type: string }
+                    notes: { type: string }
+                    completed: { type: boolean, description: True once it is done. }
+                    assignee: { type: string, description: Email address or ID of the person. }
+                    due_on: { type: string, description: 'Due date. Example: 2027-01-31' }
+      responses: { '200': { description: The changed task. } }
+  /tasks/{task_gid}/stories:
+    post:
+      operationId: comment_on_task
+      summary: Comment on a task
+      description: Adds a comment to a task. Everybody who follows the task is told.
+      parameters:
+        - name: task_gid
+          in: path
+          required: true
+          description: ID of the task.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: object
+                  required: [text]
+                  properties: { text: { type: string, description: The comment. } }
+      responses: { '201': { description: The comment. } }
+  /workspaces/{workspace_gid}/tasks/search:
+    get:
+      operationId: search_tasks
+      summary: Search tasks
+      description: Finds tasks anywhere in a workspace. Asana offers this search only in its paid plans.
+      parameters:
+        - name: workspace_gid
+          in: path
+          required: true
+          description: ID of the workspace.
+          schema: { type: string }
+        - name: text
+          in: query
+          description: Words in the name or the details.
+          schema: { type: string }
+        - name: assignee.any
+          in: query
+          description: 'ID of the assignee, or me.'
+          schema: { type: string }
+        - name: completed
+          in: query
+          description: 'Write false for open tasks, true for completed ones.'
+          schema: { type: string }
+        - name: due_on.before
+          in: query
+          description: 'Only tasks that are due before this day. Example: 2027-01-31'
+          schema: { type: string }
+        - name: opt_fields
+          in: query
+          description: 'Fields to return, separated with commas. Example: name,completed,due_on,assignee.name'
+          schema: { type: string }
+      responses: { '200': { description: Tasks. } }

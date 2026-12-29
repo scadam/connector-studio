@@ -1,0 +1,85 @@
+openapi: 3.0.3
+info:
+  title: Sage Intacct
+  version: '1'
+servers:
+  - url: https://api.intacct.com/ia/api/v1
+security:
+  - app: []
+components:
+  securitySchemes:
+    app:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://api.intacct.com/ia/api/v1/oauth2/token
+          scopes: { offline_access: Renew the sign-in }
+      x-token-parameters: { username: '{user}@{company}' }
+paths:
+  /services/core/query:
+    post:
+      operationId: find_records
+      summary: Find records
+      description: >-
+        Returns records of any kind that match a condition, such as vendors, customers, bills, invoices or accounts.
+      x-reads: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: >-
+                JSON text with the kind of record, the fields, the condition and how many to return. Example:
+                {"object": "accounts-payable/bill", "fields": ["id", "billNumber", "vendor.name", "totalTxnAmount",
+                "dueDate", "state"], "filters": [{"$eq": {"state": "posted"}}], "size": 25}. Other kinds are
+                accounts-payable/vendor, accounts-receivable/customer, accounts-receivable/invoice and
+                general-ledger/account.
+      responses: { '200': { description: Records. } }
+  /objects/accounts-payable/bill/{key}:
+    get:
+      operationId: get_bill
+      summary: Get a bill
+      description: Returns one bill of a vendor with its lines.
+      parameters:
+        - name: key
+          in: path
+          required: true
+          description: Key of the bill.
+          schema: { type: string }
+      responses: { '200': { description: The bill. } }
+  /objects/accounts-payable/vendor/{key}:
+    get:
+      operationId: get_vendor
+      summary: Get a vendor
+      description: 'Returns one vendor with contact details, terms and the amount due.'
+      parameters:
+        - name: key
+          in: path
+          required: true
+          description: Key of the vendor.
+          schema: { type: string }
+      responses: { '200': { description: The vendor. } }
+  /objects/accounts-receivable/customer/{key}:
+    get:
+      operationId: get_customer
+      summary: Get a customer
+      description: 'Returns one customer with contact details, terms and the amount due.'
+      parameters:
+        - name: key
+          in: path
+          required: true
+          description: Key of the customer.
+          schema: { type: string }
+      responses: { '200': { description: The customer. } }
+  /objects/accounts-receivable/invoice/{key}:
+    get:
+      operationId: get_invoice
+      summary: Get an invoice
+      description: Returns one invoice to a customer with its lines.
+      parameters:
+        - name: key
+          in: path
+          required: true
+          description: Key of the invoice.
+          schema: { type: string }
+      responses: { '200': { description: The invoice. } }

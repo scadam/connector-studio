@@ -1,0 +1,135 @@
+openapi: 3.0.3
+info:
+  title: Datadog
+  version: '1'
+servers:
+  - url: https://api.datadoghq.com
+security:
+  - key: []
+    application: []
+components:
+  securitySchemes:
+    key: { type: apiKey, in: header, name: DD-API-KEY, x-asks: [API key] }
+    application: { type: apiKey, in: header, name: DD-APPLICATION-KEY, x-asks: [Application key] }
+paths:
+  /api/v1/monitor/search:
+    get:
+      operationId: search_monitors
+      summary: Search monitors
+      description: Finds monitors by state, name or tag. Use it for what is failing right now.
+      parameters:
+        - name: query
+          in: query
+          description: 'Condition. Examples: status:alert or status:(alert OR warn) env:production or title:checkout'
+          schema: { type: string }
+        - name: per_page
+          in: query
+          description: How many monitors to return.
+          schema: { type: integer }
+      responses: { '200': { description: Monitors. } }
+  /api/v1/monitor/{monitor_id}:
+    get:
+      operationId: get_monitor
+      summary: Get a monitor
+      description: 'Returns what a monitor watches, when it warns, whom it tells and its state.'
+      parameters:
+        - name: monitor_id
+          in: path
+          required: true
+          description: Number of the monitor.
+          schema: { type: string }
+        - name: group_states
+          in: query
+          description: 'Write all to see the state of every group.'
+          schema: { type: string }
+      responses: { '200': { description: The monitor. } }
+  /api/v1/query:
+    get:
+      operationId: query_metrics
+      summary: Get a metric over time
+      description: 'Returns the values of a metric for a span of time, such as the load of a server.'
+      parameters:
+        - name: from
+          in: query
+          required: true
+          description: Start as a Unix time in seconds.
+          schema: { type: integer }
+        - name: to
+          in: query
+          required: true
+          description: End as a Unix time in seconds.
+          schema: { type: integer }
+        - name: query
+          in: query
+          required: true
+          description: 'What to measure. Example: avg:system.cpu.user{env:production} by {host}'
+          schema: { type: string }
+      responses: { '200': { description: Values over time. } }
+  /api/v2/logs/events/search:
+    post:
+      operationId: search_logs
+      summary: Search logs
+      description: Finds log entries. Use it to find out why something failed.
+      x-reads: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [filter]
+              properties:
+                filter:
+                  type: object
+                  properties:
+                    query:
+                      type: string
+                      description: 'Condition. Example: service:checkout status:error'
+                    from:
+                      type: string
+                      description: 'Start. Example: now-1h or 2027-01-04T09:00:00Z'
+                    to: { type: string, description: 'End. Example: now' }
+                sort:
+                  type: string
+                  enum: [timestamp, -timestamp]
+                  description: A minus sign puts the newest first.
+                page:
+                  type: object
+                  properties: { limit: { type: integer, description: 'How many entries, up to 1000.' } }
+      responses: { '200': { description: Log entries. } }
+  /api/v2/incidents:
+    get:
+      operationId: list_incidents
+      summary: List incidents
+      description: 'Returns incidents with their severity, state and times.'
+      parameters:
+        - name: 'page[size]'
+          in: query
+          description: 'How many incidents to return, up to 100.'
+          schema: { type: integer }
+        - name: 'page[offset]'
+          in: query
+          description: How many to skip.
+          schema: { type: integer }
+      responses: { '200': { description: Incidents. } }
+  /api/v1/events:
+    post:
+      operationId: post_event
+      summary: Post an event
+      description: 'Adds an entry to the event stream, such as a note about a change.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, text]
+              properties:
+                title: { type: string, description: 'Title, up to 500 letters.' }
+                text: { type: string, description: What happened. }
+                alert_type: { type: string, enum: [info, success, warning, error] }
+                tags:
+                  type: array
+                  items: { type: string }
+                  description: 'Example: env:production'
+      responses: { '202': { description: The event. } }

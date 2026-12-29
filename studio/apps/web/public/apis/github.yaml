@@ -1,0 +1,161 @@
+# GitHub refuses requests that don't say which program sends them.
+openapi: 3.0.3
+info:
+  title: GitHub
+  version: '2022-11-28'
+servers:
+  - url: https://api.github.com
+security:
+  - token: []
+components:
+  securitySchemes:
+    token: { type: http, scheme: bearer, x-asks: [Access token] }
+x-headers:
+  User-Agent: Connector-Studio
+  X-GitHub-Api-Version: '2022-11-28'
+paths:
+  /search/issues:
+    get:
+      operationId: search_issues
+      summary: Search issues and pull requests
+      description: Finds issues and pull requests in one or many repositories.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: 'Condition. Examples: repo:contoso/shop is:issue is:open label:bug or org:contoso is:pr
+            review-requested:adele'
+          schema: { type: string }
+        - name: sort
+          in: query
+          description: Order of the results.
+          schema: { type: string, enum: [created, updated, comments] }
+        - name: per_page
+          in: query
+          description: 'How many to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: Issues and pull requests. } }
+  /search/code:
+    get:
+      operationId: search_code
+      summary: Search code
+      description: Finds files by their text.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: 'Condition. Example: addToCart repo:contoso/shop language:typescript'
+          schema: { type: string }
+        - name: per_page
+          in: query
+          description: 'How many to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: Files. } }
+  /repos/{owner}/{repo}/issues/{issue_number}:
+    get:
+      operationId: get_issue
+      summary: Get an issue
+      description: Returns one issue or pull request with its text, its labels and its state.
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          description: 'Account that owns the repository. Example: contoso'
+          schema: { type: string }
+        - name: repo
+          in: path
+          required: true
+          description: 'Name of the repository. Example: shop'
+          schema: { type: string }
+        - name: issue_number
+          in: path
+          required: true
+          description: Number of the issue.
+          schema: { type: integer }
+      responses: { '200': { description: The issue. } }
+  /repos/{owner}/{repo}/contents/{path}:
+    get:
+      operationId: get_file
+      summary: Get a file or folder
+      description: Returns a file, whose content is encoded in Base64, or the list of what is in a folder.
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          description: 'Account that owns the repository. Example: contoso'
+          schema: { type: string }
+        - name: repo
+          in: path
+          required: true
+          description: 'Name of the repository. Example: shop'
+          schema: { type: string }
+        - name: path
+          in: path
+          required: true
+          description: 'Path of the file or folder. Example: docs/setup.md'
+          schema: { type: string }
+        - name: ref
+          in: query
+          description: Branch or tag. Without it
+          the main branch counts.: null
+          schema: { type: string }
+      responses: { '200': { description: The file or the folder. } }
+  /repos/{owner}/{repo}/issues:
+    post:
+      operationId: create_issue
+      summary: Create an issue
+      description: Creates an issue in a repository. Repeat it to the person before you create it.
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          description: 'Account that owns the repository. Example: contoso'
+          schema: { type: string }
+        - name: repo
+          in: path
+          required: true
+          description: 'Name of the repository. Example: shop'
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string }
+                body: { type: string, description: The text. Markdown is allowed. }
+                labels: { type: array, items: { type: string } }
+                assignees: { type: array, items: { type: string }, description: User names. }
+      responses: { '201': { description: The new issue. } }
+  /repos/{owner}/{repo}/issues/{issue_number}/comments:
+    post:
+      operationId: comment_on_issue
+      summary: Comment on an issue
+      description: Adds a comment to an issue or a pull request.
+      parameters:
+        - name: owner
+          in: path
+          required: true
+          description: 'Account that owns the repository. Example: contoso'
+          schema: { type: string }
+        - name: repo
+          in: path
+          required: true
+          description: 'Name of the repository. Example: shop'
+          schema: { type: string }
+        - name: issue_number
+          in: path
+          required: true
+          description: Number of the issue.
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties: { body: { type: string, description: The comment. Markdown is allowed. } }
+      responses: { '201': { description: The comment. } }

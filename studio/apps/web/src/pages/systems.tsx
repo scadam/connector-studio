@@ -8,9 +8,9 @@ import {
   Search20Regular,
 } from '@fluentui/react-icons';
 import {
-  type ApiEntry,
   blankName,
   blanksIn,
+  canConnect,
   closestDemo,
   fillIn,
   findDemos,
@@ -18,11 +18,10 @@ import {
   guessEntries,
   HttpsUrl,
   isApi,
-  LARGEST_SPEC,
-  type McpEntry,
   NEED_TEXT,
   type Need,
   NEEDS,
+  needText,
   type SystemEntry,
 } from '@studio/core';
 import { type ReactNode, useMemo, useState } from 'react';
@@ -30,7 +29,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { AreaIcon, NeedIcon, NeedPill, needTone } from '../components/area.tsx';
 import { Button, Dialog, Empty, Field, Paged, Tabs } from '../components/ui.tsx';
 import { api as studio } from '../lib/api.ts';
-import { count, day } from '../lib/format.ts';
+import { count, day, onlyLooks } from '../lib/format.ts';
 import { useQuery } from '../lib/query.ts';
 import { API, MCP } from '../lib/systems.ts';
 import { DemoList } from './demos.tsx';
@@ -170,7 +169,7 @@ export function Systems() {
                       <b className="clip" title={e.name}>
                         {e.name}
                       </b>
-                      <NeedPill need={e.needs} />
+                      <NeedPill entry={e} />
                     </span>
                   </button>
                 )}
@@ -226,21 +225,12 @@ function Details({ entry, tested, onOther }: { entry: SystemEntry; tested: strin
   const navigate = useNavigate();
   const [asking, setAsking] = useState(false);
   const api = isApi(entry);
-  const blanks = api ? [] : blanksIn(entry.url);
   const demo = closestDemo(entry);
-  const readable = api && entry.spec !== '' && (entry.specMb ?? 99) <= LARGEST_SPEC;
-  const possible = entry.needs !== 'closed' && entry.needs !== 'absent';
+  const { label, detail } = needText(entry);
 
-  const connect = (url: string) => {
-    const to = new URLSearchParams({
-      ...(api ? { kind: 'api' } : {}),
-      ...(url ? { url } : {}),
-      name: entry.name,
-      publisher: entry.vendor,
-      about: entry.does,
-      // The list knows of sign-ins that a server only asks for when a tool is used.
-      ...(entry.needs === 'nothing' ? {} : { guarded: '1' }),
-    });
+  const connect = (answers: Record<string, string>) => {
+    const given = Object.entries(answers).map(([ask, answer]) => [`in-${ask}`, answer]);
+    const to = new URLSearchParams([...(api ? [['kind', 'api']] : []), ['system', entry.id], ...given]);
     void navigate(`/connect?${to}`);
   };
 
@@ -261,9 +251,10 @@ function Details({ entry, tested, onOther }: { entry: SystemEntry; tested: strin
       <div className={`need-box ${needTone(entry.needs)}`}>
         <NeedIcon need={entry.needs} />
         <p>
-          <b>{NEED_TEXT[entry.needs].label}.</b> {NEED_TEXT[entry.needs].detail}
+          <b>{label}.</b> {detail}
         </p>
-        {entry.account ? (
+        {entry.needs === 'later' ? <p className="need-more">{entry.note}</p> : null}
+        {entry.account && entry.needs !== 'later' ? (
           <p className="need-more">
             <b>You need:</b> {entry.account}.
           </p>
@@ -278,13 +269,15 @@ function Details({ entry, tested, onOther }: { entry: SystemEntry; tested: strin
         {api ? (
           <>
             {entry.signIn ? <Fact label="Signs in with">{entry.signIn}</Fact> : null}
-            <Fact label="Its tools">
-              {readable
-                ? 'The Studio makes them from its API description.'
-                : entry.spec
-                  ? `Its API description is too large (${entry.specMb} MB). Upload the part you need.`
-                  : 'You need the file that describes this API (OpenAPI). Ask its supplier for it.'}
-            </Fact>
+            {entry.tools ? (
+              <>
+                <Fact label="Its tools">
+                  {count(entry.tools, 'tool')}, made for Copilot.{' '}
+                  {entry.changing ? `${entry.changing} can change data.` : onlyLooks(entry.tools)}
+                </Fact>
+                <Fact label="Our test">{testOf(entry, tested)}</Fact>
+              </>
+            ) : null}
           </>
         ) : entry.url ? (
           <>
@@ -292,9 +285,9 @@ function Details({ entry, tested, onOther }: { entry: SystemEntry; tested: strin
             <Fact label="Our test">{testOf(entry, tested)}</Fact>
           </>
         ) : null}
-        {entry.note ? <Fact label="Good to know">{entry.note}</Fact> : null}
+        {entry.note && entry.needs !== 'later' ? <Fact label="Good to know">{entry.note}</Fact> : null}
         {!api && entry.status === 'preview' ? <Fact label="Status">Its supplier still calls it a preview.</Fact> : null}
-        {api && entry.server ? (
+        {api && entry.server && canConnect(entry) ? (
           <Fact label="Easier">
             It has an MCP server too.{' '}
             <button type="button" className="textual" onClick={onOther}>
@@ -312,14 +305,13 @@ function Details({ entry, tested, onOther }: { entry: SystemEntry; tested: strin
         ) : null}
       </dl>
       <div className="row wrap system-actions">
-        {possible ? (
-          <Button
-            icon={<ArrowRight20Regular />}
-            onClick={() =>
-              blanks.length ? setAsking(true) : connect(api ? (readable ? specOf(entry) : '') : entry.url)
-            }
-          >
+        {canConnect(entry) ? (
+          <Button icon={<ArrowRight20Regular />} onClick={() => (entry.asks ? setAsking(true) : connect({}))}>
             Connect it
+          </Button>
+        ) : api && entry.server ? (
+          <Button icon={<ArrowRight20Regular />} onClick={onOther}>
+            Use its MCP server
           </Button>
         ) : null}
         {demo ? (
@@ -333,22 +325,17 @@ function Details({ entry, tested, onOther }: { entry: SystemEntry; tested: strin
         </span>
       </div>
       {asking ? (
-        <BlanksDialog
+        <AsksDialog
           entry={entry}
-          blanks={blanks}
+          asks={entry.asks ?? {}}
+          demo={demo?.id}
           onClose={() => setAsking(false)}
-          onUse={(url) => {
-            setAsking(false);
-            connect(url);
-          }}
+          onUse={connect}
         />
       ) : null}
     </section>
   );
 }
-
-/** A description that comes with the Studio is at the Studio's own address. */
-const specOf = (e: ApiEntry) => (e.spec.startsWith('/') ? new URL(e.spec, location.href).href : e.spec);
 
 const Fact = ({ label, children }: { label: string; children: ReactNode }) => (
   <div>
@@ -363,15 +350,15 @@ const Out = ({ to, children }: { to: string; children: ReactNode }) => (
   </a>
 );
 
-const testOf = (e: McpEntry, tested: string) =>
+const testOf = (e: SystemEntry, tested: string) =>
   ({
-    open: `Answered${e.tools ? ` with ${count(e.tools, 'tool')}` : ''}, ${day(tested)}`,
+    open: `Answered${e.tools && !isApi(e) ? ` with ${count(e.tools, 'tool')}` : ''}, ${day(tested)}`,
     'sign-in': `Asked for a sign-in, ${day(tested)}`,
-    pattern: 'None. Each customer has an own address.',
+    pattern: 'None. Every customer has their own address.',
     other: `Answered in an unexpected way, ${day(tested)}`,
     absent: '',
     unconfirmed: '',
-  })[e.seen];
+  })[e.seen ?? 'pattern'];
 
 /** An address on one line, with the parts that differ for each customer marked. */
 function Address({ url }: { url: string }) {
@@ -398,51 +385,74 @@ function Address({ url }: { url: string }) {
   );
 }
 
-/** Asks for the parts of an address that only the customer knows. */
-function BlanksDialog({
+/** Asks for what only the customer knows, which is mostly a part of the address. */
+function AsksDialog({
   entry,
-  blanks,
+  asks,
+  demo,
   onClose,
   onUse,
 }: {
   entry: SystemEntry;
-  blanks: string[];
+  asks: Record<string, string>;
+  /** The demo for people who don't have the system. */
+  demo: string | undefined;
   onClose: () => void;
-  onUse: (url: string) => void;
+  onUse: (answers: Record<string, string>) => void;
 }) {
+  const navigate = useNavigate();
   const [values, setValues] = useState<Record<string, string>>({});
   const url = fillIn(entry.url, values);
-  const ready = !blanksIn(url).length && HttpsUrl.safeParse(url).success;
+  const own = blanksIn(entry.url).length > 0;
+  const ready =
+    Object.keys(asks).every((ask) => values[ask]?.trim()) && !blanksIn(url).length && HttpsUrl.safeParse(url).success;
   return (
     <Dialog
-      title={`Your address for ${entry.name}`}
+      title={own ? `Your address for ${entry.name}` : `Before you connect ${entry.name}`}
       onClose={onClose}
       foot={
-        <span className="end">
-          <Button kind="quiet" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button disabled={!ready} onClick={() => onUse(url)}>
-            Connect it
-          </Button>
-        </span>
+        <>
+          {demo ? (
+            <Button kind="quiet" onClick={() => void navigate(`/systems/${demo}`)}>
+              I don't have it. Show me a demo
+            </Button>
+          ) : null}
+          <span className="end">
+            <Button kind="quiet" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button disabled={!ready} onClick={() => onUse(values)}>
+              Connect it
+            </Button>
+          </span>
+        </>
       }
     >
-      <p>Every customer of {entry.vendor} has an address of their own. Fill in your part.</p>
-      <div className={blanks.length > 1 ? 'two' : ''}>
-        {blanks.map((b) => (
-          <Field key={b} label={blankName(b)}>
-            <input
-              className="input"
-              spellCheck={false}
-              autoComplete="off"
-              value={values[b] ?? ''}
-              onChange={(e) => setValues((v) => ({ ...v, [b]: e.target.value }))}
-            />
-          </Field>
-        ))}
-      </div>
-      <Address url={url} />
+      <form
+        className="asks"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ready) onUse(values);
+        }}
+      >
+        {own ? <p>Every customer of {entry.vendor} has an address of their own. Fill in your part.</p> : null}
+        <div className={Object.keys(asks).length > 1 ? 'two' : ''}>
+          {Object.entries(asks).map(([ask, hint]) => (
+            <Field key={ask} label={blankName(ask)} hint={hint}>
+              <input
+                className="input"
+                spellCheck={false}
+                autoComplete="off"
+                value={values[ask] ?? ''}
+                onChange={(e) => setValues((v) => ({ ...v, [ask]: e.target.value }))}
+              />
+            </Field>
+          ))}
+        </div>
+        {own ? <Address url={url} /> : null}
+        {/* Enter in a field sends a form only if it has a button. The visible one is outside of it. */}
+        <button type="submit" hidden />
+      </form>
     </Dialog>
   );
 }

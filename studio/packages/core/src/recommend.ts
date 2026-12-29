@@ -54,6 +54,10 @@ export function recommendPaths(subject: Subject, rules: Rules, registered: boole
     if (other && system.kind === 'openapi') {
       return no('Have your gateway offer this REST API as an MCP server, then enter that address here.');
     }
+    // It keeps settings for such a sign-in, but refuses to work with them. That was measured on 28 December 2026.
+    if (!other && signIn.kind === 'oauth-dynamic') {
+      return no("Each person has to sign in at the supplier, and an Azure gateway can't pass that on yet.");
+    }
     if (inside && !other && rules.releasedOnly) {
       return no(
         "Your organization allows released features only, and the gateway's way into your network is a preview.",
@@ -88,9 +92,9 @@ export function recommendPaths(subject: Subject, rules: Rules, registered: boole
         reasons.push('The key stays in the gateway. People and Copilot never see it.');
         cautions.push('The system sees one shared account, not the person who asked.');
       }
-      if ((signIn.kind === 'oauth' || signIn.kind === 'oauth-dynamic') && !inside) {
+      if (signIn.kind === 'oauth' && !inside) {
         score = 4;
-        cautions.push('The gateway signs in with one service account, so the supplier cannot tell people apart.');
+        cautions.push('The gateway signs in as your app, for everyone. The supplier has to allow that.');
       }
       if (signIn.kind === 'none' && !inside) score = 4;
       if ((changes || sensitive) && !inside) score += 2;

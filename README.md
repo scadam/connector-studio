@@ -12,7 +12,7 @@ You choose a system, choose one of [four paths](#the-four-paths) to it, and appr
 
 It's a working example, not a Microsoft product. [Good to know](#good-to-know) says what that means.
 
-**On this page:** [Look around first](#look-around-first) · [Set it up in your tenant](#set-it-up-in-your-tenant) · [Show your first demo](#show-your-first-demo) · [The four paths](#the-four-paths) · [If something doesn't work](#if-something-doesnt-work) · [Change or remove it](#change-or-remove-it) · [Good to know](#good-to-know)
+**On this page:** [Look around first](#look-around-first) · [Set it up in your tenant](#set-it-up-in-your-tenant) · [Show your first demo](#show-your-first-demo) · [Connect a real system](#connect-a-real-system) · [The four paths](#the-four-paths) · [If something doesn't work](#if-something-doesnt-work) · [Change or remove it](#change-or-remove-it) · [Good to know](#good-to-know)
 
 ## Look around first
 
@@ -73,7 +73,15 @@ Then:
 
 Setup creates the standard demo for you. Each story is a **workspace** that shows only its own systems, plugins and questions. Workspaces share what they have in common, so nothing is ever set up twice. **New workspace** makes one of your own.
 
-To connect a real system, press **Connect** and paste its address, or pick it from the list of 171 MCP servers and 74 REST APIs. The list says what each one needs: nothing, a user account, or an administrator who sets it up once.
+## Connect a real system
+
+1. Open **Systems**, and pick one of 171 MCP servers or 74 REST APIs. The Studio knows their addresses. If a part is yours alone, such as your company's name, it asks for that part and tells you where to find it.
+2. Read what it needs: nothing, a user account, a key, or an administrator who sets it up once. Some can't be connected yet, and the list says why.
+3. Press **Connect it**. Five short steps take you from there to an approved connection.
+
+**To try that right away,** pick **U.S. Treasury Fiscal Data** under **REST APIs**. It needs no sign-in, and its tools are ready when you arrive.
+
+Your system isn't in the list? Press **Connect** and enter its address.
 
 ## The four paths
 
@@ -106,6 +114,8 @@ The **Paths** page answers 15 such questions for each path and each kind of gate
 | A plugin waits for WIQD | The setup window is closed. Open the start file again |
 | The plugin isn't in Copilot yet | Wait a few minutes, then look under **Plugins** again. Cowork, Autopilot and Code also need usage-based billing |
 | A question gets no answer from a new system | New access can take a few minutes to reach every part of Azure. Ask again |
+| A system refuses the sign-in | Open the connection, choose **Renew its sign-in** in the menu at the top right, and enter the key again |
+| You can't see the tools of a system | It lists them only after a sign-in. Press **Sign in and read them** |
 | Anything else | [Open an issue](https://github.com/scadam/connector-studio/issues). Leave out names, addresses and IDs from your tenant |
 
 ## Change or remove it

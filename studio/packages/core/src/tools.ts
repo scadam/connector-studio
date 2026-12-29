@@ -59,6 +59,16 @@ export const softened = (tools: Tool[]): { tool: Tool; sounds: Access }[] =>
     return tool.accessFrom === 'person' && RANK[tool.access] < RANK[sounds] ? [{ tool, sounds }] : [];
   });
 
+/** The first example in the hint for an input: "DE" in "Two-letter country code. Example: DE". */
+export function exampleIn(hint = ''): string {
+  const text = /\bExamples?: (.+)$/.exec(hint)?.[1] ?? '';
+  // JSON can hold everything that ends an example elsewhere.
+  if (/^[[{]/.test(text)) return /^.+?[}\]](?=\. |$)/.exec(text)?.[0] ?? '';
+  const first = /^.+?(?= or | for |\. |$)/.exec(text)?.[0] ?? '';
+  // Single words with commas between them are several examples.
+  return /^[\w.-]+(, [\w.-]+)+$/.test(first) ? first.split(', ')[0]! : first;
+}
+
 export const needsView = (tool: Pick<Tool, 'view'>) => tool.view === 'opens' || tool.view === 'inside';
 
 /** Azure gateways and Microsoft's own pass on text only, so views can't open behind one. */

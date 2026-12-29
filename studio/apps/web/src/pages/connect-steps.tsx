@@ -1,4 +1,5 @@
 import {
+  AppsListDetail20Regular,
   ArrowRight20Regular,
   ArrowUpload20Regular,
   CheckmarkCircle20Filled,
@@ -14,6 +15,9 @@ import {
 import {
   type Access,
   ACCESS_LABEL,
+  asksOf,
+  atSupplier,
+  canVisit,
   type Check,
   CLASS_LABEL,
   type Connection,
@@ -24,9 +28,11 @@ import {
   gatewayKind,
   identityOf,
   isAgent365,
+  isApi,
   isOwnGateway,
   isPublished,
   isRegistered,
+  listOf,
   maySay,
   needsView,
   passesViews,
@@ -34,21 +40,26 @@ import {
   PATH_FACTS,
   type PathId,
   PATHS,
+  PLAIN_KEY,
   PRODUCT_LABEL,
   PRODUCTS,
   type Protection,
   refusedElsewhere,
+  RETURN_PAGE,
   type Rules,
+  type SecretHeader,
   type SignInKind,
   SOURCES,
   statedAccess,
   suitTools,
+  type SystemEntry,
   systemScope,
   type Tool,
   toolTitle,
 } from '@studio/core';
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
+import { AreaIcon } from '../components/area.tsx';
 import { Meters, missesOf } from '../components/controls.tsx';
 import { PathPicture } from '../components/paths.tsx';
 import {
@@ -71,7 +82,7 @@ import { askForConsent } from '../lib/consent.ts';
 import { count, region } from '../lib/format.ts';
 import { useAction, useQuery } from '../lib/query.ts';
 import { useStudio } from '../lib/studio.ts';
-import type { Change, Draft, Finding, StepId } from './connect.tsx';
+import type { Change, Draft, Finding } from './connect.tsx';
 
 export interface StepProps {
   draft: Draft;
@@ -83,6 +94,12 @@ export interface StepProps {
   saved: Etag<{ id: string }> | null;
   /** Every other connection there is. */
   others: Connection[];
+  /** What the list of systems knows about it, if somebody picked it there. */
+  entry: SystemEntry | null;
+  /** Opens the supplier's own page to sign in once, and reads the tools afterwards. */
+  onVisit: (secret?: string) => void;
+  /** Stops waiting for somebody who is on that page. */
+  onStay: () => void;
 }
 
 export const SIGN_IN_LABEL: Record<SignInKind, string> = {
@@ -101,20 +118,33 @@ export function SystemStep({
   change,
   finding,
   others,
+  entry,
+  fixing,
   onCheck,
   onApi,
+  onOurs,
+  onVisit,
+  onStay,
 }: StepProps & {
+  /** The check that brought somebody back here. */
+  fixing: string;
   onCheck: (token?: string) => Promise<void>;
   onApi: (input: { url?: string; content?: string }) => Promise<void>;
+  /** Reads the Studio's own description of an API from the list. */
+  onOurs: () => Promise<void>;
 }) {
   const file = useRef<HTMLInputElement>(null);
-  const isApi = draft.system.kind === 'openapi';
-  const [address, setAddress] = useState(isApi ? draft.system.specUrl : draft.system.url);
-  useEffect(() => {
-    if (!isApi) setAddress(draft.system.url);
-  }, [draft.system.url, isApi]);
-  const busy = finding.state === 'checking';
   const { system, signIn, business } = draft;
+  const rest = system.kind === 'openapi';
+  const picked = entry && system.entry === entry.id ? entry : null;
+  const supplied = picked && isApi(picked) ? picked.spec : '';
+  const [address, setAddress] = useState(rest ? supplied || system.specUrl : system.url);
+  useEffect(() => {
+    if (!rest) setAddress(system.url);
+  }, [system.url, rest]);
+  /** Whether somebody wants to use another description of the API than the Studio's, and has read one. */
+  const [other, setOther] = useState<'' | 'wanted' | 'read'>('');
+  const busy = finding.state === 'checking';
 
   return (
     <div className="step-grid system-step">
@@ -124,57 +154,99 @@ export function SystemStep({
           pick
           label="Kind of system"
           value={system.kind}
-          onChange={(kind) => change((d) => ({ system: { ...d.system, kind, url: '' }, tools: [] }))}
+          onChange={(kind) => {
+            setAddress('');
+            change((d) => ({
+              system: { ...d.system, kind, url: '', specUrl: '', entry: '', source: 'url' },
+              tools: [],
+            }));
+          }}
           options={[
             { id: 'mcp', label: 'MCP server' },
             { id: 'openapi', label: 'REST API' },
           ]}
         />
       </div>
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void (isApi ? onApi({ url: address.trim() }) : onCheck());
-        }}
-      >
-        <input
-          className="input grow tall"
-          aria-label={isApi ? 'Address of the OpenAPI file' : 'Address of the MCP server'}
-          placeholder={isApi ? 'https://…/openapi.json' : 'https://…/mcp'}
-          value={address}
-          spellCheck={false}
-          onChange={(e) => {
-            setAddress(e.target.value);
-            if (!isApi) change((d) => ({ system: { ...d.system, url: e.target.value.trim() } }));
-          }}
+      {picked && !other ? (
+        <Picked
+          entry={picked}
+          url={system.url}
+          {...(rest ? { onOther: () => setOther('wanted') } : isStuck(finding) ? { onAgain: onCheck } : {})}
         />
-        <Button type="submit" size="big" busy={busy} disabled={!URL.canParse(address.trim())}>
-          {isApi ? 'Read it' : 'Check'}
-        </Button>
-        {isApi ? (
-          <>
-            <Button kind="ghost" size="big" icon={<ArrowUpload20Regular />} onClick={() => file.current?.click()}>
-              Upload
+      ) : (
+        <form
+          className="row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (other) setOther('read');
+            void (rest ? onApi({ url: address.trim() }) : onCheck());
+          }}
+        >
+          <input
+            className="input grow tall"
+            aria-label={rest ? 'Address of the OpenAPI file' : 'Address of the MCP server'}
+            placeholder={rest ? 'https://…/openapi.json' : 'https://…/mcp'}
+            value={address}
+            spellCheck={false}
+            onChange={(e) => {
+              setAddress(e.target.value);
+              if (!rest) change((d) => ({ system: { ...d.system, url: e.target.value.trim() } }));
+            }}
+          />
+          <Button type="submit" size="big" busy={busy} disabled={!URL.canParse(address.trim())}>
+            {rest ? 'Read it' : 'Check'}
+          </Button>
+          {rest ? (
+            <>
+              <Button kind="ghost" size="big" icon={<ArrowUpload20Regular />} onClick={() => file.current?.click()}>
+                Upload
+              </Button>
+              <input
+                ref={file}
+                type="file"
+                hidden
+                accept=".json,.yaml,.yml"
+                onChange={(e) => {
+                  if (other) setOther('read');
+                  void e.target.files?.[0]?.text().then((content) => onApi({ content }));
+                }}
+              />
+            </>
+          ) : null}
+          {picked ? (
+            <Button
+              kind="quiet"
+              size="big"
+              onClick={() => {
+                setOther('');
+                if (other === 'read') void onOurs();
+              }}
+            >
+              Back
             </Button>
-            <input
-              ref={file}
-              type="file"
-              hidden
-              accept=".json,.yaml,.yml"
-              onChange={(e) => void e.target.files?.[0]?.text().then((content) => onApi({ content }))}
-            />
-          </>
-        ) : null}
-      </form>
+          ) : null}
+        </form>
+      )}
 
-      <Findings
-        finding={finding}
-        draft={draft}
-        change={change}
-        onCheck={onCheck}
-        twin={others.find((c) => c.state !== 'retired' && plain(c.system.url) === plain(system.url))}
-      />
+      {picked && other === 'wanted' ? (
+        <div className="finding quiet">
+          <p className="muted">
+            {supplied
+              ? `${picked.vendor} publishes this description of the whole API. It can hold hundreds of tools, so switch on only what people need.`
+              : `We found no description from ${picked.vendor} that fits here. Whoever runs ${picked.name} for you may have an OpenAPI file.`}
+          </p>
+        </div>
+      ) : (
+        <Findings
+          finding={finding}
+          draft={draft}
+          change={change}
+          onCheck={onCheck}
+          onVisit={onVisit}
+          onStay={onStay}
+          twin={others.find((c) => c.state !== 'retired' && plain(c.system.url) === plain(system.url))}
+        />
+      )}
 
       <div className="two">
         <Field label="Name">
@@ -186,7 +258,7 @@ export function SystemStep({
             onChange={(e) => change({ displayName: e.target.value })}
           />
         </Field>
-        {isApi ? (
+        {rest ? (
           <Field label="Where the API runs">
             <input
               className="input"
@@ -212,6 +284,7 @@ export function SystemStep({
           <input
             className="input"
             maxLength={1000}
+            autoFocus={fixing === 'description'}
             value={draft.description}
             placeholder="For example: open IT cases and their history"
             onChange={(e) => change({ description: e.target.value })}
@@ -221,6 +294,7 @@ export function SystemStep({
           <input
             className="input"
             maxLength={1000}
+            autoFocus={fixing === 'purpose'}
             value={business.purpose}
             placeholder="For example: raise a case without leaving Copilot"
             onChange={(e) => change((d) => ({ business: { ...d.business, purpose: e.target.value } }))}
@@ -245,6 +319,55 @@ export function SystemStep({
   );
 }
 
+const isStuck = ({ state }: Finding) => state === 'failed' || state === 'unreachable' || state === 'not-mcp';
+
+/** The system that somebody picked, in place of a field for an address that hardly anybody knows. */
+function Picked({
+  entry,
+  url,
+  onOther,
+  onAgain,
+}: {
+  entry: SystemEntry;
+  url: string;
+  onOther?: () => void;
+  onAgain?: () => Promise<void>;
+}) {
+  const navigate = useNavigate();
+  return (
+    <div className="row picked">
+      <AreaIcon area={entry.area} />
+      <span className="grow">
+        <b className="clip">{entry.name}</b>
+        <small className="muted clip" title={url}>
+          {isApi(entry) ? 'REST API' : 'MCP server'} at {url.replace('https://', '')}
+        </small>
+      </span>
+      {onOther ? (
+        <Button
+          kind="quiet"
+          title="Reads the supplier's whole description instead, or one of your own"
+          onClick={onOther}
+        >
+          Need other tools?
+        </Button>
+      ) : null}
+      {onAgain ? (
+        <Button kind="ghost" onClick={() => void onAgain()}>
+          Check again
+        </Button>
+      ) : null}
+      <Button
+        kind="ghost"
+        icon={<AppsListDetail20Regular />}
+        onClick={() => void navigate(isApi(entry) ? '/systems?view=api' : '/systems')}
+      >
+        Pick another
+      </Button>
+    </div>
+  );
+}
+
 /** An address without the differences that don't matter. */
 const plain = (url: string) => (URL.canParse(url) ? new URL(url).href.replace(/\/+$/, '').toLowerCase() : url);
 
@@ -253,27 +376,39 @@ function Findings({
   draft,
   change,
   onCheck,
+  onVisit,
+  onStay,
   twin,
 }: {
   finding: Finding;
   draft: Draft;
   change: Change;
   onCheck: () => Promise<void>;
+  onVisit: () => void;
+  onStay: () => void;
   /** A connection that goes to the same address already. */
   twin: Connection | undefined;
 }) {
   const { config } = useStudio();
+  const navigate = useNavigate();
   const { state, message, warnings, needs = '', link = '' } = finding;
   const { system, signIn, tools } = draft;
   if (state === 'idle') {
+    const rest = system.kind === 'openapi';
     return (
       <div className="finding quiet">
-        <p className="muted">
-          {system.kind === 'openapi'
-            ? 'Most business systems have a REST API. Your gateway turns the operations you choose into tools, so there is no server to build. '
-            : 'An MCP server is made for AI assistants and says what it can do. The Studio asks it, and fills in the rest for you. '}
-          <Link to={system.kind === 'openapi' ? '/systems?view=api' : '/systems'}>Pick one from the list</Link>
+        <p className="muted grow">
+          {rest
+            ? 'Most business systems have a REST API. Your gateway turns it into tools. For the ones in our list, you need no address.'
+            : 'An MCP server is made for AI assistants and says what it can do. For the ones in our list, you need no address.'}
         </p>
+        <Button
+          kind="ghost"
+          icon={<AppsListDetail20Regular />}
+          onClick={() => void navigate(rest ? '/systems?view=api' : '/systems')}
+        >
+          Pick from the list
+        </Button>
       </div>
     );
   }
@@ -285,9 +420,22 @@ function Findings({
       </div>
     );
   }
+  if (state === 'away') {
+    return (
+      <div className="finding quiet">
+        <span className="spin" />
+        <p className="muted grow">
+          Use the other window to sign in. It closes by itself, and the Studio reads the tools.
+        </p>
+        <Button kind="ghost" size="compact" onClick={onStay}>
+          Cancel
+        </Button>
+      </div>
+    );
+  }
   const good = state === 'ready' || state === 'sign-in';
   const facts = [
-    good && system.kind === 'mcp' ? (isAgent365(system.url) ? 'In Agent 365' : 'MCP server') : '',
+    good && isAgent365(system.url) ? 'In Agent 365' : state === 'ready' && system.kind === 'mcp' ? 'MCP server' : '',
     good ? SIGN_IN_LABEL[signIn.kind] : '',
     tools.length ? count(tools.length, 'tool') : '',
   ].filter(Boolean);
@@ -344,6 +492,10 @@ function Findings({
         <a className="btn ghost compact" href={link} target="_blank" rel="noreferrer">
           Connect to it <Open16Regular />
         </a>
+      ) : state === 'sign-in' && signIn.kind === 'oauth-dynamic' && !tools.length ? (
+        <Button kind="ghost" size="compact" onClick={() => onVisit()}>
+          Sign in and read its tools
+        </Button>
       ) : null}
       {facts.map((f) => (
         <Pill key={f} tone="ok">
@@ -552,13 +704,25 @@ function GatewayRow({
 
 // 3. Sign-in and people
 
-export function AccessStep({ draft, change }: StepProps) {
+/** How a key reaches the system, for one that nobody described. */
+const KEY_FORMATS: Record<string, { label: string; asks: string[] }> = {
+  'Bearer {}': { label: 'After the word Bearer', asks: ['API key'] },
+  '{}': { label: 'By itself', asks: ['API key'] },
+  'Basic {}:{}': { label: 'As a user name and a password', asks: ['User name', 'Password'] },
+};
+
+export function AccessStep({ draft, change, entry }: StepProps) {
   const { config, me } = useStudio();
   const { signIn, audience } = draft;
   const through = isPublished(draft);
   const who = identityOf(draft);
   const set = (patch: Partial<Draft['signIn']>) => change((d) => ({ signIn: { ...d.signIn, ...patch } }));
-  const scope = systemScope(signIn);
+  const scope = signIn.scopes.filter((s) => systemScope({ scopes: [s] })).join(' ');
+  const key = signIn.keys[0] ?? PLAIN_KEY;
+  const setKey = (patch: Partial<SecretHeader>) => set({ keys: [{ ...key, ...patch }] });
+  /** The list of systems knows how to sign in to its REST APIs. */
+  const known = entry && isApi(entry) && signIn.keys.length > 0;
+  const asks = asksOf(signIn);
   const [granted, setGranted] = useState(false);
 
   /** The apps that will call the system. The Studio calls one that Agent 365 knows as well, to test it. */
@@ -599,14 +763,16 @@ export function AccessStep({ draft, change }: StepProps) {
           <div className="row end-row">
             <Field
               label="Permission the system expects (scope)"
-              hint={config.mode === 'sample' ? 'With made-up data there is nobody to consent.' : undefined}
+              hint={
+                config.mode === 'sample'
+                  ? 'With made-up data there is nobody to consent.'
+                  : 'An administrator allows it once, for everyone.'
+              }
             >
-              <input
-                className="input"
-                value={scope}
+              <Scopes
+                scopes={signIn.scopes}
                 placeholder="api://…/Tools.Access"
-                spellCheck={false}
-                onChange={(e) => set({ scopes: e.target.value.trim() ? [e.target.value.trim()] : [] })}
+                onChange={(scopes) => set({ scopes })}
               />
             </Field>
             <Button
@@ -619,22 +785,40 @@ export function AccessStep({ draft, change }: StepProps) {
             </Button>
           </div>
         ) : null}
-        {signIn.kind === 'api-key' ? (
-          <Field
-            label="Header that carries the key"
-            hint={
-              through
-                ? 'You enter the key itself when you publish. It goes straight to your gateway.'
-                : 'Your gateway has to add the key itself.'
-            }
-          >
-            <input
-              className="input"
-              value={signIn.headerName}
-              placeholder="x-api-key"
-              onChange={(e) => set({ headerName: e.target.value.trim() })}
-            />
-          </Field>
+        {signIn.kind === 'api-key' && !known ? (
+          <div className="two">
+            <Field
+              label="Header that carries the key"
+              hint={
+                through
+                  ? 'You enter the key itself when you publish. It goes straight to your gateway.'
+                  : 'Your gateway has to add the key itself.'
+              }
+            >
+              <input
+                className="input"
+                value={key.name}
+                placeholder="Authorization"
+                onChange={(e) => setKey({ name: e.target.value.trim() })}
+              />
+            </Field>
+            <Field label="How it is sent">
+              <select
+                className="input"
+                value={key.format}
+                onChange={(e) =>
+                  setKey({ format: e.target.value, asks: KEY_FORMATS[e.target.value]?.asks ?? key.asks })
+                }
+              >
+                {Object.entries(KEY_FORMATS).map(([format, { label }]) => (
+                  <option key={format} value={format}>
+                    {label}
+                  </option>
+                ))}
+                {KEY_FORMATS[key.format] ? null : <option value={key.format}>As its description says</option>}
+              </select>
+            </Field>
+          </div>
         ) : null}
         {signIn.kind === 'oauth' ? (
           <div className="three">
@@ -645,14 +829,16 @@ export function AccessStep({ draft, change }: StepProps) {
                 onChange={(e) => set({ clientId: e.target.value.trim() })}
               />
             </Field>
-            <Field label="Sign-in address">
-              <input
-                className="input"
-                value={signIn.authorizationEndpoint}
-                placeholder="https://…/authorize"
-                onChange={(e) => set({ authorizationEndpoint: e.target.value.trim() })}
-              />
-            </Field>
+            {through ? null : (
+              <Field label="Sign-in address">
+                <input
+                  className="input"
+                  value={signIn.authorizationEndpoint}
+                  placeholder="https://…/authorize"
+                  onChange={(e) => set({ authorizationEndpoint: e.target.value.trim() })}
+                />
+              </Field>
+            )}
             <Field label="Token address">
               <input
                 className="input"
@@ -661,7 +847,29 @@ export function AccessStep({ draft, change }: StepProps) {
                 onChange={(e) => set({ tokenEndpoint: e.target.value.trim() })}
               />
             </Field>
+            {through ? (
+              <Field label="Permission (scope)">
+                <Scopes
+                  scopes={signIn.scopes}
+                  placeholder="Its supplier names it"
+                  onChange={(scopes) => set({ scopes })}
+                />
+              </Field>
+            ) : null}
           </div>
+        ) : null}
+        {entry?.account && asks.length ? (
+          <Note tone="info">
+            <b>You need:</b> {entry.account}.{' '}
+            {through
+              ? `You enter the ${listOf(asks.map((a) => (/^[A-Z][a-z]/.test(a) ? a.charAt(0).toLowerCase() + a.slice(1) : a)))} when you publish, and ${asks.length > 1 ? 'they go' : 'it goes'} straight to your gateway.`
+              : ''}{' '}
+            {entry.docs ? (
+              <a href={entry.docs} target="_blank" rel="noreferrer">
+                Its documentation
+              </a>
+            ) : null}
+          </Note>
         ) : null}
         {signIn.kind === 'none' && signIn.offers ? (
           <Note tone="warn">
@@ -707,6 +915,32 @@ export function AccessStep({ draft, change }: StepProps) {
         ) : null}
       </section>
     </div>
+  );
+}
+
+/** Permissions with a space between them. A space that somebody just typed stays, because another one may follow. */
+function Scopes({
+  scopes,
+  placeholder,
+  onChange,
+}: {
+  scopes: string[];
+  placeholder: string;
+  onChange: (scopes: string[]) => void;
+}) {
+  const split = (text: string) => text.split(/\s+/).filter(Boolean);
+  const [text, setText] = useState(scopes.join(' '));
+  return (
+    <input
+      className="input"
+      value={split(text).join() === scopes.join() ? text : scopes.join(' ')}
+      placeholder={placeholder}
+      spellCheck={false}
+      onChange={(e) => {
+        setText(e.target.value);
+        onChange(split(e.target.value));
+      }}
+    />
   );
 }
 
@@ -775,11 +1009,14 @@ export function GroupPicker({
 export function ToolsStep({
   draft,
   change,
+  finding,
   others,
   part,
   reading,
   onSignIn,
   onInspect,
+  onVisit,
+  onStay,
 }: StepProps & {
   part: 'tools' | 'protection';
   reading: boolean;
@@ -793,8 +1030,11 @@ export function ToolsStep({
       change={change}
       others={others}
       reading={reading}
+      away={finding.state === 'away'}
       onSignIn={onSignIn}
       onInspect={onInspect}
+      onVisit={onVisit}
+      onStay={onStay}
     />
   );
 }
@@ -804,17 +1044,20 @@ function ToolPicker({
   change,
   others,
   reading,
+  away,
   onSignIn,
   onInspect,
-}: {
-  draft: Draft;
-  change: Change;
-  others: Connection[];
+  onVisit,
+  onStay,
+}: Pick<StepProps, 'draft' | 'change' | 'others' | 'onVisit' | 'onStay'> & {
   reading: boolean;
+  /** Whether somebody is on the supplier's page to sign in. */
+  away: boolean;
   onSignIn: (token: string) => Promise<void>;
   onInspect: () => void;
 }) {
-  const { tools, signIn, system } = draft;
+  const [asking, setAsking] = useState(false);
+  const { tools, signIn, system, path } = draft;
   const through = isPublished(draft) && draft.gateway?.kind === 'ai-gateway';
   const scope = systemScope(signIn);
   const [signInNow, signingIn] = useAction(async () => onSignIn(await tokenForSystem(scope)));
@@ -830,35 +1073,72 @@ function ToolPicker({
       </Empty>
     );
   }
-  if (!tools.length) {
-    const closed = through && system.reachable === 'private';
-    const canSignIn = signIn.kind === 'entra' && scope && !closed && !isAgent365(system.url);
+  if (away) {
     return (
       <Empty
         icon={<Eye20Regular />}
-        title="The tools aren't visible yet"
+        title="Use the other window to sign in"
         action={
-          <div className="row">
-            {canSignIn ? (
-              <Button busy={signingIn} onClick={() => void signInNow()}>
-                Sign in and read them
-              </Button>
-            ) : null}
-            {through ? (
-              <Button kind={canSignIn ? 'ghost' : ''} onClick={onInspect}>
-                Read them through your gateway
-              </Button>
-            ) : null}
-          </div>
+          <Button kind="ghost" onClick={onStay}>
+            Cancel
+          </Button>
         }
       >
-        {isAgent365(system.url)
-          ? 'Agent 365 shows them once you may use the system. Go back to the first step and check it again.'
-          : system.reachable === 'private'
-            ? 'Only your gateway can reach this system.'
-            : 'This system lists its tools after a sign-in.'}{' '}
-        Reading them runs nothing.
+        It closes by itself. Then the Studio reads the tools once, and forgets your sign-in.
       </Empty>
+    );
+  }
+  if (!tools.length) {
+    const closed = through && system.reachable === 'private';
+    const canSignIn = signIn.kind === 'entra' && scope && !closed && !isAgent365(system.url);
+    const visitable = canVisit(signIn) && !closed;
+    return (
+      <>
+        <Empty
+          icon={<Eye20Regular />}
+          title="The tools aren't visible yet"
+          action={
+            <div className="row">
+              {canSignIn ? (
+                <Button busy={signingIn} onClick={() => void signInNow()}>
+                  Sign in and read them
+                </Button>
+              ) : null}
+              {visitable ? (
+                <Button onClick={() => (signIn.kind === 'oauth' ? setAsking(true) : onVisit())}>
+                  Sign in and read them
+                </Button>
+              ) : null}
+              {through ? (
+                <Button kind={canSignIn || visitable ? 'ghost' : ''} onClick={onInspect}>
+                  Read them through your gateway
+                </Button>
+              ) : null}
+            </div>
+          }
+        >
+          {isAgent365(system.url)
+            ? 'Agent 365 shows them once you may use the system. Go back to the first step and check it again.'
+            : system.reachable === 'private'
+              ? 'Only your gateway can reach this system.'
+              : 'This system lists its tools after a sign-in.'}{' '}
+          Reading them runs nothing.
+          {atSupplier(signIn) && !visitable && !through && !closed
+            ? ' It wants an app of your own, whose client ID you enter one step earlier.'
+            : ''}
+          {atSupplier(signIn) && path === 'direct' ? ' You can also go on without the list.' : ''}
+        </Empty>
+        {asking ? (
+          <AppDialog
+            name={draft.displayName}
+            onClose={() => setAsking(false)}
+            onUse={(secret) => {
+              setAsking(false);
+              onVisit(secret);
+            }}
+          />
+        ) : null}
+      </>
     );
   }
   return (
@@ -905,6 +1185,47 @@ function ToolPicker({
     </div>
   );
 }
+
+/** A supplier sends people back only to addresses that its app knows, so this one has to be added there first. */
+function AppDialog({ name, onClose, onUse }: { name: string; onClose: () => void; onUse: (secret: string) => void }) {
+  const [secret, setSecret] = useState('');
+  return (
+    <Dialog
+      title={`Sign in to ${name} with your app`}
+      onClose={onClose}
+      foot={
+        <span className="end">
+          <Button kind="quiet" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button onClick={() => onUse(secret.trim())}>Sign in</Button>
+        </span>
+      }
+    >
+      <Field label="Return address (redirect URI)" hint="Add it to your app at the supplier first.">
+        <input
+          className="input"
+          readOnly
+          value={`${location.origin}${RETURN_PAGE}`}
+          onFocus={(e) => e.target.select()}
+        />
+      </Field>
+      <Field label="Client secret" hint="The Studio uses it once and doesn't store it. Some apps have none.">
+        <input
+          className="input"
+          type="password"
+          autoComplete="off"
+          value={secret}
+          onChange={(e) => setSecret(e.target.value)}
+        />
+      </Field>
+    </Dialog>
+  );
+}
+
+/** The description of a tool from a REST API starts with its title, which stands above it already. */
+const withoutTitle = ({ title, description }: Pick<Tool, 'title' | 'description'>) =>
+  title && description.startsWith(`${title}. `) ? description.slice(title.length + 2) : description;
 
 export function ToolRow({
   tool,
@@ -968,7 +1289,7 @@ export function ToolRow({
           ) : null}
         </span>
         <span className="small muted clip" style={{ display: 'block' }} title={tool.description}>
-          {tool.description}
+          {withoutTitle(tool)}
         </span>
       </span>
       {onSet ? (
@@ -1107,11 +1428,12 @@ export function ReviewStep({
   change,
   checks,
   alone,
-  onStep,
+  onFix,
 }: StepProps & {
   /** Whether this person may approve it as well. */
   alone: boolean;
-  onStep: (step: StepId) => void;
+  /** Leads to where somebody can put it right. */
+  onFix: (check: Check) => void;
 }) {
   const stops = checks.filter((c) => c.level === 'stop').length;
   const [choosing, setChoosing] = useState(false);
@@ -1135,7 +1457,7 @@ export function ReviewStep({
         minWidth={330}
         maxColumns={2}
         keyOf={(c) => c.id}
-        render={(c) => <CheckRow roomy check={c} {...(c.step ? { onFix: () => onStep(c.step!) } : {})} />}
+        render={(c) => <CheckRow roomy check={c} {...(c.step ? { onFix: () => onFix(c) } : {})} />}
       />
       <div className="row">
         <Person24Regular />

@@ -1,6 +1,6 @@
 # How it works
 
-What Connector Studio sets up, what it may do, and where its limits are. As of December 28, 2026. Measurements come from a demo tenant.
+What Connector Studio sets up, what it may do, and where its limits are. As of December 29, 2026. Measurements come from a demo tenant.
 
 **On this page:** [What runs where](#what-runs-where) · [What it costs](#what-it-costs) · [Permissions](#permissions) · [Who a system sees](#who-a-system-sees) · [Network](#network) · [What reaches the gateway](#what-reaches-the-gateway) · [What stops a call](#what-stops-a-call) · [When a supplier changes a tool](#when-a-supplier-changes-a-tool) · [Following a call](#following-a-call) · [Records of a call](#records-of-a-call) · [Workspaces](#workspaces) · [Demo systems](#demo-systems) · [How a plugin is made](#how-a-plugin-is-made) · [Known limits](#known-limits) · [What isn't proven](#what-isnt-proven)
 
@@ -102,7 +102,9 @@ sequenceDiagram
     G-->>C: Passes the answer on
 ```
 
-For a system with an API key or another sign-in service, a gateway uses one shared account. The Studio says so before anyone approves the connection.
+For a system with an API key or an app of your own, a gateway uses one shared account. The Studio says so before anyone approves the connection.
+
+**If each person signs in at the supplier,** as for most MCP servers, an Azure gateway can't pass that on yet. The Studio then advises the direct path or Microsoft's gateway. To show what such a system can do, it asks you to sign in once on the supplier's page, reads the list of tools, and forgets the sign-in.
 
 ## Network
 
@@ -141,8 +143,8 @@ Each connection becomes one tool server. This is an example, shortened. To see a
 
 - **`allowList` names each approved tool.** One that the supplier adds later stays unavailable until somebody approves it.
 - **`accessState`** pauses and resumes the connection.
-- **A REST API** is sent with its description, cut down to the approved operations.
-- **Access** is a role on this one tool server, for the people or groups that you choose.
+- **A REST API** is sent with its description, cut down to the approved operations. Every request also names the Studio, because some APIs turn away callers that don't say who they are.
+- **Access** is a role on this one tool server, for the people or groups that you choose. The Studio removes it when you retire the connection.
 - **A second tool server that ends in `-inspect`** lists every tool and blocks them all. The Studio uses it to notice changes.
 
 **To register the gateway in Agent 365,** a Global Administrator agrees once, on the **Tools Gateway** page of the Microsoft 365 admin center. That covers every Azure gateway in the tenant. The Studio's page **Paths**, **Your gateways** shows how. The route of a call stays the same.
@@ -156,6 +158,7 @@ Each connection becomes one tool server. This is an example, shortened. To see a
 | The connection is paused | Gateway | An error with the code `AccessBlockedByGateway` |
 | Over the limit | Gateway | HTTP 429. Connecting and listing tools count too |
 | Three calls to the system failed within a minute | Gateway | HTTP 503 for about a minute |
+| The system gives the gateway no token, for example after a wrong secret | Gateway | HTTP 500, `configuration is invalid` |
 | What the call contains | Defender, once you add a rule | Not tested |
 
 **The checks of Purview and Defender record by default. They don't block.** To stop a call because of its content, add a rule in the Defender portal under **Settings**, **Security for AI**, **Policies & rules**, **Real-time protection**. It applies to every AI agent in the tenant.
@@ -259,8 +262,10 @@ The Studio describes the plugin and puts a job in line. The setup window on your
 | --- | --- |
 | Azure AI Gateway passes on a tool's name, description and inputs, and nothing else | Interactive views don't open through it. The Studio keeps its own record of which tools change data |
 | A change takes 2 to 15 seconds to reach every part of the gateway | The Studio says "done" only after that |
+| New access takes up to 12 seconds. Somebody who tries earlier may be refused for about a minute | The Studio waits before it tries a new connection. If a colleague is refused right after you gave them access, they try again a minute later |
 | After three failed calls in about a minute, the gateway refuses a connection for a minute | Let your MCP server answer "nothing found" as a normal result, and keep errors for real failures |
 | In our test, blocking a whole system at Microsoft's gateway had no effect within 20 minutes | Block its tools one by one. That took about eight minutes |
+| An Azure AI Gateway can't sign in to every supplier. That is true of 17 of the 74 REST APIs in the list | The list says why, and leads to the supplier's MCP server if there is one |
 | WIQD can't delete a connection at Microsoft's gateway | One that you remove stays in Agent 365, unused |
 | Purview returns an audit search in no particular order | The Studio reads up to 5,000 records before it shows the list |
 
@@ -269,3 +274,5 @@ The Studio describes the plugin and puts a job in line. The setup window on your
 - **The plugins in Copilot itself.** All of them were deployed and shared, and the connections answered questions when the Studio asked them. Only those at Microsoft's gateway can't be asked that way. But we have no record yet of a plugin from this Studio at work in Chat, Cowork, Autopilot or Code.
 - **Connections that WIQD makes at Microsoft's gateway.** Systems that were registered in Agent 365 worked in Cowork. We haven't seen that yet for one that WIQD made.
 - **A Defender rule that stops a call.**
+- **REST APIs that need a sign-in, with a real account.** We handed all 57 descriptions to a real gateway, compared them with the suppliers' documentation, and tested where the key goes. The six APIs without a sign-in answered.
+- **Reading a supplier's tools after a real sign-in.** Nine suppliers let the Studio in and showed their sign-in page. We have no accounts there.

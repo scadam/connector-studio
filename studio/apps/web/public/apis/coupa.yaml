@@ -1,0 +1,141 @@
+openapi: 3.0.3
+info:
+  title: Coupa
+  version: '1'
+servers:
+  - url: https://{instance}.coupahost.com/api
+security:
+  - app: []
+components:
+  securitySchemes:
+    app:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://{instance}.coupahost.com/oauth2/token
+          scopes:
+            core.purchase_order.read: Read purchase orders
+            core.invoice.read: Read invoices
+            core.requisition.read: Read requisitions
+            core.supplier.read: Read suppliers
+paths:
+  /purchase_orders:
+    get:
+      operationId: find_purchase_orders
+      summary: Find purchase orders
+      description: Returns purchase orders. Use it for what was ordered, from whom and in which state it is.
+      parameters:
+        - name: po-number
+          in: query
+          description: Number of one purchase order.
+          schema: { type: string }
+        - name: status
+          in: query
+          description: 'Example: issued, closed, cancelled, buyer_hold'
+          schema: { type: string }
+        - name: 'supplier[name]'
+          in: query
+          description: Exact name of the supplier.
+          schema: { type: string }
+        - name: 'created-at[gt_or_eq]'
+          in: query
+          description: 'Only orders created on this day or later. Example: 2027-01-01'
+          schema: { type: string }
+        - name: fields
+          in: query
+          required: true
+          description: >-
+            Which fields to return, as a JSON list, because an order has several hundred. Example:
+            ["id","po_number","status","created_at","total",{"supplier":["name"]},{"currency":["code"]}]
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 50.'
+          schema: { type: integer }
+      responses: { '200': { description: Purchase orders. } }
+  /invoices:
+    get:
+      operationId: find_invoices
+      summary: Find invoices
+      description: Returns invoices of suppliers. Use it for what still has to be approved or paid.
+      parameters:
+        - name: invoice-number
+          in: query
+          description: The supplier's number of one invoice.
+          schema: { type: string }
+        - name: status
+          in: query
+          description: 'Example: pending_approval, approved, disputed, voided'
+          schema: { type: string }
+        - name: 'supplier[name]'
+          in: query
+          description: Exact name of the supplier.
+          schema: { type: string }
+        - name: 'invoice-date[gt_or_eq]'
+          in: query
+          description: 'Only invoices from this day or later. Example: 2027-01-01'
+          schema: { type: string }
+        - name: fields
+          in: query
+          required: true
+          description: >-
+            Which fields to return, as a JSON list. Example:
+            ["id","invoice_number","status","invoice_date","gross_total",{"supplier":["name"]},{"currency":["code"]}]
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 50.'
+          schema: { type: integer }
+      responses: { '200': { description: Invoices. } }
+  /requisitions:
+    get:
+      operationId: find_requisitions
+      summary: Find requisitions
+      description: Returns what people asked to buy. Use it for requests that wait for an approval.
+      parameters:
+        - name: status
+          in: query
+          description: 'Example: pending_approval, approved, ordered, draft'
+          schema: { type: string }
+        - name: 'requested-by[email]'
+          in: query
+          description: Email address of the person who asked.
+          schema: { type: string }
+        - name: fields
+          in: query
+          required: true
+          description: >-
+            Which fields to return, as a JSON list. Example:
+            ["id","status","justification","total","created_at",{"requested_by":["fullname"]}]
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 50.'
+          schema: { type: integer }
+      responses: { '200': { description: Requisitions. } }
+  /suppliers:
+    get:
+      operationId: find_suppliers
+      summary: Find suppliers
+      description: 'Returns suppliers with their numbers, states and contacts.'
+      parameters:
+        - name: 'name[contains]'
+          in: query
+          description: A part of the name.
+          schema: { type: string }
+        - name: status
+          in: query
+          description: 'Example: active, inactive'
+          schema: { type: string }
+        - name: fields
+          in: query
+          required: true
+          description: >-
+            Which fields to return, as a JSON list. Example:
+            ["id","name","number","status",{"payment_term":["code"]},{"primary_contact":["email"]}]
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 50.'
+          schema: { type: integer }
+      responses: { '200': { description: Suppliers. } }

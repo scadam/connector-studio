@@ -1,0 +1,96 @@
+openapi: 3.0.3
+info:
+  title: Webex
+  version: '1'
+servers:
+  - url: https://webexapis.com/v1
+security:
+  - token: []
+components:
+  securitySchemes:
+    token: { type: http, scheme: bearer, x-asks: [Bot access token] }
+paths:
+  /rooms:
+    get:
+      operationId: list_spaces
+      summary: List spaces
+      description: Returns the spaces that the bot belongs to with their IDs.
+      parameters:
+        - name: type
+          in: query
+          description: 'Kind of space: direct for one person, group for several.'
+          schema: { type: string, enum: [direct, group] }
+        - name: max
+          in: query
+          description: 'How many to return, up to 1000.'
+          schema: { type: integer }
+      responses: { '200': { description: Spaces. } }
+    post:
+      operationId: create_space
+      summary: Create a space
+      description: Creates a space with the bot as its first member.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties: { title: { type: string, description: Name of the space. } }
+      responses: { '200': { description: The new space. } }
+  /memberships:
+    get:
+      operationId: list_members
+      summary: List the members of a space
+      description: Returns who belongs to a space.
+      parameters:
+        - name: roomId
+          in: query
+          required: true
+          description: ID of the space.
+          schema: { type: string }
+        - name: max
+          in: query
+          description: 'How many to return, up to 1000.'
+          schema: { type: integer }
+      responses: { '200': { description: Members. } }
+  /messages:
+    get:
+      operationId: read_space
+      summary: Read a space
+      description:
+        "Returns the messages that mention the bot, because a bot can't read the others in a space with several
+        people."
+      parameters:
+        - name: roomId
+          in: query
+          required: true
+          description: ID of the space.
+          schema: { type: string }
+        - name: mentionedPeople
+          in: query
+          required: true
+          description: Always me.
+          schema: { type: string, enum: [me] }
+        - name: max
+          in: query
+          description: 'How many to return, up to 1000.'
+          schema: { type: integer }
+      responses: { '200': { description: Messages. } }
+    post:
+      operationId: send_message
+      summary: Send a message
+      description: Sends a message to a space or a person as the bot. Show the text to the person first.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                roomId: { type: string, description: ID of the space. }
+                toPersonEmail:
+                  type: string
+                  description: 'Email address of the person, instead of a space.'
+                markdown: { type: string, description: The message. Markdown is allowed. }
+      responses: { '200': { description: The message. } }

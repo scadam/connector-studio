@@ -19,8 +19,10 @@ import {
   PATH_FACTS,
   Plugin,
   type RawTool,
+  RETURN_PAGE,
   securityHash,
   type SignIn,
+  type System,
   STOPPED,
   type SystemList,
   type Tool,
@@ -232,7 +234,9 @@ const signIn = (kind: SignIn['kind'], more: Partial<SignIn> = {}): SignIn => ({
   resource: '',
   scopes: [],
   clientId: '',
-  headerName: '',
+  keys: [],
+  headers: [],
+  tokenParameters: [],
   pkce: true,
   evidence: [],
   ...more,
@@ -254,7 +258,7 @@ interface Seed {
   n: number;
   slug: string;
   state: Connection['state'];
-  input: Partial<ConnectionInput> & Pick<ConnectionInput, 'displayName' | 'system'>;
+  input: Partial<Omit<ConnectionInput, 'system'>> & { displayName: string; system: Omit<System, 'entry'> };
   review?: Partial<Connection['review']>;
   by?: typeof adele;
   hours: number;
@@ -537,7 +541,7 @@ export function sampleConnections(): Connection[] {
         },
         path: 'registered',
         gateway: gateway('payroll', 'pay'),
-        signIn: signIn('api-key', { headerName: 'x-api-key' }),
+        signIn: signIn('api-key', { keys: [{ name: 'x-api-key', format: '{}', asks: ['API key'] }] }),
         tools: tools(PAYROLL),
         protection: protection({ purview: 'off' }),
         audience: { kind: 'me', groups: [] },
@@ -1040,7 +1044,7 @@ export function sampleCloud(): Cloud {
       if (host === 'hr-crm.contoso.com' && !token) {
         return {
           outcome: 'sign-in',
-          message: 'The server is there and needs a sign-in before it lists its tools.',
+          message: 'It needs a sign-in before it lists its tools.',
           server: null,
           signIn: signIn('entra', {
             scopes: ['api://contoso-hr-and-crm/Tools.Access'],
@@ -1057,9 +1061,9 @@ export function sampleCloud(): Cloud {
       if (listed && listed.seen !== 'open' && !token) {
         return {
           outcome: 'sign-in',
-          message: 'The server is there and needs a sign-in before it lists its tools.',
+          message: 'It needs a sign-in before it lists its tools.',
           server: null,
-          signIn: signIn('oauth-dynamic', {
+          signIn: signIn(listed.needs === 'admin' ? 'oauth' : 'oauth-dynamic', {
             evidence: ['The server refused an anonymous request, so it needs a sign-in.', NOT_CALLED],
           }),
           tools: [],
@@ -1082,6 +1086,13 @@ export function sampleCloud(): Cloud {
         tools: raw.map((t) => toTool(t)),
       };
     },
+    // With made-up data there is no supplier, so everybody comes back right away.
+    async startVisit(_, origin) {
+      await wait(400);
+      const address = `${origin}${RETURN_PAGE}?code=sample&state=sample`;
+      return { address, state: 'sample', clientId: 'sample', clientSecret: '', verifier: '' };
+    },
+    finishVisit: async () => 'sample',
     async document() {
       await wait(500);
       return SAMPLE_API;
@@ -1147,7 +1158,7 @@ export function sampleCloud(): Cloud {
     },
     async settled() {
       await wait(900);
-      return true;
+      return 'seen';
     },
     async unpublish(_, c) {
       await wait(300);

@@ -317,7 +317,7 @@ function ConnectBox() {
                   <b className="clip">{k.entry.name}</b>
                   <small className="muted clip">{k.entry.does || k.entry.vendor}</small>
                 </span>
-                <NeedPill need={k.entry.needs} />
+                <NeedPill entry={k.entry} />
               </button>
             </li>
           ))}

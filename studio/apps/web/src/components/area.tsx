@@ -9,6 +9,7 @@ import {
   DataBarVertical24Regular,
   Flow24Regular,
   Headset24Regular,
+  Hourglass16Regular,
   Key16Regular,
   LockOpen16Regular,
   Megaphone24Regular,
@@ -22,7 +23,7 @@ import {
   Sparkle24Regular,
   TaskListSquareLtr24Regular,
 } from '@fluentui/react-icons';
-import { type Need, NEED_TEXT } from '@studio/core';
+import { type Need, needText, type SystemEntry } from '@studio/core';
 import type { CSSProperties } from 'react';
 import { Pill, type Tone } from './ui.tsx';
 
@@ -63,6 +64,7 @@ const NEED: Record<Need, { icon: typeof Key16Regular; tone: Tone }> = {
   admin: { icon: PersonSettings16Regular, tone: 'warn' },
   key: { icon: Key16Regular, tone: 'warn' },
   closed: { icon: Prohibited16Regular, tone: 'stop' },
+  later: { icon: Hourglass16Regular, tone: '' },
   absent: { icon: PlugDisconnected16Regular, tone: '' },
 };
 
@@ -73,11 +75,12 @@ export function NeedIcon({ need }: { need: Need }) {
   return <Icon style={{ width: 20, height: 20 }} />;
 }
 
-export function NeedPill({ need }: { need: Need }) {
-  const { icon: Icon, tone } = NEED[need];
+export function NeedPill({ entry }: { entry: SystemEntry }) {
+  const { icon: Icon, tone } = NEED[entry.needs];
+  const { label, detail } = needText(entry);
   return (
-    <Pill tone={tone} title={NEED_TEXT[need].detail}>
-      <Icon /> {NEED_TEXT[need].label}
+    <Pill tone={tone} title={detail}>
+      <Icon /> {label}
     </Pill>
   );
 }

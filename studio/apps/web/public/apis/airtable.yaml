@@ -1,0 +1,154 @@
+openapi: 3.0.3
+info:
+  title: Airtable
+  version: '0'
+servers:
+  - url: https://api.airtable.com/v0
+security:
+  - token: []
+components:
+  securitySchemes:
+    token: { type: http, scheme: bearer, x-asks: [Personal access token] }
+paths:
+  /meta/bases:
+    get:
+      operationId: list_bases
+      summary: List bases
+      description: Returns the bases that the token may use, with their IDs. Start here if you don't know the ID of a base.
+      responses: { '200': { description: Bases. } }
+  /meta/bases/{baseId}/tables:
+    get:
+      operationId: list_tables
+      summary: List the tables of a base
+      description: >-
+        Returns the tables of a base with their fields and the kind of each field. Use it before you look for
+        records or change them, so you know what the fields are called.
+      parameters:
+        - name: baseId
+          in: path
+          required: true
+          description: ID of the base. It starts with app.
+          schema: { type: string }
+      responses: { '200': { description: Tables and fields. } }
+  /{baseId}/{table}/listRecords:
+    post:
+      operationId: find_records
+      summary: Find records
+      description: Returns the records of a table that match a condition.
+      x-reads: true
+      parameters:
+        - name: baseId
+          in: path
+          required: true
+          description: ID of the base. It starts with app.
+          schema: { type: string }
+        - name: table
+          in: path
+          required: true
+          description: Name or ID of the table.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filterByFormula:
+                  type: string
+                  description: >-
+                    A condition as an Airtable formula. Examples: {Status}='Open' or FIND('contoso', LOWER({Name}))
+                    or IS_AFTER({Due}, TODAY())
+                maxRecords: { type: integer, description: How many records to return at most. }
+                offset:
+                  type: string
+                  description: Continues a list of more than 100 records. Use the offset of the answer before.
+                fields:
+                  type: array
+                  description: 'Names of the fields to return. Leave it out for all of them.'
+                  items: { type: string }
+                sort:
+                  type: array
+                  description: How to sort the records.
+                  items:
+                    type: object
+                    required: [field]
+                    properties:
+                      field: { type: string }
+                      direction: { type: string, enum: [asc, desc] }
+      responses: { '200': { description: Records. } }
+  /{baseId}/{table}/{recordId}:
+    get:
+      operationId: get_record
+      summary: Get a record
+      description: Returns one record. Fields that are empty or not ticked are left out.
+      parameters:
+        - name: baseId
+          in: path
+          required: true
+          description: ID of the base. It starts with app.
+          schema: { type: string }
+        - name: table
+          in: path
+          required: true
+          description: Name or ID of the table.
+          schema: { type: string }
+        - name: recordId
+          in: path
+          required: true
+          description: ID of the record. It starts with rec.
+          schema: { type: string }
+      responses: { '200': { description: The record. } }
+    patch:
+      operationId: update_record
+      summary: Update a record
+      description: Changes some fields of a record. The other fields stay as they are.
+      parameters:
+        - name: baseId
+          in: path
+          required: true
+          description: ID of the base. It starts with app.
+          schema: { type: string }
+        - name: table
+          in: path
+          required: true
+          description: Name or ID of the table.
+          schema: { type: string }
+        - name: recordId
+          in: path
+          required: true
+          description: ID of the record. It starts with rec.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: >-
+                JSON text with the new values. Example: {"fields": {"Status": "Done"}, "typecast": true}
+      responses: { '200': { description: The changed record. } }
+  /{baseId}/{table}:
+    post:
+      operationId: create_record
+      summary: Create a record
+      description: Adds a record to a table. Look up the names of the fields first.
+      parameters:
+        - name: baseId
+          in: path
+          required: true
+          description: ID of the base. It starts with app.
+          schema: { type: string }
+        - name: table
+          in: path
+          required: true
+          description: Name or ID of the table.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: >-
+                JSON text with the values. Example: {"fields": {"Name": "Contoso", "Status": "Open"}, "typecast":
+                true}
+      responses: { '200': { description: The new record. } }

@@ -1,0 +1,98 @@
+openapi: 3.0.3
+info:
+  title: Smartsheet
+  version: '2.0'
+servers:
+  - url: https://api.smartsheet.com/2.0
+security:
+  - token: []
+components:
+  securitySchemes:
+    token: { type: http, scheme: bearer, x-asks: [Access token] }
+paths:
+  /search:
+    get:
+      operationId: search_smartsheet
+      summary: Search sheets
+      description: 'Finds sheets, rows, comments and reports by their text.'
+      parameters:
+        - name: query
+          in: query
+          required: true
+          description: Words to look for.
+          schema: { type: string }
+      responses: { '200': { description: What was found. } }
+  /sheets:
+    get:
+      operationId: list_sheets
+      summary: List sheets
+      description: Returns the sheets that the token may see with their IDs.
+      parameters:
+        - name: pageSize
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+        - name: page
+          in: query
+          description: 'Which page to return, starting with 1.'
+          schema: { type: integer }
+      responses: { '200': { description: Sheets. } }
+  /sheets/{sheetId}:
+    get:
+      operationId: get_sheet
+      summary: Get a sheet
+      description: 'Returns the columns and rows of a sheet, with the IDs that you need to change it.'
+      parameters:
+        - name: sheetId
+          in: path
+          required: true
+          description: ID of the sheet.
+          schema: { type: string }
+        - name: pageSize
+          in: query
+          description: How many rows to return.
+          schema: { type: integer }
+        - name: page
+          in: query
+          description: 'Which page of rows to return, starting with 1.'
+          schema: { type: integer }
+      responses: { '200': { description: The sheet. } }
+  /sheets/{sheetId}/rows:
+    post:
+      operationId: add_rows
+      summary: Add rows
+      description: Adds rows to a sheet. Get the sheet first for the IDs of its columns.
+      parameters:
+        - name: sheetId
+          in: path
+          required: true
+          description: ID of the sheet.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: >-
+                JSON text with a list of rows. Example: [{"toBottom": true, "cells": [{"columnId": 7960873114331012,
+                "value": "Call Contoso"}]}]
+      responses: { '200': { description: The new rows. } }
+    put:
+      operationId: update_rows
+      summary: Update rows
+      description: Changes cells in rows that exist. Get the sheet first for the IDs of its rows and columns.
+      parameters:
+        - name: sheetId
+          in: path
+          required: true
+          description: ID of the sheet.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: >-
+                JSON text with a list of rows. Example: [{"id": 4583173393803140, "cells": [{"columnId":
+                7960873114331012, "value": "Done"}]}]
+      responses: { '200': { description: The changed rows. } }

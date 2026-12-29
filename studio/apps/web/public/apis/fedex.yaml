@@ -1,0 +1,180 @@
+openapi: 3.0.3
+info:
+  title: FedEx
+  version: '1'
+servers:
+  - url: https://apis.fedex.com
+security:
+  - app: []
+components:
+  securitySchemes:
+    app:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://apis.fedex.com/oauth/token
+          scopes: { CXS: Use the services of the project }
+paths:
+  /track/v1/trackingnumbers:
+    post:
+      operationId: track_shipments
+      summary: Track shipments
+      description: 'Returns where up to 30 shipments are, what happened to them and when they should arrive.'
+      x-reads: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [trackingInfo, includeDetailedScans]
+              properties:
+                includeDetailedScans: { type: boolean, description: True for every step on the way. }
+                trackingInfo:
+                  type: array
+                  description: The shipments.
+                  items:
+                    type: object
+                    required: [trackingNumberInfo]
+                    properties:
+                      trackingNumberInfo:
+                        type: object
+                        required: [trackingNumber]
+                        properties: { trackingNumber: { type: string } }
+      responses: { '200': { description: Shipments and their events. } }
+  /rate/v1/rates/quotes:
+    post:
+      operationId: get_rates
+      summary: Get rates
+      description: Returns what a shipment would cost with each service. Nothing is ordered.
+      x-reads: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accountNumber, requestedShipment]
+              properties:
+                accountNumber:
+                  type: object
+                  required: [value]
+                  properties:
+                    value: { type: string, description: Your nine-digit account number at FedEx. }
+                requestedShipment:
+                  type: object
+                  required:
+                    - shipper
+                    - recipient
+                    - pickupType
+                    - rateRequestType
+                    - requestedPackageLineItems
+                  properties:
+                    shipper:
+                      type: object
+                      required: [address]
+                      properties:
+                        address:
+                          type: object
+                          required: [postalCode, countryCode]
+                          properties:
+                            postalCode: { type: string }
+                            countryCode: { type: string, description: 'Two letters. Example: US' }
+                    recipient:
+                      type: object
+                      required: [address]
+                      properties:
+                        address:
+                          type: object
+                          required: [postalCode, countryCode]
+                          properties:
+                            postalCode: { type: string }
+                            countryCode: { type: string, description: 'Two letters. Example: US' }
+                            residential: { type: boolean, description: True for a private address. }
+                    pickupType:
+                      type: string
+                      enum:
+                        - DROPOFF_AT_FEDEX_LOCATION
+                        - CONTACT_FEDEX_TO_SCHEDULE
+                        - USE_SCHEDULED_PICKUP
+                    rateRequestType: { type: array, items: { type: string, enum: [ACCOUNT, LIST] } }
+                    requestedPackageLineItems:
+                      type: array
+                      description: The packages.
+                      items:
+                        type: object
+                        required: [weight]
+                        properties:
+                          weight:
+                            type: object
+                            required: [units, value]
+                            properties:
+                              units: { type: string, enum: [KG, LB] }
+                              value: { type: number }
+      responses: { '200': { description: Services and prices. } }
+  /address/v1/addresses/resolve:
+    post:
+      operationId: check_address
+      summary: Check an address
+      description: >-
+        Compares an address with the ones that FedEx knows, and returns it in its correct form. In the U.S., it also
+        needs the postal code, or the city and the state.
+      x-reads: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [addressesToValidate]
+              properties:
+                addressesToValidate:
+                  type: array
+                  items:
+                    type: object
+                    required: [address]
+                    properties:
+                      address:
+                        type: object
+                        required: [streetLines, countryCode]
+                        properties:
+                          streetLines:
+                            type: array
+                            items: { type: string }
+                            description: Street and number.
+                          city: { type: string }
+                          stateOrProvinceCode: { type: string, description: 'Example: WA' }
+                          postalCode: { type: string }
+                          countryCode: { type: string, description: 'Two letters. Example: US' }
+      responses: { '200': { description: The checked address. } }
+  /location/v1/locations:
+    post:
+      operationId: find_locations
+      summary: Find FedEx locations
+      description: >-
+        Returns places near an address where people can drop off or pick up a package, with their hours. It needs a
+        postal code, or a city where there are none.
+      x-reads: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [locationSearchCriterion, location]
+              properties:
+                locationSearchCriterion: { type: string, enum: [ADDRESS] }
+                location:
+                  type: object
+                  required: [address]
+                  properties:
+                    address:
+                      type: object
+                      required: [countryCode]
+                      properties:
+                        streetLines: { type: array, items: { type: string } }
+                        city: { type: string }
+                        stateOrProvinceCode: { type: string, description: 'Example: WA' }
+                        postalCode: { type: string }
+                        countryCode: { type: string, description: 'Two letters. Example: US' }
+      responses: { '200': { description: Locations. } }

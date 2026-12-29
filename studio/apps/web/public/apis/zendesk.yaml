@@ -1,0 +1,145 @@
+openapi: 3.0.3
+info:
+  title: Zendesk
+  version: '2'
+servers:
+  - url: https://{subdomain}.zendesk.com/api/v2
+security:
+  - app: []
+components:
+  securitySchemes:
+    app:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://{subdomain}.zendesk.com/oauth/tokens
+          scopes: { read: Read everything, write: Create and change tickets }
+paths:
+  /search:
+    get:
+      operationId: search_tickets
+      summary: Search tickets and customers
+      description: 'Finds tickets, people and organizations.'
+      parameters:
+        - name: query
+          in: query
+          required: true
+          description: 'Condition. Examples: type:ticket status<solved priority:urgent or type:ticket
+            requester:megan@contoso.com or type:user megan'
+          schema: { type: string }
+        - name: sort_by
+          in: query
+          description: Field to sort by.
+          schema: { type: string, enum: [created_at, updated_at, priority, status] }
+        - name: sort_order
+          in: query
+          description: Order of the list.
+          schema: { type: string, enum: [asc, desc] }
+      responses: { '200': { description: What was found. } }
+  /tickets/{ticket_id}:
+    get:
+      operationId: get_ticket
+      summary: Get a ticket
+      description: Returns one ticket with its state and its people.
+      parameters:
+        - name: ticket_id
+          in: path
+          required: true
+          description: Number of the ticket.
+          schema: { type: string }
+        - name: include
+          in: query
+          description: 'Also returns the people it names. Example: users'
+          schema: { type: string }
+      responses: { '200': { description: The ticket. } }
+    put:
+      operationId: update_ticket
+      summary: Update a ticket
+      description: 'Changes a ticket or writes a comment. The customer gets a public comment by email, so show it to the
+        person first.'
+      parameters:
+        - name: ticket_id
+          in: path
+          required: true
+          description: Number of the ticket.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ticket]
+              properties:
+                ticket:
+                  type: object
+                  description: Only what changes.
+                  properties:
+                    status: { type: string, enum: [open, pending, hold, solved] }
+                    priority: { type: string, enum: [low, normal, high, urgent] }
+                    assignee_email: { type: string, description: Email address of the agent. }
+                    comment:
+                      type: object
+                      properties:
+                        body: { type: string, description: The comment. }
+                        public:
+                          type: boolean
+                          description: False if only your own team may read it.
+      responses: { '200': { description: The changed ticket. } }
+  /tickets/{ticket_id}/comments:
+    get:
+      operationId: read_ticket
+      summary: Read the messages of a ticket
+      description: Returns everything that was written in a ticket.
+      parameters:
+        - name: ticket_id
+          in: path
+          required: true
+          description: Number of the ticket.
+          schema: { type: string }
+      responses: { '200': { description: Messages. } }
+  /tickets:
+    post:
+      operationId: create_ticket
+      summary: Create a ticket
+      description: Creates a ticket for a customer. Repeat it to the person before you create it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ticket]
+              properties:
+                ticket:
+                  type: object
+                  required: [subject, comment]
+                  properties:
+                    subject: { type: string }
+                    comment:
+                      type: object
+                      required: [body]
+                      properties: { body: { type: string, description: What it is about. } }
+                    requester:
+                      type: object
+                      description: The customer.
+                      properties: { name: { type: string }, email: { type: string } }
+                    priority: { type: string, enum: [low, normal, high, urgent] }
+                    tags: { type: array, items: { type: string } }
+      responses: { '201': { description: The new ticket. } }
+  /help_center/articles/search:
+    get:
+      operationId: search_articles
+      summary: Search help articles
+      description: Finds articles in your help center.
+      parameters:
+        - name: query
+          in: query
+          required: true
+          description: Words to look for.
+          schema: { type: string }
+        - name: per_page
+          in: query
+          description: 'How many to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: Articles. } }

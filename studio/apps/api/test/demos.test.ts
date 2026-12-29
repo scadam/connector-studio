@@ -55,7 +55,7 @@ const connect = (path: string, id = 'workday', inside = false) =>
   call('POST', `/demos/${id}/connect`, { path, inside });
 
 beforeEach(async () => {
-  cloud = { ...sampleCloud(), publish: vi.fn(async () => 'https://gw.example/x/mcp'), settled: async () => true };
+  cloud = { ...sampleCloud(), publish: vi.fn(async () => 'https://gw.example/x/mcp'), settled: async () => 'seen' };
   cloud.demoData = vi.fn(async () => records);
   app = await start();
   await call('PUT', '/rules', { separateApprover: false });

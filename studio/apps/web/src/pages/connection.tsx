@@ -5,6 +5,7 @@ import {
   Edit20Regular,
   Flash20Regular,
   History20Regular,
+  Key20Regular,
   Pause20Regular,
   Play20Regular,
   PuzzlePiece20Regular,
@@ -14,6 +15,7 @@ import {
 import {
   ACCESS_LABEL,
   approvalStatus,
+  asksOf,
   audienceOf,
   azureGateway,
   callable,
@@ -25,6 +27,7 @@ import {
   controlsOf,
   describeFlow,
   endsSoon,
+  exampleIn,
   type Has,
   isManaged,
   isOwnGateway,
@@ -35,14 +38,15 @@ import {
   onlyCowork,
   PATH_FACTS,
   pointsOf,
+  RENEW,
   type Tool,
   toolTitle,
   unguarded,
   workspacesOf,
 } from '@studio/core';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
-import { Compare, inputsOf } from '../components/compare.tsx';
+import { Compare, type Input, inputsOf, neededBy } from '../components/compare.tsx';
 import { answersFor, Mark, Meters } from '../components/controls.tsx';
 import { Flow } from '../components/flow.tsx';
 import {
@@ -63,9 +67,10 @@ import {
   Tabs,
 } from '../components/ui.tsx';
 import { api, type CallOutcome, type Etag, openFile, readAgain } from '../lib/api.ts';
-import { ago, count, day, tally, time } from '../lib/format.ts';
+import { ago, count, day, newest, tally, time } from '../lib/format.ts';
 import { setQuery, useAction, useQuery } from '../lib/query.ts';
 import { useStudio } from '../lib/studio.ts';
+import { signInAt } from '../lib/visit.ts';
 import { useWorkspace } from '../lib/workspace.ts';
 import { ToolRow } from './connect-steps.tsx';
 import { SecretDialog } from './connect.tsx';
@@ -159,7 +164,7 @@ function Actions({ c }: { c: Etag<Connection> }) {
     return next;
   };
   /** The Studio's newest finding about the connection, such as whether the gateway has acted on a change yet. */
-  const finding = (n: Connection) => `${n.evidence[0]?.title.replace(/\.$/, '') ?? 'Done'}.`;
+  const finding = (n: Connection) => `${newest(n).replace(/\.$/, '') || 'Done'}.`;
   const [act, busy] = useAction(
     async (action: 'submit' | 'pause' | 'resume' | 'retire') => keep(await api.act(c.id, action)),
     (n) => (n.state === 'retired' ? 'Retired.' : finding(n)),
@@ -184,21 +189,23 @@ function Actions({ c }: { c: Etag<Connection> }) {
   // WIQD can't renew the sign-in of a connection that Microsoft runs, so it makes the connection again.
   const ending = c.state === 'live' && isMade(c) && endsSoon(c);
   const through = isPublished(c);
-  const needsSecret = through && ['api-key', 'oauth', 'oauth-dynamic'].includes(c.signIn.kind);
+  const needsSecret = through && asksOf(c.signIn).length > 0;
+  const renewable = needsSecret && c.state === 'live' && approved;
+  const signedOut = renewable && c.evidence.find((e) => e.kind === 'gateway')?.result === 'fail';
   const main = !build ? null : c.state === 'retired' ? null : c.review.state === 'waiting' ? (
     me.rights.includes('approve') && <Button onClick={() => void navigate(`/governance?id=${c.id}`)}>Review</Button>
   ) : c.state === 'paused' ? (
     <Button busy={busy} icon={<Play20Regular />} onClick={() => void act('resume')}>
       Resume
     </Button>
-  ) : approved && (c.state === 'approved' || stale || ending) ? (
+  ) : approved && (c.state === 'approved' || stale || ending || signedOut) ? (
     <Button busy={publishing} onClick={() => (needsSecret ? setAsking(true) : void publish(''))}>
       {publishing && through
         ? 'Opening the address'
         : stale
           ? 'Publish changes'
-          : ending
-            ? 'Renew its sign-in'
+          : ending || signedOut
+            ? RENEW
             : 'Publish'}
     </Button>
   ) : !approved ? (
@@ -219,6 +226,11 @@ function Actions({ c }: { c: Etag<Connection> }) {
           {c.state !== 'retired' ? (
             <button type="button" onClick={() => void navigate(`/connect?id=${c.id}`)}>
               <Edit20Regular /> Edit
+            </button>
+          ) : null}
+          {renewable ? (
+            <button type="button" onClick={() => setAsking(true)}>
+              <Key20Regular /> {RENEW}
             </button>
           ) : null}
           {c.state === 'live' ? (
@@ -242,7 +254,7 @@ function Actions({ c }: { c: Etag<Connection> }) {
       ) : null}
       {asking ? (
         <SecretDialog
-          kind={c.signIn.kind}
+          asks={asksOf(c.signIn)}
           system={c.displayName}
           busy={publishing}
           onClose={() => setAsking(false)}
@@ -365,8 +377,9 @@ function Overview({ c }: { c: Connection }) {
         <section className="card pad fill">
           <p className="eyebrow">Protection</p>
           <h2>
-            {count(callable(c.tools).length, approved ? 'approved tool' : 'tool')}
-            {approved ? '' : ' switched on'}
+            {c.tools.length
+              ? `${count(callable(c.tools).length, approved ? 'approved tool' : 'tool')}${approved ? '' : ' switched on'}`
+              : 'Tools not known'}
           </h2>
           <p className="muted small clip-3">
             {through
@@ -470,9 +483,18 @@ function Tools({ c }: { c: Etag<Connection> }) {
     setQuery(`connection-${c.id}`, next, 'overview', 'connections');
     return next;
   };
+  /** Some systems list their tools only for people with an account there, who then sign in on the supplier's page. */
+  const supplied = c.signIn.kind === 'oauth-dynamic' && !isPublished(c) && !isRegistered(c);
+  const away = useRef<AbortController | null>(null);
   const [scan, scanning] = useAction(
-    async () => keep(await readAgain(c, false)),
+    async () => {
+      if (!supplied) return keep(await readAgain(c, false));
+      away.current = new AbortController();
+      const visit = await signInAt(c.system.url, { clientId: '', clientSecret: '' }, away.current.signal);
+      return visit && keep(await api.scan(c.id, { visit }));
+    },
     (n) => {
+      if (!n) return '';
       const s = n.lastScan;
       const total = (s?.added.length ?? 0) + (s?.changed.length ?? 0) + (s?.removed.length ?? 0);
       return total ? `${count(total, 'tool')} changed. Nothing new was switched on.` : 'No tools have changed.';
@@ -498,8 +520,17 @@ function Tools({ c }: { c: Etag<Connection> }) {
       <section className="card pad fill tools-view">
         <div className="row">
           <p className="grow muted">
-            {c.lastScan ? `Checked for changes ${ago(c.lastScan.at)}` : 'Not checked since it was set up'}
+            {scanning && supplied
+              ? 'Use the other window to sign in. It closes by itself.'
+              : c.lastScan
+                ? `Checked for changes ${ago(c.lastScan.at)}`
+                : 'Not checked since it was set up'}
           </p>
+          {scanning && supplied ? (
+            <Button kind="quiet" size="compact" onClick={() => away.current?.abort()}>
+              Cancel
+            </Button>
+          ) : null}
           {me.rights.includes('build') && c.state !== 'retired' ? (
             <Button
               kind="ghost"
@@ -591,14 +622,45 @@ function Inputs({ tool }: { tool: Tool }) {
   );
 }
 
+/** What somebody typed, as the kind of value that the tool wants. */
+function valueOf(name: string, text: string, { type }: Input): unknown {
+  if (type === 'number' || type === 'integer') return Number(text);
+  if (type === 'boolean') return text === 'true';
+  if (type === 'string' || !/^[[{]/.test(text)) return type === 'array' ? text.split(/\s*,\s*/) : text;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new Error(`${name} isn't complete. It starts like JSON, but it can't be read.`);
+  }
+}
+
+/** The only values that an input takes, if there is a list of them. */
+const choicesOf = (input: Input) => (input.type === 'boolean' ? ['true', 'false'] : (input.enum ?? []).map(String));
+
+/** How many details of a tool fit above its answer. */
+const FIELDS = 4;
+
 function Test({ c }: { c: Etag<Connection> }) {
   const [name, setName] = useState(callable(c.tools)[0]?.name ?? c.tools[0]?.name ?? '');
   const [values, setValues] = useState<Record<string, string>>({});
+  const [from, setFrom] = useState(0);
   const [result, setResult] = useState<CallOutcome | null>(null);
   const tool = c.tools.find((t) => t.name === name);
   const through = isPublished(c);
   const allowed = tool ? tool.enabled && !tool.held : false;
   const changes = allowed && tool?.access !== 'read';
+  const inputs = tool ? inputsOf(tool) : [];
+  const more = inputs.length - from - FIELDS;
+  const needed = tool ? neededBy(tool) : [];
+  // A tool that only reads starts with the examples from its own description, so one press shows what it does.
+  const given = (key: string, input: Input) => {
+    if (values[key] !== undefined || tool?.access !== 'read' || !needed.includes(key)) return values[key] ?? '';
+    const [only, ...others] = choicesOf(input);
+    return only && !others.length ? only : exampleIn(input.description);
+  };
+  const missing = allowed
+    ? inputs.filter(([key, input]) => needed.includes(key) && !given(key, input).trim()).map(([key]) => key)
+    : [];
   const [confirming, setConfirming] = useState(false);
   const [reading, setReading] = useState(false);
   const [run, busy] = useAction(async (confirmed: boolean) => {
@@ -606,17 +668,9 @@ function Test({ c }: { c: Etag<Connection> }) {
     setConfirming(false);
     setResult(null);
     const args: Record<string, unknown> = {};
-    for (const [key, s] of inputsOf(tool)) {
-      const raw = (values[key] ?? '').trim();
-      if (!raw) continue;
-      args[key] =
-        s.type === 'number' || s.type === 'integer'
-          ? Number(raw)
-          : s.type === 'boolean'
-            ? raw === 'true'
-            : /^[[{]/.test(raw)
-              ? JSON.parse(raw)
-              : raw;
+    for (const [key, input] of inputs) {
+      const text = given(key, input).trim();
+      if (text) args[key] = valueOf(key, text, input);
     }
     setResult(await api.call(c.id, tool.name, args, confirmed));
     void api.connection(c.id).then((next) => setQuery(`connection-${c.id}`, next));
@@ -670,6 +724,7 @@ function Test({ c }: { c: Etag<Connection> }) {
               setName(e.target.value);
               setResult(null);
               setValues({});
+              setFrom(0);
             }}
           >
             <optgroup label="Approved">
@@ -693,48 +748,63 @@ function Test({ c }: { c: Etag<Connection> }) {
           </select>
         </Field>
         <div className="inputs">
-          {tool
-            ? inputsOf(tool)
-                .slice(0, 4)
-                .map(([key, s]) => (
-                  <Field
-                    key={key}
-                    label={key}
-                    hint={
-                      s.description ? (
-                        <span className="clip" style={{ display: 'block' }}>
-                          {s.description}
-                        </span>
-                      ) : undefined
-                    }
-                  >
-                    <input
-                      className="input"
-                      value={values[key] ?? ''}
-                      onChange={(e) => setValues((v) => ({ ...v, [key]: e.target.value }))}
-                    />
-                  </Field>
-                ))
-            : null}
+          {inputs.slice(from, from + FIELDS).map(([key, input]) => {
+            const choices = choicesOf(input);
+            const field = {
+              className: 'input',
+              value: given(key, input),
+              onChange: (e: { target: { value: string } }) => setValues((v) => ({ ...v, [key]: e.target.value })),
+            };
+            return (
+              <Field
+                key={key}
+                label={key}
+                hint={
+                  <span className="clip" style={{ display: 'block' }} title={input.description}>
+                    {needed.includes(key) ? '' : 'Optional. '}
+                    {input.description}
+                  </span>
+                }
+              >
+                {choices.length ? (
+                  <select {...field}>
+                    <option value="" />
+                    {choices.map((choice) => (
+                      <option key={choice}>{choice}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input {...field} placeholder={exampleIn(input.description)} spellCheck={false} autoComplete="off" />
+                )}
+              </Field>
+            );
+          })}
         </div>
         <div className="row">
           <Button
             busy={busy}
             icon={<Flash20Regular />}
-            disabled={!tool}
+            disabled={!tool || missing.length > 0}
             onClick={() => (changes ? setConfirming(true) : void run(false))}
           >
             Run
           </Button>
-          <span className="small muted">
-            {!allowed
-              ? "This tool isn't approved. Run it to prove that it is refused."
-              : changes
-                ? c.demo
-                  ? 'This changes the demo, for everyone who uses it.'
-                  : 'This can change real data.'
-                : 'Read-only.'}
+          <span className="small muted grow">
+            {missing.length
+              ? `Fill in ${missing.join(' and ')} first.`
+              : !allowed
+                ? "This tool isn't approved. Run it to prove that it is refused."
+                : changes
+                  ? c.demo
+                    ? 'This changes the demo, for everyone who uses it.'
+                    : 'This can change real data.'
+                  : 'Read-only.'}
           </span>
+          {more > 0 || from ? (
+            <Button kind="quiet" size="compact" onClick={() => setFrom(more > 0 ? from + FIELDS : 0)}>
+              {more > 0 ? `${more} more to fill in` : 'Back to the first'}
+            </Button>
+          ) : null}
         </div>
         {result ? (
           <div className={`outcome ${result.outcome} rise`} role="status">

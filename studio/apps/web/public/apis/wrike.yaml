@@ -1,0 +1,156 @@
+openapi: 3.0.3
+info:
+  title: Wrike
+  version: '4'
+servers:
+  - url: https://www.wrike.com/api/v4
+security:
+  - token: []
+components:
+  securitySchemes:
+    token: { type: http, scheme: bearer, x-asks: [Permanent access token] }
+paths:
+  /tasks:
+    get:
+      operationId: find_tasks
+      summary: Find tasks
+      description: Returns tasks. Use it for what is open or due.
+      parameters:
+        - name: title
+          in: query
+          description: Words in the title.
+          schema: { type: string }
+        - name: status
+          in: query
+          description: Only in this state.
+          schema: { type: string, enum: [Active, Completed, Deferred, Cancelled] }
+        - name: dueDate
+          in: query
+          description: 'A span of time as JSON text. Example: {"start":"2027-01-04","end":"2027-01-08"}'
+          schema: { type: string }
+        - name: responsibles
+          in: query
+          description: 'Only of these people, as a JSON list of their IDs. Example: ["KUAAAAAA"]'
+          schema: { type: string }
+        - name: sortField
+          in: query
+          description: Field to sort by.
+          schema:
+            type: string
+            enum: [DueDate, UpdatedDate, CreatedDate, Importance, Title]
+        - name: limit
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: Tasks. } }
+  /tasks/{taskId}:
+    get:
+      operationId: get_task
+      summary: Get a task
+      description: Returns one task with its description.
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          description: ID of the task.
+          schema: { type: string }
+      responses: { '200': { description: The task. } }
+    put:
+      operationId: update_task
+      summary: Update a task
+      description: 'Changes a task, for example to complete it or to move its due date.'
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          description: ID of the task.
+          schema: { type: string }
+        - name: status
+          in: query
+          description: New state.
+          schema: { type: string, enum: [Active, Completed, Deferred, Cancelled] }
+        - name: title
+          in: query
+          description: New title.
+          schema: { type: string }
+        - name: dates
+          in: query
+          description: 'New dates as JSON text. Example: {"due":"2027-01-31"}'
+          schema: { type: string }
+        - name: importance
+          in: query
+          description: New importance.
+          schema: { type: string, enum: [High, Normal, Low] }
+      responses: { '200': { description: The changed task. } }
+  /folders:
+    get:
+      operationId: find_folders
+      summary: Find folders and projects
+      description: Returns folders and projects with their IDs. You need one to create a task.
+      parameters:
+        - name: title
+          in: query
+          description: Words in the title.
+          schema: { type: string }
+        - name: project
+          in: query
+          description: Write true for only projects.
+          schema: { type: string }
+      responses: { '200': { description: Folders and projects. } }
+  /folders/{folderId}/tasks:
+    post:
+      operationId: create_task
+      summary: Create a task
+      description: Creates a task in a folder or project.
+      parameters:
+        - name: folderId
+          in: path
+          required: true
+          description: ID of the folder or project.
+          schema: { type: string }
+        - name: title
+          in: query
+          required: true
+          description: What has to be done.
+          schema: { type: string }
+        - name: description
+          in: query
+          description: Details. Simple HTML is allowed.
+          schema: { type: string }
+        - name: dates
+          in: query
+          description: 'Dates as JSON text. Example: {"due":"2027-01-31"}'
+          schema: { type: string }
+        - name: responsibles
+          in: query
+          description: 'Who does it, as a JSON list of IDs. Example: ["KUAAAAAA"]'
+          schema: { type: string }
+      responses: { '200': { description: The new task. } }
+  /tasks/{taskId}/comments:
+    post:
+      operationId: comment_on_task
+      summary: Comment on a task
+      description: Adds a comment to a task.
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          description: ID of the task.
+          schema: { type: string }
+        - name: text
+          in: query
+          required: true
+          description: The comment. Simple HTML is allowed.
+          schema: { type: string }
+      responses: { '200': { description: The comment. } }
+  /contacts:
+    get:
+      operationId: list_people
+      summary: List people
+      description: Returns the people in your account with their IDs. Tasks only name IDs.
+      parameters:
+        - name: active
+          in: query
+          description: Write true for only those who can sign in.
+          schema: { type: string }
+      responses: { '200': { description: People. } }

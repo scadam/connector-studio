@@ -5,7 +5,6 @@ import {
   type Connection,
   connectorFor,
   connectorKeys,
-  discoverOpenApi,
   draftSkill,
   listedTools,
   openPluginFiles,
@@ -17,45 +16,8 @@ import {
   renderSkill,
   riskPack,
   Rules,
-  subsetSpec,
 } from '../src/index.ts';
 import { apigee, azure, connection, EXPENSES, input, readTool, writeTool } from './fixtures.ts';
-
-const spec = JSON.stringify({
-  openapi: '3.0.1',
-  info: { title: 'Prices', version: '1' },
-  servers: [{ url: 'https://prices.example.com' }],
-  components: {
-    securitySchemes: { key: { type: 'apiKey', in: 'header', name: 'x-key' } },
-    schemas: {
-      Price: { type: 'object', properties: { unit: { $ref: '#/components/schemas/Unit' } } },
-      Unit: { type: 'string' },
-      Secret: { type: 'object' },
-    },
-  },
-  paths: {
-    '/prices': {
-      get: {
-        operationId: 'listPrices',
-        summary: 'List prices',
-        parameters: [{ name: '$filter', in: 'query', schema: { type: 'string' } }],
-      },
-      post: {
-        operationId: 'addPrice',
-        requestBody: {
-          required: true,
-          content: { 'application/json': { schema: { $ref: '#/components/schemas/Price' } } },
-        },
-      },
-    },
-    '/admin/{id}': {
-      delete: {
-        description: 'Remove everything',
-        responses: { 200: { content: { 'application/json': { schema: { $ref: '#/components/schemas/Secret' } } } } },
-      },
-    },
-  },
-});
 
 const plugin = PluginInput.parse({
   name: 'Service desk',
@@ -68,36 +30,6 @@ const plugin = PluginInput.parse({
   },
   skills: [{ name: 'raise-request', description: 'Use when the user asks to raise an IT request.', body: 'Raise it.' }],
   connections: [connection().id],
-});
-
-describe('OpenAPI', () => {
-  it('turns operations into tools and reads the sign-in', () => {
-    const found = discoverOpenApi(spec);
-    expect(found.tools.map((t) => [t.name, t.access, t.enabled])).toEqual([
-      ['listPrices', 'read', true],
-      ['addPrice', 'write', false],
-      ['delete_admin_id', 'destructive', false],
-    ]);
-    expect(found).toMatchObject({
-      baseUrl: 'https://prices.example.com',
-      signIn: { kind: 'api-key', headerName: 'x-key' },
-    });
-    expect(found.warnings.join()).toContain('no operation ID');
-  });
-
-  it('hands over only the approved operations and what they need', () => {
-    const subset = subsetSpec(spec, ['addPrice']) as { paths: Record<string, object>; components: { schemas: object } };
-    expect(Object.keys(subset.paths)).toEqual(['/prices']);
-    expect(Object.keys(subset.paths['/prices'] ?? {})).toEqual(['post']);
-    expect(Object.keys(subset.components.schemas).sort()).toEqual(['Price', 'Unit']);
-  });
-
-  it('reads Swagger 2 and refuses other files', () => {
-    const swagger =
-      'swagger: "2.0"\nhost: api.example.com\nbasePath: /v1\npaths:\n  /a:\n    get:\n      operationId: getA\n';
-    expect(discoverOpenApi(swagger)).toMatchObject({ baseUrl: 'https://api.example.com/v1', format: '2.0' });
-    expect(() => discoverOpenApi('{"hello":1}')).toThrow(/OpenAPI/);
-  });
 });
 
 describe('skills', () => {

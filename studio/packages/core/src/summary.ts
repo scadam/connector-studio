@@ -51,7 +51,8 @@ export function abilitiesOf(tools: Tool[]): { read: Tool[]; write: Tool[]; destr
     destructive.length ? `delete or cancel with ${count(destructive.length, 'tool')}` : '',
   ].filter(Boolean);
   const text = listOf(parts);
-  return { read, write, destructive, text: text ? `Copilot can ${text}.` : 'No tool is switched on.' };
+  const none = tools.length ? 'No tool is switched on.' : 'Nobody knows its tools yet.';
+  return { read, write, destructive, text: text ? `Copilot can ${text}.` : none };
 }
 
 export const audienceOf = ({ audience }: Pick<ConnectionInput, 'audience'>, maker = 'its maker'): string =>

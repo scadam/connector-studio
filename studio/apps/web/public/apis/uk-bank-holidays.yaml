@@ -1,0 +1,15 @@
+openapi: 3.0.3
+info:
+  title: UK Bank Holidays
+  version: '1'
+servers:
+  - url: https://www.gov.uk
+paths:
+  /bank-holidays.json:
+    get:
+      operationId: get_bank_holidays
+      summary: Get UK bank holidays
+      description: >-
+        Returns every bank holiday of the last and the coming years, separately for England and Wales, for Scotland
+        and for Northern Ireland. Use it for when offices and banks are closed, or to count working days.
+      responses: { '200': { description: Bank holidays with their dates and names. } }

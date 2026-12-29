@@ -14,6 +14,10 @@ import restApis from '@studio/core/data/rest-apis.json';
 export const MCP = mcpServers as SystemList<McpEntry>;
 export const API = restApis as SystemList<ApiEntry>;
 
+/** The system that somebody picked from one of the lists. */
+export const entryOf = (kind: 'mcp' | 'openapi', id: string): SystemEntry | undefined =>
+  (kind === 'openapi' ? API : MCP).entries.find((e: SystemEntry) => e.id === id);
+
 export interface Known {
   entry: SystemEntry;
   /** Which of the two lists it is in. */

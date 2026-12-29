@@ -11,6 +11,9 @@ import {
   toTool,
 } from '@studio/core';
 import type { FastifyInstance } from 'fastify';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import type { Auth, Right } from '../src/auth.ts';
@@ -92,7 +95,7 @@ beforeEach(async () => {
     ...sampleCloud(),
     publish: vi.fn(async (_, c: Connection, { mode }) => `https://gw.example/${azureGateway(c)?.server}/${mode}`),
     adjust: vi.fn(async () => undefined),
-    settled: vi.fn(async () => true),
+    settled: vi.fn(async () => 'seen' as const),
     unpublish: vi.fn(async () => undefined),
     inspect: vi.fn(async () => [toTool(find), toTool(update)]),
     call: vi.fn(async () => ({
@@ -461,9 +464,70 @@ it('looks for changes with the person’s own sign-in where no gateway signs in 
   expect(discover).toHaveBeenLastCalledWith(draft.system.url, 'their-token');
 });
 
+it('reads tools once with what a person brought back from the supplier, and keeps no part of it', async () => {
+  const signIn = { kind: 'oauth-dynamic' as const };
+  const c = await create({ ...draft, path: 'direct', gateway: null, signIn, tools: [] });
+  const { url } = c.system;
+  const finish = vi.spyOn(cloud, 'finishVisit').mockResolvedValue('their-key');
+  const discover = vi.spyOn(cloud, 'discover').mockResolvedValue({
+    outcome: 'ready',
+    message: '',
+    server: null,
+    signIn: c.signIn,
+    tools: [toTool(find)],
+  });
+  const started = await call('maker', 'POST', '/discover/visit', { url });
+  expect(started.body.address).toMatch(/^http:\/\/localhost(:\d+)?\/signed-in\.html\?/);
+  expect((await call('viewer', 'POST', '/discover/visit', { url })).status).toBe(403);
+
+  const visit = { clientId: 'c-1', clientSecret: 's-1', verifier: 'v-1', code: 'code-1' };
+  const found = await call('maker', 'POST', '/discover', { url, visit });
+  const scanned = await call('maker', 'POST', `/connections/${c.id}/scan`, { visit });
+  expect(finish.mock.calls.map(([at, home, back]) => [at, new URL(home).hostname, back])).toEqual([
+    [url, 'localhost', visit],
+    [url, 'localhost', visit],
+  ]);
+  expect(discover).toHaveBeenLastCalledWith(url, 'their-key');
+  expect([found.body.tools, scanned.body.tools].map((tools) => tools[0].name)).toEqual([
+    'find_records',
+    'find_records',
+  ]);
+  const everything = JSON.stringify([
+    found.body,
+    scanned.body,
+    await store.list('connection'),
+    await store.list('entry'),
+  ]);
+  expect(everything).not.toMatch(/their-key|code-1|s-1|v-1/);
+});
+
+it('introduces itself to suppliers that look it up, who have no account here', async () => {
+  const response = await app.inject({
+    method: 'GET',
+    url: '/oauth-client.json',
+    headers: { host: 'studio.example.com' },
+  });
+  const { client_id: id, redirect_uris: back } = response.json() as { client_id: string; redirect_uris: string[] };
+  expect([id, back]).toEqual([
+    'http://studio.example.com/oauth-client.json',
+    ['http://studio.example.com/signed-in.html'],
+  ]);
+});
+
+it('opens at every address of a page, also at one that names a system', async () => {
+  const web = mkdtempSync(join(tmpdir(), 'studio-web-'));
+  writeFileSync(join(web, 'index.html'), 'the page');
+  const site = await buildApp({ config: readConfig({ STUDIO_MODE: 'sample', WEB_ROOT: web }), store, auth, cloud });
+  const status = async (url: string) => (await site.inject({ method: 'GET', url })).statusCode;
+  expect(await status('/connect?kind=api&system=ukg-pro&in-hostname=service5.ultipro.com')).toBe(200);
+  expect(await status('/connections/1?view=test')).toBe(200);
+  expect(await status('/assets/gone.js?v=1')).toBe(404);
+  rmSync(web, { recursive: true });
+});
+
 describe('secrets', () => {
   it('are passed on once and never stored, returned or logged', async () => {
-    const c = await create({ ...draft, signIn: { kind: 'api-key', headerName: 'x-key' } });
+    const c = await create({ ...draft, signIn: { kind: 'api-key', keys: [{ name: 'x-key' }] } });
     await call('maker', 'POST', `/connections/${c.id}/submit`);
     await call('approver', 'POST', `/connections/${c.id}/approve`);
     const result = await call('maker', 'POST', `/connections/${c.id}/publish`, { secret: 'hunter2-hunter2' });
@@ -483,6 +547,13 @@ describe('secrets', () => {
 });
 
 describe('what the gateway really did', () => {
+  it('counts as a failure when the system gives the gateway no token', async () => {
+    const { id } = await approved();
+    vi.mocked(cloud.settled).mockResolvedValue('signed-out');
+    const { body } = await call('maker', 'POST', `/connections/${id}/publish`);
+    expect(body.evidence[0]).toMatchObject({ result: 'fail', title: expect.stringContaining("couldn't sign in") });
+  });
+
   it('is checked after a pause, and an unconfirmed change is not reported as done', async () => {
     const { id } = await approved();
     await call('maker', 'POST', `/connections/${id}/publish`);
@@ -490,7 +561,7 @@ describe('what the gateway really did', () => {
     expect(paused.body).toMatchObject({ state: 'paused', evidence: [{ result: 'pass' }, {}] });
     expect(paused.body.evidence[0].title).toContain('refuses every call');
 
-    vi.mocked(cloud.settled).mockResolvedValue(false);
+    vi.mocked(cloud.settled).mockResolvedValue('unseen');
     const resumed = await call('maker', 'POST', `/connections/${id}/resume`);
     expect(resumed.body).toMatchObject({ state: 'live', evidence: [{ result: 'info' }, {}, {}] });
     expect(resumed.body.evidence[0].title).toContain('another minute');

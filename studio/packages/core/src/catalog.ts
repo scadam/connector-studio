@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PRICES_SPEC } from './examples.ts';
 import { closeTo, squash } from './words.ts';
 
 /*
@@ -7,7 +8,7 @@ import { closeTo, squash } from './words.ts';
  */
 
 /** What stands between a customer and a working connection, from the least to the most. */
-export const NEEDS = ['nothing', 'account', 'admin', 'key', 'closed', 'absent'] as const;
+export const NEEDS = ['nothing', 'account', 'admin', 'key', 'closed', 'later', 'absent'] as const;
 export type Need = (typeof NEEDS)[number];
 
 export const NEED_TEXT: Record<Need, { label: string; detail: string }> = {
@@ -16,6 +17,7 @@ export const NEED_TEXT: Record<Need, { label: string; detail: string }> = {
   admin: { label: 'Admin sets it up', detail: 'After that, each person signs in.' },
   key: { label: 'Shared key', detail: 'One key or password, which everyone shares.' },
   closed: { label: 'Approved apps only', detail: 'The supplier has to approve an app before it may connect.' },
+  later: { label: 'Not yet possible', detail: 'We found no way for an Azure gateway to sign in to it today.' },
   absent: { label: 'No server found', detail: 'There is no address that we could confirm.' },
 };
 
@@ -38,6 +40,8 @@ const Shared = z.object({
   note: z.string().max(140),
   trial: z.string(),
   docs: z.union([Blank, Https]),
+  /** What only the customer knows, such as a part of the address, with a hint where to find it. */
+  asks: z.record(z.string(), z.string().max(130)).optional(),
   /** The demo system that stands in for it. */
   demo: z.string().optional(),
 });
@@ -54,13 +58,18 @@ export const McpEntry = Shared.extend({
 });
 export type McpEntry = z.infer<typeof McpEntry>;
 
+/** A REST API. The Studio has a short description of each one that can be connected, with what people need most. */
 export const ApiEntry = Shared.extend({
   url: Address,
   style: z.string(),
   signIn: z.string().max(90),
-  /** An OpenAPI description, and its size in megabytes. One that comes with the Studio starts with a slash. */
-  spec: z.union([Blank, Https, z.string().regex(/^\/examples\/[a-z0-9-]+\.json$/)]),
-  specMb: z.number().optional(),
+  /** How many tools the Studio's description has, and how many of them change something. */
+  tools: z.number().int().optional(),
+  changing: z.number().int().optional(),
+  /** What the API did when the first of these tools was tried without a sign-in. */
+  seen: z.enum(['open', 'sign-in', 'pattern']).optional(),
+  /** The supplier's own description, if it isn't too large for the Studio. It covers everything. */
+  spec: z.union([Blank, Https]),
   /** Whether the supplier also runs an MCP server that is in the other list. */
   server: z.boolean(),
 });
@@ -75,8 +84,18 @@ export interface SystemList<E> {
   entries: E[];
 }
 
-/** The largest API description that the Studio reads, in megabytes. */
-export const LARGEST_SPEC = 2;
+/** Where the Studio keeps its description of a REST API. */
+export const ownSpec = ({ id }: Pick<ApiEntry, 'id'>): string =>
+  id === 'azure-retail-prices' ? PRICES_SPEC : `/apis/${id.startsWith('sap-s4hana') ? 'sap-s4hana' : id}.yaml`;
+
+/** What an entry needs, in words. A gateway signs in to an API for everyone, except with Microsoft Entra. */
+export const needText = (e: SystemEntry): { label: string; detail: string } =>
+  isApi(e) && e.needs === 'admin' && !/entra/i.test(e.signIn)
+    ? { ...NEED_TEXT.admin, detail: 'After that, your gateway signs in for everyone.' }
+    : NEED_TEXT[e.needs];
+
+/** Whether somebody can connect it at all. */
+export const canConnect = ({ needs }: Pick<SystemEntry, 'needs'>) => !['closed', 'later', 'absent'].includes(needs);
 
 // ---- Addresses with blanks ------------------------------------------------------------------------------------------
 
@@ -91,7 +110,8 @@ export function blankName(blank: string): string {
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .replace(/[-_]/g, ' ')
     .toLowerCase()
-    .replace(/(?<=\w)id$/, ' ID')
+    .replace(/\bsid$/, 'SID')
+    .replace(/(?<=\w)\s*id$/, ' ID')
     .replace(/\s+/g, ' ')
     .replace(/\b(hostname|host|dns)\b/, 'address')
     .replace(/\bapi\b/, 'API')
@@ -99,15 +119,24 @@ export function blankName(blank: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** Puts the customer's own values into the blanks. People often paste a whole address, so its ends are cut off. */
-export const fillIn = (url: string, values: Record<string, string>): string =>
-  url.replace(BLANKS, (blank, name: string) => {
-    const value = (values[name] ?? '')
-      .trim()
-      .replace(/^https?:\/\//i, '')
-      .replace(/\/+$/, '');
-    return value || blank;
+/**
+ * Puts the customer's own values into the blanks. People often paste a whole address, so only what comes before the next
+ * fixed part counts: "contoso" of "https://contoso.atlassian.net/jira" for "https://{site}.atlassian.net".
+ */
+export const fillIn = (text: string, values: Record<string, string>): string =>
+  text.replace(BLANKS, (blank, name: string, at: number) => {
+    const next = /^(\/|[^{}/]+)?/.exec(text.slice(at + blank.length))![0];
+    const value = (values[name] ?? '').trim().replace(/^https?:\/\//i, '');
+    return (next ? value.split(next)[0]! : value.replace(/\/+$/, '')).trim() || blank;
   });
+
+/** The same for every text in a value, however deep it is. */
+export function fillInAll<T>(value: T, values: Record<string, string>): T {
+  if (typeof value === 'string') return fillIn(value, values) as T;
+  if (!value || typeof value !== 'object') return value;
+  const filled = Object.entries(value).map(([key, v]) => [key, fillInAll(v, values)] as const);
+  return (Array.isArray(value) ? filled.map(([, v]) => v) : Object.fromEntries(filled)) as T;
+}
 
 // ---- Finding --------------------------------------------------------------------------------------------------------
 

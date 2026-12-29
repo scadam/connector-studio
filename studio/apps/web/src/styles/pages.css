@@ -852,6 +852,39 @@
   font-size: 16px;
 }
 
+/* A system from the list takes the place of the field for an address. */
+.picked {
+  min-height: 62px;
+  padding: 8px 10px 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow-1);
+}
+
+.picked b,
+.picked small {
+  display: block;
+}
+
+.picked b {
+  font-size: 16px;
+}
+
+/* What the first step still needs, next to the button that leads on. */
+.needed {
+  align-self: center;
+}
+
+.asks {
+  display: grid;
+  gap: 14px;
+}
+
+/* The hints below the fields can have a different number of lines. */
+.asks .two {
+  align-items: start;
+}
+
 .finding {
   display: flex;
   align-items: center;

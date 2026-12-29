@@ -1,0 +1,102 @@
+openapi: 3.0.3
+info:
+  title: Dayforce
+  version: '1'
+servers:
+  - url: https://{dayforceHost}/api/{clientNamespace}/V1
+security:
+  - account: []
+components:
+  securitySchemes:
+    account: { type: http, scheme: basic }
+paths:
+  /Employees:
+    get:
+      operationId: find_employees
+      summary: Find employees
+      description: >-
+        Returns the codes of the employees that match. Ask for one of them afterwards to see names and jobs. Give at
+        least one condition.
+      parameters:
+        - name: employeeNumber
+          in: query
+          description: Number of the employee.
+          schema: { type: string }
+        - name: displayName
+          in: query
+          description: Name of the employee as Dayforce shows it.
+          schema: { type: string }
+        - name: employmentStatusXRefCode
+          in: query
+          description: 'Example: ACTIVE'
+          schema: { type: string }
+        - name: orgUnitXRefCode
+          in: query
+          description: Code of a department or location.
+          schema: { type: string }
+      responses: { '200': { description: Codes of employees. } }
+  /Employees/{xRefCode}:
+    get:
+      operationId: get_employee
+      summary: Get an employee
+      description: 'Returns one employee, with the parts that you ask for.'
+      parameters:
+        - name: xRefCode
+          in: path
+          required: true
+          description: Code of the employee.
+          schema: { type: string }
+        - name: expand
+          in: query
+          description: 'Parts to add, separated with commas. Example:
+            WorkAssignments,Contacts,EmployeeManagers,EmploymentStatuses'
+          schema: { type: string }
+      responses: { '200': { description: The employee. } }
+  /Employees/{xRefCode}/Schedules:
+    get:
+      operationId: get_schedule
+      summary: Get somebody's schedule
+      description: Returns the shifts of one employee in a span of time.
+      parameters:
+        - name: xRefCode
+          in: path
+          required: true
+          description: Code of the employee.
+          schema: { type: string }
+        - name: filterScheduleStartDate
+          in: query
+          required: true
+          description: 'Start. Example: 2027-01-04T00:00:00'
+          schema: { type: string }
+        - name: filterScheduleEndDate
+          in: query
+          required: true
+          description: 'End. Example: 2027-01-11T00:00:00'
+          schema: { type: string }
+      responses: { '200': { description: Shifts. } }
+  /Employees/{xRefCode}/TimeAwayFromWork:
+    get:
+      operationId: get_time_off
+      summary: Get somebody's time off
+      description: Returns the time off of one employee in a span of time and whether it is approved.
+      parameters:
+        - name: xRefCode
+          in: path
+          required: true
+          description: Code of the employee.
+          schema: { type: string }
+        - name: filterTAFWStartDate
+          in: query
+          required: true
+          description: 'Start. Example: 2027-01-01T00:00:00'
+          schema: { type: string }
+        - name: filterTAFWEndDate
+          in: query
+          required: true
+          description: 'End. Example: 2027-12-31T00:00:00'
+          schema: { type: string }
+        - name: status
+          in: query
+          description: 'Example: APPROVED, PENDING'
+          schema: { type: string }
+      responses: { '200': { description: Time off. } }

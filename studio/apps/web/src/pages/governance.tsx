@@ -14,6 +14,7 @@ import {
   ACCESS_LABEL,
   alsoOn,
   approvalStatus,
+  asksOf,
   type AuditEntry,
   audienceOf,
   callable,
@@ -445,7 +446,7 @@ function Decision({ c, all, rules }: { c: Item; all: Item[]; rules: Rules }) {
   const [returning, setReturning] = useState(false);
   const [comment, setComment] = useState('');
   const through = isPublished(c);
-  const needsSecret = through && ['api-key', 'oauth', 'oauth-dynamic'].includes(c.signIn.kind);
+  const needsSecret = through && asksOf(c.signIn).length > 0;
   // WIQD makes some of them, which takes a while.
   const canPublish = me.rights.includes('build') && !needsSecret && (!isManaged(c.path) || isRegistered(c));
   const [live, setLive] = useState(true);

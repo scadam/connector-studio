@@ -1,0 +1,147 @@
+openapi: 3.0.3
+info:
+  title: Square
+  version: '2'
+servers:
+  - url: https://connect.squareup.com/v2
+security:
+  - token: []
+components:
+  securitySchemes:
+    token: { type: http, scheme: bearer, x-asks: [Access token] }
+paths:
+  /locations:
+    get:
+      operationId: list_locations
+      summary: List locations
+      description: Returns your stores with their IDs. You need them to look for orders.
+      responses: { '200': { description: Stores. } }
+  /orders/search:
+    post:
+      operationId: search_orders
+      summary: Search orders
+      description: Finds orders in one or more stores. Amounts are in the smallest unit of the currency.
+      x-reads: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [location_ids]
+              properties:
+                location_ids:
+                  type: array
+                  items: { type: string }
+                  description: 'IDs of the stores, up to 10.'
+                query:
+                  type: object
+                  properties:
+                    filter:
+                      type: object
+                      properties:
+                        state_filter:
+                          type: object
+                          properties:
+                            states:
+                              type: array
+                              items: { type: string, enum: [OPEN, COMPLETED, CANCELED] }
+                        date_time_filter:
+                          type: object
+                          properties:
+                            created_at:
+                              type: object
+                              properties:
+                                start_at:
+                                  type: string
+                                  description: 'Example: 2027-01-04T00:00:00Z'
+                                end_at:
+                                  type: string
+                                  description: 'Example: 2027-01-05T00:00:00Z'
+                limit: { type: integer, description: 'How many to return, up to 1000.' }
+      responses: { '200': { description: Orders. } }
+  /payments:
+    get:
+      operationId: list_payments
+      summary: List payments
+      description: Returns payments. Use it for how much a store took. Amounts are in the smallest unit of the currency.
+      parameters:
+        - name: begin_time
+          in: query
+          description: 'Start. Example: 2027-01-04T00:00:00Z'
+          schema: { type: string }
+        - name: end_time
+          in: query
+          description: 'End. Example: 2027-01-05T00:00:00Z'
+          schema: { type: string }
+        - name: location_id
+          in: query
+          description: Only in this store.
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: Payments. } }
+  /catalog/list:
+    get:
+      operationId: list_products
+      summary: List products
+      description: Returns what you sell with its prices.
+      parameters:
+        - name: types
+          in: query
+          description: 'Kinds to return, separated with commas. Example: ITEM,CATEGORY'
+          schema: { type: string }
+        - name: cursor
+          in: query
+          description: Continues a list. Use the one from the answer before.
+          schema: { type: string }
+      responses: { '200': { description: Products. } }
+  /customers/search:
+    post:
+      operationId: search_customers
+      summary: Search customers
+      description: Finds customers by email address or phone number.
+      x-reads: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query:
+                  type: object
+                  properties:
+                    filter:
+                      type: object
+                      properties:
+                        email_address:
+                          type: object
+                          properties: { fuzzy: { type: string, description: A part of the address. } }
+                        phone_number:
+                          type: object
+                          properties: { fuzzy: { type: string, description: A part of the number. } }
+                limit: { type: integer, description: 'How many to return, up to 100.' }
+      responses: { '200': { description: Customers. } }
+  /customers:
+    post:
+      operationId: create_customer
+      summary: Create a customer
+      description: 'Adds a customer. Search first, so nobody exists twice.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                given_name: { type: string, description: First name. }
+                family_name: { type: string, description: Last name. }
+                company_name: { type: string }
+                email_address: { type: string }
+                phone_number: { type: string }
+                note: { type: string }
+      responses: { '200': { description: The new customer. } }

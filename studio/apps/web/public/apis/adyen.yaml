@@ -1,0 +1,111 @@
+openapi: 3.0.3
+info:
+  title: Adyen
+  version: '72'
+servers:
+  - url: https://{prefix}-checkout-live.adyenpayments.com/checkout/v72
+security:
+  - key: []
+components:
+  securitySchemes:
+    key: { type: apiKey, in: header, name: X-API-Key }
+paths:
+  /paymentLinks:
+    post:
+      operationId: create_payment_link
+      summary: Create a payment link
+      description: >-
+        Creates a link to a page where a customer can pay. Amounts are in the smallest unit of the currency, so
+        10.00 euros are 1000. Repeat the amount and the reference to the person before you create it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [merchantAccount, reference, amount]
+              properties:
+                merchantAccount: { type: string, description: Name of your merchant account at Adyen. }
+                reference:
+                  type: string
+                  description: 'Your own number for the payment, such as an invoice number.'
+                amount:
+                  type: object
+                  required: [currency, value]
+                  properties:
+                    currency: { type: string, description: 'Three-letter code. Example: EUR' }
+                    value:
+                      type: integer
+                      description: 'Amount in the smallest unit. Example: 1000 for 10.00'
+                description: { type: string, description: What the customer reads on the page. }
+                countryCode:
+                  type: string
+                  description: 'Two-letter country of the customer. Example: NL'
+                shopperEmail: { type: string, description: Email address of the customer. }
+                expiresAt:
+                  type: string
+                  description: 'When the link ends. Example: 2027-01-31T17:00:00+01:00'
+      responses: { '201': { description: The payment link. } }
+  /paymentLinks/{linkId}:
+    get:
+      operationId: get_payment_link
+      summary: Get a payment link
+      description: 'Returns the state of a payment link: active, completed, expired or waiting for a payment.'
+      parameters:
+        - name: linkId
+          in: path
+          required: true
+          description: ID of the link. It starts with PL.
+          schema: { type: string }
+      responses: { '200': { description: The payment link. } }
+    patch:
+      operationId: expire_payment_link
+      summary: End a payment link
+      description: Ends a payment link, so nobody can pay with it anymore. This can't be undone.
+      parameters:
+        - name: linkId
+          in: path
+          required: true
+          description: ID of the link. It starts with PL.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties: { status: { type: string, enum: [expired] } }
+      responses: { '200': { description: The payment link. } }
+  /payments/{paymentPspReference}/refunds:
+    post:
+      operationId: refund_payment
+      summary: Refund a payment
+      description: >-
+        Pays all or a part of a payment back to the customer. Amounts are in the smallest unit of the currency, so
+        10.00 euros are 1000. Repeat the amount to the person before you do it.
+      parameters:
+        - name: paymentPspReference
+          in: path
+          required: true
+          description: Adyen's reference of the payment (PSP reference), with 16 letters and digits.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [merchantAccount, amount]
+              properties:
+                merchantAccount: { type: string, description: Name of your merchant account at Adyen. }
+                amount:
+                  type: object
+                  required: [currency, value]
+                  properties:
+                    currency: { type: string, description: 'Three-letter code. Example: EUR' }
+                    value:
+                      type: integer
+                      description: 'Amount in the smallest unit. Example: 1000 for 10.00'
+                reference: { type: string, description: Your own number for the refund. }
+      responses: { '201': { description: The refund. } }

@@ -1,0 +1,131 @@
+openapi: 3.0.3
+info:
+  title: Freshdesk
+  version: '2'
+servers:
+  - url: https://{domain}.freshdesk.com/api/v2
+security:
+  - key: []
+components:
+  securitySchemes:
+    key: { type: http, scheme: basic, x-format: 'Basic {}:X', x-asks: [API key] }
+paths:
+  /search/tickets:
+    get:
+      operationId: search_tickets
+      summary: Search tickets
+      description: >-
+        Finds tickets by their state, priority and other fields. States are 2 open, 3 pending, 4 resolved and 5
+        closed. Priorities are 1 low, 2 medium, 3 high and 4 urgent.
+      parameters:
+        - name: query
+          in: query
+          required: true
+          description: >-
+            Condition inside double quotes. Example: "status:2 AND priority:4" or "created_at:>'2027-01-01' AND
+            tag:'refund'"
+          schema: { type: string }
+        - name: page
+          in: query
+          description: 'Which page of 30 tickets to return, from 1 to 10.'
+          schema: { type: integer }
+      responses: { '200': { description: Tickets. } }
+  /tickets/{id}:
+    get:
+      operationId: get_ticket
+      summary: Get a ticket
+      description: Returns one ticket.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Number of the ticket.
+          schema: { type: string }
+        - name: include
+          in: query
+          description: 'What to add, separated with commas. Example: conversations,requester,stats'
+          schema: { type: string }
+      responses: { '200': { description: The ticket. } }
+    put:
+      operationId: update_ticket
+      summary: Update a ticket
+      description: 'Changes a ticket, for example its state, its priority or who works on it.'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Number of the ticket.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status: { type: integer, description: '2 open, 3 pending, 4 resolved, 5 closed.' }
+                priority: { type: integer, description: '1 low, 2 medium, 3 high, 4 urgent.' }
+                responder_id: { type: integer, description: ID of the agent. }
+                tags: { type: array, items: { type: string } }
+      responses: { '200': { description: The changed ticket. } }
+  /tickets:
+    post:
+      operationId: create_ticket
+      summary: Create a ticket
+      description: Creates a ticket for a customer. Repeat it to the person before you create it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, subject, description, status, priority]
+              properties:
+                email: { type: string, description: Email address of the customer. }
+                subject: { type: string }
+                description: { type: string, description: What it is about. HTML is allowed. }
+                status: { type: integer, description: '2 open, 3 pending, 4 resolved, 5 closed.' }
+                priority: { type: integer, description: '1 low, 2 medium, 3 high, 4 urgent.' }
+                tags: { type: array, items: { type: string } }
+      responses: { '201': { description: The new ticket. } }
+  /tickets/{id}/notes:
+    post:
+      operationId: add_note
+      summary: Add a note to a ticket
+      description: Adds a note to a ticket. A private one is only for your own team.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Number of the ticket.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string, description: The note. HTML is allowed. }
+                private: { type: boolean, description: False if the customer may read it. }
+      responses: { '201': { description: The note. } }
+  /contacts:
+    get:
+      operationId: find_contacts
+      summary: Find customers
+      description: Returns customers with their contact details.
+      parameters:
+        - name: email
+          in: query
+          description: Exact email address.
+          schema: { type: string }
+        - name: phone
+          in: query
+          description: Exact phone number.
+          schema: { type: string }
+        - name: per_page
+          in: query
+          description: 'How many to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: Customers. } }

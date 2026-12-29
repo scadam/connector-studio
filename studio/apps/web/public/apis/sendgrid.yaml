@@ -1,0 +1,126 @@
+openapi: 3.0.3
+info:
+  title: Twilio SendGrid
+  version: '3'
+servers:
+  - url: https://api.sendgrid.com/v3
+security:
+  - key: []
+components:
+  securitySchemes:
+    key: { type: http, scheme: bearer, x-asks: [API key] }
+paths:
+  /stats:
+    get:
+      operationId: get_email_statistics
+      summary: Get email statistics
+      description: 'Returns how many emails were sent, delivered, opened, clicked and refused in a span of time.'
+      parameters:
+        - name: start_date
+          in: query
+          required: true
+          description: 'First day. Example: 2027-01-01'
+          schema: { type: string }
+        - name: end_date
+          in: query
+          description: 'Last day. Without it, today counts.'
+          schema: { type: string }
+        - name: aggregated_by
+          in: query
+          description: How to add up the numbers.
+          schema: { type: string, enum: [day, week, month] }
+      responses: { '200': { description: Numbers. } }
+  /suppression/bounces:
+    get:
+      operationId: find_bounces
+      summary: Find refused emails
+      description: Returns addresses whose emails came back and why. Use it when somebody says that an email never arrived.
+      parameters:
+        - name: email
+          in: query
+          description: Only this address.
+          schema: { type: string }
+        - name: start_time
+          in: query
+          description: Start as a Unix time in seconds.
+          schema: { type: integer }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 500.'
+          schema: { type: integer }
+      responses: { '200': { description: Addresses and reasons. } }
+  /suppression/unsubscribes:
+    get:
+      operationId: find_unsubscribed
+      summary: Find people who unsubscribed
+      description: Returns the addresses of people who don't want any emails.
+      parameters:
+        - name: email
+          in: query
+          description: Only this address.
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 500.'
+          schema: { type: integer }
+      responses: { '200': { description: Addresses. } }
+  /templates:
+    get:
+      operationId: list_templates
+      summary: List templates
+      description: Returns the templates for emails with their IDs.
+      parameters:
+        - name: generations
+          in: query
+          required: true
+          description: Always dynamic.
+          schema: { type: string, enum: [dynamic] }
+        - name: page_size
+          in: query
+          required: true
+          description: 'How many to return, up to 200.'
+          schema: { type: integer }
+      responses: { '200': { description: Templates. } }
+  /mail/send:
+    post:
+      operationId: send_email
+      summary: Send an email
+      description: >-
+        Sends an email to one or more people. It leaves right away, so show the text and the addresses to the person
+        first.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [personalizations, from, subject, content]
+              properties:
+                personalizations:
+                  type: array
+                  description: Who gets it.
+                  items:
+                    type: object
+                    required: [to]
+                    properties:
+                      to:
+                        type: array
+                        items:
+                          type: object
+                          required: [email]
+                          properties: { email: { type: string }, name: { type: string } }
+                from:
+                  type: object
+                  required: [email]
+                  description: A sender that SendGrid has confirmed.
+                  properties: { email: { type: string }, name: { type: string } }
+                subject: { type: string }
+                content:
+                  type: array
+                  items:
+                    type: object
+                    required: [type, value]
+                    properties:
+                      type: { type: string, enum: [text/plain, text/html] }
+                      value: { type: string, description: The text. }
+      responses: { '202': { description: Accepted. } }

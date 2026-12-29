@@ -1,0 +1,101 @@
+# These tools only read. Twilio takes changes as a form, which an Azure gateway can't send.
+openapi: 3.0.3
+info:
+  title: Twilio
+  version: '2010-04-01'
+servers:
+  - url: https://api.twilio.com/2010-04-01/Accounts/{accountSid}
+security:
+  - key: []
+components:
+  securitySchemes:
+    key: { type: http, scheme: basic, x-asks: [API key SID, API key secret] }
+paths:
+  /Messages.json:
+    get:
+      operationId: list_messages
+      summary: List messages
+      description: Returns text messages that you sent or received and whether they arrived.
+      parameters:
+        - name: To
+          in: query
+          description: 'Only to this number. Example: +15558675310'
+          schema: { type: string }
+        - name: From
+          in: query
+          description: 'Only from this number. Example: +15558675310'
+          schema: { type: string }
+        - name: DateSent
+          in: query
+          description: 'Only from this day. Example: 2027-01-04'
+          schema: { type: string }
+        - name: PageSize
+          in: query
+          description: 'How many to return, up to 1000.'
+          schema: { type: integer }
+      responses: { '200': { description: Messages. } }
+  /Calls.json:
+    get:
+      operationId: list_calls
+      summary: List calls
+      description: Returns phone calls with their length and their state.
+      parameters:
+        - name: To
+          in: query
+          description: 'Only to this number. Example: +15558675310'
+          schema: { type: string }
+        - name: From
+          in: query
+          description: 'Only from this number. Example: +15558675310'
+          schema: { type: string }
+        - name: Status
+          in: query
+          description: Only in this state.
+          schema:
+            type: string
+            enum:
+              - queued
+              - ringing
+              - in-progress
+              - completed
+              - busy
+              - failed
+              - no-answer
+              - canceled
+        - name: StartTime
+          in: query
+          description: 'Only from this day. Example: 2027-01-04'
+          schema: { type: string }
+        - name: PageSize
+          in: query
+          description: 'How many to return, up to 1000.'
+          schema: { type: integer }
+      responses: { '200': { description: Calls. } }
+  /IncomingPhoneNumbers.json:
+    get:
+      operationId: list_phone_numbers
+      summary: List phone numbers
+      description: Returns your phone numbers and what they can do.
+      parameters:
+        - name: PageSize
+          in: query
+          description: 'How many to return, up to 1000.'
+          schema: { type: integer }
+      responses: { '200': { description: Phone numbers. } }
+  /Usage/Records/ThisMonth.json:
+    get:
+      operationId: get_usage
+      summary: Get this month's usage
+      description: Returns how much you used this month and what it cost.
+      parameters:
+        - name: Category
+          in: query
+          description: 'Only this kind. Example: sms, calls, totalprice'
+          schema: { type: string }
+      responses: { '200': { description: Usage and costs. } }
+  /Balance.json:
+    get:
+      operationId: get_balance
+      summary: Get the balance
+      description: Returns how much credit is left in your account.
+      responses: { '200': { description: The balance. } }

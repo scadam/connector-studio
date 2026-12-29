@@ -1,0 +1,136 @@
+openapi: 3.0.3
+info:
+  title: Zoho CRM
+  version: '8'
+servers:
+  - url: https://www.zohoapis.com/crm/v8
+security:
+  - app: []
+components:
+  securitySchemes:
+    app:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://accounts.zoho.com/oauth/v2/token
+          scopes:
+            'ZohoCRM.modules.ALL,ZohoCRM.coql.READ,ZohoCRM.settings.fields.READ,ZohoSearch.securesearch.READ': Read and change records
+      x-token-parameters: { soid: 'ZohoCRM.{organizationId}' }
+paths:
+  /{module}/search:
+    get:
+      operationId: search_records
+      summary: Search records
+      description: 'Finds leads, contacts, accounts, deals or other records. It needs either words or a condition.'
+      parameters:
+        - name: module
+          in: path
+          required: true
+          description: 'Kind of record. Example: Leads, Contacts, Accounts, Deals, Tasks'
+          schema: { type: string }
+        - name: word
+          in: query
+          description: 'Words in any field, with at least two letters.'
+          schema: { type: string }
+        - name: criteria
+          in: query
+          description: 'Condition, instead of words. Example: ((Stage:equals:Qualification)and(Amount:greater_than:10000))'
+          schema: { type: string }
+        - name: per_page
+          in: query
+          description: 'How many to return, up to 200.'
+          schema: { type: integer }
+      responses: { '200': { description: Records. } }
+  /{module}/{id}:
+    get:
+      operationId: get_record
+      summary: Get a record
+      description: Returns one record with its fields.
+      parameters:
+        - name: module
+          in: path
+          required: true
+          description: 'Kind of record. Example: Leads, Contacts, Accounts, Deals, Tasks'
+          schema: { type: string }
+        - name: id
+          in: path
+          required: true
+          description: ID of the record.
+          schema: { type: string }
+      responses: { '200': { description: The record. } }
+    put:
+      operationId: update_record
+      summary: Update a record
+      description: Changes some fields of a record. The other fields stay as they are.
+      parameters:
+        - name: module
+          in: path
+          required: true
+          description: 'Kind of record. Example: Leads, Contacts, Accounts, Deals, Tasks'
+          schema: { type: string }
+        - name: id
+          in: path
+          required: true
+          description: ID of the record.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: >-
+                JSON text with the ID of the record and the new values. Example: {"data": [{"id":
+                "5725767000004594012", "Stage": "Closed Won"}]}
+      responses: { '200': { description: Done. } }
+  /{module}:
+    post:
+      operationId: create_record
+      summary: Create a record
+      description: 'Creates a record. Search first, so nothing exists twice.'
+      parameters:
+        - name: module
+          in: path
+          required: true
+          description: 'Kind of record. Example: Leads, Contacts, Accounts, Deals, Tasks'
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description:
+                'JSON text with the values. Example: {"data": [{"Last_Name": "Bowen", "Company": "Contoso", "Email":
+                "megan@contoso.com"}]}'
+      responses: { '201': { description: Done. } }
+  /coql:
+    post:
+      operationId: query_records
+      summary: Query records
+      description: Finds records with a query that looks like SQL. Use it to combine conditions or to sort.
+      x-reads: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [select_query]
+              properties:
+                select_query:
+                  type: string
+                  description: >-
+                    Example: select Deal_Name, Amount, Stage from Deals where Closing_Date <= '2027-03-31' order by
+                    Amount desc limit 20
+      responses: { '200': { description: Records. } }
+  /settings/fields:
+    get:
+      operationId: list_fields
+      summary: List the fields of a kind of record
+      description: Returns what the fields are called. Use it before you change or query records.
+      parameters:
+        - name: module
+          in: query
+          required: true
+          description: 'Kind of record. Example: Deals'
+          schema: { type: string }
+      responses: { '200': { description: Fields. } }

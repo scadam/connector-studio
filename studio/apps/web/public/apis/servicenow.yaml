@@ -1,0 +1,137 @@
+# "sysparm_display_value=true" returns names instead of IDs.
+openapi: 3.0.3
+info:
+  title: ServiceNow
+  version: '1'
+servers:
+  - url: https://{instance}.service-now.com/api/now/table
+security:
+  - account: []
+components:
+  securitySchemes:
+    account: { type: http, scheme: basic }
+paths:
+  /incident?sysparm_display_value=true&sysparm_exclude_reference_link=true:
+    get:
+      operationId: find_incidents
+      summary: Find incidents
+      description: Returns incidents with their state, priority and the people who work on them.
+      parameters:
+        - name: sysparm_query
+          in: query
+          description: >-
+            Condition. The sign ^ means and. Examples: number=INC0010001 or
+            active=true^priority=1^ORDERBYDESCopened_at or short_descriptionLIKEprinter^active=true
+          schema: { type: string }
+        - name: sysparm_fields
+          in: query
+          required: true
+          description: 'Fields to return. Example: sys_id,number,short_description,state,priority,assigned_to,opened_at'
+          schema: { type: string }
+        - name: sysparm_limit
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: Incidents. } }
+  /incident:
+    post:
+      operationId: create_incident
+      summary: Create an incident
+      description: Reports a problem to the IT team. Repeat it to the person before you create it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [short_description]
+              properties:
+                short_description: { type: string, description: What is wrong in one line. }
+                description: { type: string, description: Details. }
+                caller_id:
+                  type: string
+                  description: >-
+                    The sys_id of the person who has the problem. Find it with "Find records in any table" in the
+                    table sys_user.
+                urgency:
+                  type: string
+                  enum: ['1', '2', '3']
+                  description: '1 high, 2 medium, 3 low.'
+                impact:
+                  type: string
+                  enum: ['1', '2', '3']
+                  description: '1 high, 2 medium, 3 low.'
+                category: { type: string, description: 'Example: software, hardware, network' }
+      responses: { '201': { description: The new incident. } }
+  /incident/{sys_id}:
+    patch:
+      operationId: update_incident
+      summary: Update an incident
+      description: 'Changes an incident, for example to add a note or to resolve it.'
+      parameters:
+        - name: sys_id
+          in: path
+          required: true
+          description: ID of the incident. That is not its number.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                comments: { type: string, description: A comment that the caller can read. }
+                work_notes: { type: string, description: A note for the IT team only. }
+                state: { type: string, description: '1 new, 2 in progress, 3 on hold, 6 resolved.' }
+                close_code:
+                  type: string
+                  description: 'Needed to resolve it. Example: Solution provided'
+                close_notes: { type: string, description: Needed to resolve it. What helped. }
+      responses: { '200': { description: The changed incident. } }
+  /kb_knowledge?sysparm_display_value=true&sysparm_exclude_reference_link=true:
+    get:
+      operationId: search_knowledge
+      summary: Search the knowledge base
+      description: Finds articles that explain how to solve a problem.
+      parameters:
+        - name: sysparm_query
+          in: query
+          required: true
+          description: 'Condition. Example: workflow_state=published^short_descriptionLIKEvpn^ORtextLIKEvpn'
+          schema: { type: string }
+        - name: sysparm_fields
+          in: query
+          required: true
+          description: 'Fields to return. Example: number,short_description,text,sys_updated_on'
+          schema: { type: string }
+        - name: sysparm_limit
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: Articles. } }
+  /{table}?sysparm_display_value=true&sysparm_exclude_reference_link=true:
+    get:
+      operationId: find_records
+      summary: Find records in any table
+      description: Returns records of any other table. Use it for what the other tools don't cover.
+      parameters:
+        - name: table
+          in: path
+          required: true
+          description: 'Name of the table. Examples: sc_request, sc_req_item, change_request, problem, cmdb_ci, sys_user'
+          schema: { type: string }
+        - name: sysparm_query
+          in: query
+          description: Condition.
+          schema: { type: string }
+        - name: sysparm_fields
+          in: query
+          required: true
+          description: 'Fields to return, separated with commas.'
+          schema: { type: string }
+        - name: sysparm_limit
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: Records. } }

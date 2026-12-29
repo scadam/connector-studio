@@ -159,6 +159,7 @@ ${table(
 )}
 
 <h2>Approved tools (${on.length} of ${c.tools.length})</h2>
+${c.tools.length ? '' : '<p>Nobody knows its tools. It lists them only after a sign-in with the supplier.</p>'}
 ${table(
   ['Tool', 'What it does', 'Effect', 'Decided by'],
   on.map((t) => [

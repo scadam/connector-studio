@@ -1,0 +1,123 @@
+openapi: 3.0.3
+info:
+  title: Slack
+  version: '1'
+servers:
+  - url: https://slack.com/api
+security:
+  - token: []
+components:
+  securitySchemes:
+    token: { type: http, scheme: bearer, x-asks: [Bot token] }
+paths:
+  /conversations.list:
+    get:
+      operationId: list_channels
+      summary: List channels
+      description: Returns the public channels with their IDs. The bot can only read channels that it was added to.
+      parameters:
+        - name: exclude_archived
+          in: query
+          description: Write true to leave out archived channels.
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 999.'
+          schema: { type: integer }
+        - name: cursor
+          in: query
+          description: Continues a list. Use the next_cursor of the answer before.
+          schema: { type: string }
+      responses: { '200': { description: Channels. } }
+  /conversations.history:
+    get:
+      operationId: read_channel
+      summary: Read a channel
+      description: 'Returns the latest messages of a channel, the newest first.'
+      parameters:
+        - name: channel
+          in: query
+          required: true
+          description: ID of the channel. It starts with C.
+          schema: { type: string }
+        - name: oldest
+          in: query
+          description: Only messages after this Unix time in seconds.
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 999.'
+          schema: { type: integer }
+        - name: cursor
+          in: query
+          description: Continues a list. Use the next_cursor of the answer before.
+          schema: { type: string }
+      responses: { '200': { description: Messages. } }
+  /conversations.replies:
+    get:
+      operationId: read_thread
+      summary: Read a thread
+      description: Returns a message and the replies to it.
+      parameters:
+        - name: channel
+          in: query
+          required: true
+          description: ID of the channel. It starts with C.
+          schema: { type: string }
+        - name: ts
+          in: query
+          required: true
+          description: 'Time stamp of the first message. Example: 1735689600.000100'
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 1000.'
+          schema: { type: integer }
+        - name: cursor
+          in: query
+          description: Continues a list. Use the next_cursor of the answer before.
+          schema: { type: string }
+      responses: { '200': { description: Messages. } }
+  /users.info:
+    get:
+      operationId: get_person
+      summary: Get a person
+      description: Returns the name behind the ID of a person. Messages only name IDs.
+      parameters:
+        - name: user
+          in: query
+          required: true
+          description: ID of the person. It starts with U.
+          schema: { type: string }
+      responses: { '200': { description: The person. } }
+  /users.lookupByEmail:
+    get:
+      operationId: find_person
+      summary: Find a person
+      description: Finds a person by email address.
+      parameters:
+        - name: email
+          in: query
+          required: true
+          description: Email address.
+          schema: { type: string }
+      responses: { '200': { description: The person. } }
+  /chat.postMessage:
+    post:
+      operationId: send_message
+      summary: Send a message
+      description: >-
+        Sends a message to a channel or a person as the bot. Everybody in the channel sees it, so show the text to
+        the person first.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [channel, text]
+              properties:
+                channel: { type: string, description: ID of the channel or the person. }
+                text: { type: string, description: The message. }
+                thread_ts: { type: string, description: Time stamp of the message to reply to. }
+      responses: { '200': { description: The message. } }

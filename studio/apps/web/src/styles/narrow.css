@@ -431,6 +431,15 @@
     grid-template-rows: minmax(0, 1fr);
   }
 
+  /* What was found takes the first line, and what to do about it the next one. */
+  .finding {
+    flex-wrap: wrap;
+  }
+
+  .finding > .grow {
+    flex-basis: 80%;
+  }
+
   /* Every menu moves to the top, which leaves the lists the whole width. */
   .demo-window:not(.menu-top) {
     grid-template: 'bar' 46px 'menu' 42px 'page' minmax(0, 1fr) / minmax(0, 1fr);

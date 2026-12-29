@@ -13,6 +13,7 @@ import {
   type DemoData,
   discoverMcp,
   type Fetch,
+  finishVisit,
   INNER_TRACE_HEADER,
   isAgent365,
   isInside,
@@ -22,14 +23,18 @@ import {
   McpClient,
   McpHttpError,
   McpRpcError,
+  lacksToken,
+  NO_TOKEN,
   publishedName,
   type PublishOptions,
   type RawTool,
   readDenial,
   readRefusal,
+  readRejection,
   RESTING,
   type RouteFacts,
   type Sent,
+  startVisit,
   stripNamespace,
   systemScope,
   type Tool,
@@ -37,6 +42,8 @@ import {
   toolServerUrl,
   TOOLS_USER_ROLE,
   toTool,
+  type Visit,
+  type VisitStart,
 } from '@studio/core';
 import type { Auth, User } from './auth.ts';
 import { APIM_SCOPE_NAME, type Config } from './config.ts';
@@ -62,9 +69,16 @@ export interface CallOutcome {
   route: CallRoute | null;
 }
 
+/** "unseen" means that nobody saw the change happen in time, "signed-out" that the system gives the gateway no token. */
+export type Settled = 'seen' | 'unseen' | 'signed-out';
+
 /** Every call the Studio makes to the outside world. Sample mode swaps in a version with made-up answers. */
 export interface Cloud {
   discover(url: string, token: string): Promise<McpDiscovery>;
+  /** Prepares a sign-in with a supplier, after which the Studio may read once which tools a system has. */
+  startVisit(url: string, origin: string, own: Pick<Visit, 'clientId' | 'clientSecret'>): Promise<VisitStart>;
+  /** Trades what a person brought back from the supplier for a key. */
+  finishVisit(url: string, origin: string, visit: Visit): Promise<string>;
   document(url: string): Promise<string>;
   registry(query: string): Promise<RegistryServer[]>;
   gateways(user: User): Promise<GatewaySummary[]>;
@@ -75,8 +89,8 @@ export interface Cloud {
   publish(user: User, c: Connection, options: Pick<PublishOptions, 'mode' | 'secret' | 'spec'>): Promise<string>;
   /** Changes a published server in place: pauses or resumes it, or applies a new list of approved tools. */
   adjust(user: User, c: Connection, change: { paused?: boolean }): Promise<void>;
-  /** Waits until the gateway acts on a change, which takes several seconds. False means that nobody saw it happen. */
-  settled(user: User, c: Connection, expected: 'open' | 'closed'): Promise<boolean>;
+  /** Waits until the gateway acts on a change, which takes several seconds, and says what it saw. */
+  settled(user: User, c: Connection, expected: 'open' | 'closed'): Promise<Settled>;
   unpublish(user: User, c: Connection): Promise<void>;
   /** Reads every tool of a published server without being able to run any. */
   inspect(user: User, c: Connection): Promise<Tool[]>;
@@ -151,24 +165,38 @@ const KNOWN_APPS: Record<string, string> = {
   'aebc6443-996d-45c2-90f0-388ff96faa56': 'Visual Studio Code',
 };
 
-/** What a published address offers right now. Nothing runs. */
-async function look(
-  kind: AzureGateway['kind'],
-  url: string,
-  token: string,
-): Promise<{ state: 'open' | 'closed' | 'refused' | 'missing'; tools: RawTool[] }> {
-  const client = new McpClient(url, gatewayFetch, { token, timeoutMs: 8000 });
-  try {
-    // An AI Gateway lists its tools without a greeting, so one request is enough.
-    if (kind === 'ai-gateway') return { state: 'open', tools: await client.listTools() };
+/** Requests that it takes to greet a gateway. It lists nothing before that. */
+const GREETING = 2;
+
+/** How long new access takes to reach every instance of an AI Gateway. */
+const ACCESS_SPREADS = 12_000;
+
+/**
+ * Says what a published address offers right now, as often as somebody asks. Nothing runs. The instances of an AI Gateway
+ * share a greeting, so one is enough for all looks.
+ */
+function watch(kind: AzureGateway['kind'], url: string, token: string) {
+  let greeted: Promise<McpClient> | null = null;
+  const greet = async () => {
+    const client = new McpClient(url, gatewayFetch, { token, timeoutMs: 8000 });
     await client.connect();
-    return { state: 'open', tools: [] };
-  } catch (error) {
-    const words = `${error} ${error instanceof McpRpcError ? JSON.stringify(error.data ?? '') : ''}`;
-    const paused = readDenial({}, words)?.code === 'AccessBlockedByGateway';
-    const refused = error instanceof McpHttpError && (error.status === 401 || error.status === 403);
-    return { state: paused ? 'closed' : refused ? 'refused' : 'missing', tools: [] };
-  }
+    return client;
+  };
+  return async (): Promise<{ state: 'open' | 'closed' | 'refused' | 'signed-out' | 'missing'; tools: RawTool[] }> => {
+    try {
+      if (kind !== 'ai-gateway') return await greet().then(() => ({ state: 'open', tools: [] }));
+      greeted ??= greet();
+      return { state: 'open', tools: await (await greeted).listTools() };
+    } catch (error) {
+      greeted = null;
+      const words = `${error} ${error instanceof McpRpcError ? JSON.stringify(error.data ?? '') : ''}`;
+      const paused = readDenial({}, words)?.code === 'AccessBlockedByGateway';
+      const { status = 0 } = error instanceof McpHttpError ? error : {};
+      const refused = status === 401 || status === 403;
+      const signedOut = lacksToken(status, words);
+      return { state: paused ? 'closed' : refused ? 'refused' : signedOut ? 'signed-out' : 'missing', tools: [] };
+    }
+  };
 }
 
 export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud {
@@ -182,6 +210,19 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
     [config.copilotClientId]: 'Copilot',
     [config.exchangeClientId]: 'your gateway',
   };
+
+  /** When somebody last got new access to a published server. */
+  const opened = new Map<string, number>();
+  /**
+   * An instance of an AI Gateway that is asked before it knows about new access keeps refusing that person for a minute.
+   * So nobody asks too early. Microsoft doesn't document this. On 29 December 2026, 5 of 16 new servers still refused
+   * somewhere after five seconds, none after seven, and after twelve every instance of all 16 answered.
+   */
+  async function accessArrived(server: string) {
+    const left = (opened.get(server) ?? 0) + ACCESS_SPREADS - Date.now();
+    opened.delete(server);
+    if (left > 0) await new Promise((r) => setTimeout(r, left));
+  }
 
   /** Turns the IDs in a log into names. The log is still useful without them, so a missing permission hides nothing. */
   async function naming(user: User, ids: string[]) {
@@ -240,7 +281,8 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
       options.mode === 'inspect' || c.audience.kind !== 'groups'
         ? [{ id: user.id, type: 'User' as const }]
         : c.audience.groups.map((g) => ({ id: g.id, type: 'Group' as const }));
-    await azure.setRoleHolders(id, TOOLS_USER_ROLE, holders);
+    const { added } = await azure.setRoleHolders(id, TOOLS_USER_ROLE, holders);
+    if (added) opened.set(id, Date.now());
     return toolServerUrl(c, options.mode);
   }
 
@@ -276,6 +318,8 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
 
   return {
     discover: (url, token) => discoverMcp(url, safeFetch, token ? { token } : {}),
+    startVisit: (url, origin, own) => startVisit(url, origin, safeFetch, own),
+    finishVisit: (url, origin, visit) => finishVisit(url, origin, visit, safeFetch),
 
     async document(url) {
       const response = await safeFetch(url, {
@@ -342,18 +386,20 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
 
     async settled(user, c, expected) {
       const gateway = azureGateway(c);
-      if (!gateway) return true;
+      if (!gateway) return 'seen';
       const { kind, namespace } = gateway;
-      const url = toolServerUrl(c);
-      const token = await gatewayToken(user, c);
+      await accessArrived(toolServerId(gateway));
+      const look = watch(kind, toolServerUrl(c), await gatewayToken(user, c));
       const names = (tools: { name: string }[]) =>
         tools
           .map((t) => t.name)
           .sort()
           .join();
       const approved = names(callable(c.tools));
+      let signedOut = 0;
       const seen = async () => {
-        const { state, tools } = await look(kind, url, token);
+        const { state, tools } = await look();
+        signedOut = state === 'signed-out' ? signedOut + 1 : 0;
         if (expected === 'closed') return state === 'closed';
         // The old list stays in force for some seconds, so the new one has to be seen, not just an answer.
         if (state === 'open') return kind !== 'ai-gateway' || names(stripNamespace(namespace, tools)) === approved;
@@ -363,7 +409,7 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
       // The gateway runs as several instances that take up a change one after another, over as much as ten seconds. Each
       // look reaches one of them and counts towards this person's own limit. So the Studio watches with single looks,
       // and once the change appears, five at a time have to agree twice. At least half of the limit stays free.
-      let left = c.protection.callsPerMinute ? Math.floor(c.protection.callsPerMinute / 2) : 60;
+      let left = (c.protection.callsPerMinute ? Math.floor(c.protection.callsPerMinute / 2) : 60) - GREETING;
       const until = Date.now() + 60_000;
       for (let agreed = 0; left > 0 && Date.now() < until;) {
         await new Promise((r) => setTimeout(r, agreed ? 2500 : 1000));
@@ -371,9 +417,11 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
         left -= looks;
         const answers = await Promise.all(Array.from({ length: looks }, seen));
         agreed = answers.every(Boolean) ? agreed + 1 : 0;
-        if (agreed === 3) return true;
+        if (agreed === 3) return 'seen';
+        // More patience wouldn't make a wrong secret right.
+        if (signedOut === 5) return 'signed-out';
       }
-      return false;
+      return 'unseen';
     },
 
     async unpublish(user, c) {
@@ -386,14 +434,18 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
         await azure.remove(`${gateway.id}/${behind}`, APIM_API);
         return;
       }
-      await azure.remove(toolServerId(gateway), AI_GATEWAY_API);
-      await azure.remove(toolServerId(gateway, 'inspect'), AI_GATEWAY_API);
+      for (const server of [toolServerId(gateway), toolServerId(gateway, 'inspect')]) {
+        await azure.remove(server, AI_GATEWAY_API);
+        // Azure remembers who had access to a server that is gone. The next one of that name would start with these people.
+        await azure.setRoleHolders(server, TOOLS_USER_ROLE, []).catch(() => undefined);
+      }
     },
 
     async inspect(user, c) {
       if (c.gateway?.kind !== 'ai-gateway')
         throw new Problem(400, 'invalid', 'Only an Azure AI Gateway can inspect a system.');
       const token = await gatewayToken(user, c);
+      await accessArrived(toolServerId(c.gateway, 'inspect'));
       const client = new McpClient(toolServerUrl(c, 'inspect'), gatewayFetch, { token });
       await client.connect();
       return stripNamespace(c.gateway.namespace, await client.listTools()).map((t) => toTool(t));
@@ -453,7 +505,9 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
         if (known && result.isError && /not have a connection/i.test(result.text)) throw connectFirst(result.text);
         return done({
           outcome: result.isError ? 'failed' : 'ok',
-          message: result.isError ? 'The tool ran and reported a problem.' : 'The tool answered.',
+          message: result.isError
+            ? (throughGateway && readRejection(result.text)) || 'The tool ran and reported a problem.'
+            : 'The tool answered.',
           code: '',
           text: (withoutNumber(result.text) || JSON.stringify(result.structured ?? '', null, 2)).slice(0, 20_000),
         });
@@ -478,7 +532,8 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
             // How API Management answers for a tool of a REST API that it doesn't publish.
             404: throughGateway && !approved && 'This tool is not approved, so the gateway did not run it.',
             429: throughGateway && 'Too many requests in a minute, so your gateway asks this person to wait.',
-            503: throughGateway?.kind === 'ai-gateway' && RESTING,
+            500: throughGateway && lacksToken(error.status, error.message) && NO_TOKEN,
+            503: throughGateway?.kind === 'ai-gateway' && (c.signIn.kind === 'oauth' ? NO_TOKEN : RESTING),
           }[error.status];
           return done({
             outcome: refusal ? 'stopped' : 'failed',

@@ -32,6 +32,8 @@ const only = argument('only');
 /** Tests one window size, such as 1280x640. */
 const size = argument('size');
 const MAIN = '40000000-0000-4000-8000-000000000001';
+/** A REST API that needs no sign-in. */
+const PRICES = '40000000-0000-4000-8000-000000000003';
 const PRIVATE = '40000000-0000-4000-8000-000000000007';
 /** Behind a gateway of another vendor. */
 const OTHER = '40000000-0000-4000-8000-000000000010';
@@ -68,7 +70,27 @@ const turnTo = (name) => async (page) => {
   while (!(await item.count())) await page.getByRole('button', { name: 'Next page' }).click();
   await item.click();
 };
+/** Goes on from a system that was picked from the list, the way a newcomer would. */
+const goOn =
+  (steps, sensitive, then = async () => undefined) =>
+  async (page) => {
+    await page.locator('.finding', { hasText: 'made for Copilot' }).waitFor();
+    if (await page.getByLabel('Address of the OpenAPI file').count()) throw new Error('It still asks for an address.');
+    if (sensitive) await page.getByRole('radio', { name: sensitive, exact: true }).click();
+    for (let i = 0; i < steps; i++) await page.getByRole('button', { name: 'Continue' }).click();
+    await page.locator('.steps [aria-current="step"]', { hasText: String(steps + 1) }).waitFor();
+    await then(page);
+  };
 /** Looks into one numbered stop on the route of a call. */
+/** Goes on with an MCP server from the list, which wants a sign-in before it lists its tools. */
+const onServer =
+  (steps, then = async () => undefined) =>
+  async (page) => {
+    await page.locator('.finding', { hasText: 'needs a sign-in' }).waitFor();
+    await page.getByRole('radio', { name: 'General', exact: true }).click();
+    for (let i = 0; i < steps; i++) await click('Continue')(page);
+    await then(page);
+  };
 const stopAt = (n) => (page) => page.getByRole('button', { name: `Stop ${n}:` }).click();
 /** Follows the newest call that ended a certain way. */
 const follow = async (page, words) => {
@@ -104,6 +126,17 @@ const createDemo = (alone, words) => async (page) => {
   await page.getByRole('button', { name: 'Create it' }).click();
   await page.getByText(words).waitFor();
   await page.unroute('**/api/me');
+};
+/** One person may do everything, as in most demos. */
+const withEveryRight = async (page) => {
+  await page.route('**/api/me', async (route) => {
+    const me = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...me, rights: ['view', 'build', 'approve', 'admin'] } });
+  });
+  await page.route('**/api/rules', async (route) => {
+    const rules = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...rules, separateApprover: false } });
+  });
 };
 /** Shows the main connection as if somebody had refused its changed tool. The other window sizes still need it. */
 const afterRefusal = async (page) => {
@@ -336,7 +369,10 @@ const SCREENS = [
   { name: 'import', path: '/', act: click('Import a list') },
   { name: 'systems-mcp', path: '/systems' },
   { name: 'systems-api', path: '/systems?view=api' },
+  { name: 'systems-api-later', path: '/systems?view=api&q=salesforce' },
   { name: 'systems-blanks', path: '/systems?q=snowflake', act: click('Connect it') },
+  { name: 'systems-blanks-api', path: '/systems?view=api&q=sap+data+center', act: click('Connect it') },
+  { name: 'systems-blanks-contact', path: '/systems?view=api&q=edgar', act: click('Connect it') },
   { name: 'systems-none', path: '/systems?q=nothing-like-it', act: (p) => p.getByText('Nothing matches').waitFor() },
   { name: 'systems-guess', path: '/systems?q=saphana', act: (p) => p.getByText('Did you mean one of these').waitFor() },
   { name: 'systems-demos', path: '/systems?view=demos', act: (p) => p.getByText("What's in it").waitFor() },
@@ -407,6 +443,99 @@ const SCREENS = [
     act: createDemo(false, 'Shopify waits for approval'),
   },
   { name: 'connect-1-empty', path: '/connect' },
+  { name: 'connect-1-empty-api', path: '/connect?kind=api' },
+  // Systems from the list: without a sign-in, with a key, with an app, and with Microsoft Entra.
+  {
+    name: 'connect-list-open',
+    path: '/systems?view=api&q=treasury',
+    act: async (p) => (await click('Connect it')(p), await goOn(0)(p)),
+  },
+  { name: 'connect-list-open-review', path: '/connect?kind=api&system=us-treasury-fiscal-data', act: goOn(4) },
+  { name: 'connect-list-key', path: '/connect?kind=api&system=jira-cloud&in-site=contoso', act: goOn(0) },
+  {
+    name: 'connect-list-key-other',
+    path: '/connect?kind=api&system=box&in-enterpriseId=1',
+    act: goOn(0, '', click('Need other tools')),
+  },
+  { name: 'connect-list-key-path', path: '/connect?kind=api&system=airtable', act: goOn(1, 'Confidential') },
+  {
+    name: 'connect-list-key-access',
+    path: '/connect?kind=api&system=ukg-pro&in-hostname=service5.ultipro.com',
+    act: goOn(2, 'Highly confidential'),
+  },
+  {
+    name: 'connect-list-app-access',
+    path: '/connect?kind=api&system=sage-intacct&in-user=api&in-company=contoso',
+    act: goOn(2, 'Confidential'),
+  },
+  {
+    name: 'connect-list-entra-access',
+    path: '/connect?kind=api&system=microsoft-graph',
+    act: goOn(2, 'Confidential'),
+  },
+  { name: 'connect-list-tools', path: '/connect?kind=api&system=github', act: goOn(3, 'General') },
+  // Most MCP servers list their tools only after a sign-in with the supplier.
+  { name: 'connect-supplier', path: '/connect?system=notion', act: onServer(0) },
+  {
+    name: 'connect-supplier-away',
+    path: '/connect?system=notion',
+    act: onServer(0, async (p) => {
+      // As if the person took their time on the supplier's page.
+      await p.route('**/api/discover/visit', (route) =>
+        route.fulfill({ json: { address: 'about:blank', state: 'x', clientId: 'x', clientSecret: '', verifier: '' } }),
+      );
+      await click('Sign in and read its tools')(p);
+      await p.getByText('Use the other window').waitFor();
+      await p.unroute('**/api/discover/visit');
+    }),
+  },
+  {
+    name: 'connect-supplier-back',
+    path: '/connect?system=notion',
+    act: onServer(0, async (p) => {
+      await click('Sign in and read its tools')(p);
+      await p.locator('.finding', { hasText: 'Found' }).waitFor();
+    }),
+  },
+  { name: 'connect-supplier-tools', path: '/connect?system=notion', act: onServer(3) },
+  {
+    name: 'connect-supplier-review',
+    path: '/connect?system=notion',
+    act: onServer(4, (p) => p.getByText('Nobody knows its tools').waitFor()),
+  },
+  // Some suppliers want an app of the customer's own.
+  {
+    name: 'connect-supplier-app',
+    path: '/connect?system=github',
+    act: onServer(2, async (p) => {
+      await p.getByLabel('Client ID').fill('contoso-app');
+      await click('Continue')(p);
+      await click('Sign in and read them')(p);
+      await p.getByLabel('Return address').waitFor();
+    }),
+  },
+  // The last step names what is missing, and leads to it.
+  {
+    name: 'connect-list-purpose',
+    path: '/connect?kind=api&system=uk-bank-holidays',
+    act: goOn(4, '', async (p) => {
+      await p.getByRole('button', { name: /No business purpose/ }).click();
+      await p.waitForFunction(() =>
+        document.activeElement?.closest('.field')?.textContent.includes('Why people need it'),
+      );
+    }),
+  },
+  {
+    name: 'connect-list-secret',
+    path: '/connect?kind=api&system=jira-cloud&in-site=contoso',
+    before: withEveryRight,
+    act: async (p) => {
+      await p.getByLabel('Why people need it').fill('Lets the team answer customers faster.');
+      await goOn(4, 'Confidential')(p);
+      await p.getByRole('button', { name: 'Approve and publish' }).click();
+      await p.getByLabel('API token').waitFor();
+    },
+  },
   {
     name: 'connect-1-found',
     path: '/connect?url=https%3A%2F%2Fhr-crm.contoso.com%2Fmcp',
@@ -570,7 +699,32 @@ const SCREENS = [
     path: `/connections/${MAIN}?view=test`,
     act: async (p) => (await click('Run')(p), await p.getByText('The tool answered').waitFor()),
   },
-  { name: 'connection-test-details', path: '/connections/40000000-0000-4000-8000-000000000003?view=test' },
+  { name: 'connection-test-details', path: `/connections/${PRICES}?view=test` },
+  // A tool can ask for more than fits above the answer.
+  {
+    name: 'connection-test-many',
+    path: `/connections/${PRICES}?view=test`,
+    before: async (page) => {
+      const names = ['service', 'region', 'currency', 'since', 'until', 'sort', 'page', 'page_size'];
+      const text = { type: 'string', description: 'Something to look for. Example: Contoso' };
+      const inputSchema = {
+        type: 'object',
+        required: ['page'],
+        properties: Object.fromEntries(names.map((n) => [n, text])),
+      };
+      await page.route(`**/api/connections/${PRICES}`, async (route) => {
+        const c = await (await route.fetch()).json();
+        await route.fulfill({ json: { ...c, tools: c.tools.map((t) => ({ ...t, inputSchema })) } });
+      });
+    },
+    act: async (p) => {
+      // What the tool can't do without comes first, with its example.
+      if ((await p.locator('.inputs input').first().inputValue()) !== 'Contoso') throw new Error('No example.');
+      await p.getByRole('button', { name: '4 more to fill in' }).click();
+      await p.getByRole('button', { name: 'Back to the first' }).waitFor();
+      await p.unroute(`**/api/connections/${PRICES}`);
+    },
+  },
   {
     name: 'connection-test-route',
     path: `/connections/${MAIN}?view=test`,

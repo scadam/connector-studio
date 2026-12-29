@@ -1,0 +1,101 @@
+openapi: 3.0.3
+info:
+  title: Personio
+  version: '2'
+servers:
+  - url: https://api.personio.de/v2
+security:
+  - app: []
+components:
+  securitySchemes:
+    app:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://api.personio.de/v2/auth/token
+          scopes:
+            'personio:persons:read': Read employees
+            'personio:absences:read': Read absences
+paths:
+  /persons:
+    get:
+      operationId: find_people
+      summary: Find people
+      description: >-
+        Returns employees with their names, email addresses and states. For somebody's job, use "Get somebody's
+        employment".
+      parameters:
+        - name: email
+          in: query
+          description: Exact email address.
+          schema: { type: string }
+        - name: first_name
+          in: query
+          description: First name.
+          schema: { type: string }
+        - name: last_name
+          in: query
+          description: Last name.
+          schema: { type: string }
+        - name: status
+          in: query
+          description: Only people in this state.
+          schema: { type: string, enum: [ACTIVE, INACTIVE] }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 50.'
+          schema: { type: integer }
+      responses: { '200': { description: People. } }
+  /persons/{id}:
+    get:
+      operationId: get_person
+      summary: Get a person
+      description: Returns one employee.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID of the person.
+          schema: { type: string }
+      responses: { '200': { description: The person. } }
+  /persons/{person_id}/employments:
+    get:
+      operationId: get_employments
+      summary: Get somebody's employment
+      description: 'Returns the position, the department, the office, the start date and the manager of a person.'
+      parameters:
+        - name: person_id
+          in: path
+          required: true
+          description: ID of the person.
+          schema: { type: string }
+      responses: { '200': { description: Employments. } }
+  /absence-periods:
+    get:
+      operationId: list_absences
+      summary: List absences
+      description: 'Returns when people are away, for example on vacation.'
+      parameters:
+        - name: person.id
+          in: query
+          description: Only of this person.
+          schema: { type: string }
+        - name: starts_from.date_time.lte
+          in: query
+          description: 'Only absences that start by then. Example: 2027-01-08T23:59:59Z'
+          schema: { type: string }
+        - name: ends_at.date_time.gte
+          in: query
+          description: 'Only absences that last until then. Example: 2027-01-04T00:00:00Z'
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: Absences. } }
+  /absence-types:
+    get:
+      operationId: list_absence_types
+      summary: List kinds of absence
+      description: 'Returns the kinds of absence in your company, such as vacation, with their IDs.'
+      responses: { '200': { description: Kinds of absence. } }

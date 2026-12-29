@@ -1,24 +1,33 @@
 import { ArrowLeft20Regular, ArrowRight20Regular, Checkmark20Regular, Dismiss20Regular } from '@fluentui/react-icons';
 import {
+  asksOf,
   azureGateway,
+  blanksIn,
   checkConnection,
   type Connection,
   ConnectionInput,
   count,
+  fillIn,
+  fillInAll,
   GATEWAY_FACTS,
   gatewayKind,
   isAgent365,
+  isApi,
   isOwnGateway,
   isPublished,
   nameInAgent365,
   type OpenApiDiscovery,
+  ownSpec,
   PATH_FACTS,
   type PathId,
   recommendPaths,
   Rules,
   selfApproval,
   slugify,
+  SPREADING,
   suitTools,
+  type SystemEntry,
+  type Visit,
 } from '@studio/core';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
@@ -26,8 +35,10 @@ import { Flow } from '../components/flow.tsx';
 import { toast } from '../components/toast.tsx';
 import { Button, Dialog, Field, Loading, Name } from '../components/ui.tsx';
 import { api, type Etag, type Gateway } from '../lib/api.ts';
+import { newest, onlyLooks } from '../lib/format.ts';
 import { messageOf, setQuery, useAction, useQuery } from '../lib/query.ts';
 import { useStudio } from '../lib/studio.ts';
+import { signInAt } from '../lib/visit.ts';
 import { AccessStep, PathStep, ReviewStep, SystemStep, ToolsStep } from './connect-steps.tsx';
 
 const STEPS = [
@@ -43,7 +54,8 @@ export type Draft = ConnectionInput;
 export type Change = (patch: Partial<Draft> | ((d: Draft) => Partial<Draft>)) => void;
 
 export interface Finding {
-  state: 'idle' | 'checking' | 'ready' | 'sign-in' | 'unreachable' | 'not-mcp' | 'failed';
+  /** "away" is while a person signs in on the supplier's own page. */
+  state: 'idle' | 'checking' | 'away' | 'ready' | 'sign-in' | 'unreachable' | 'not-mcp' | 'failed';
   message: string;
   warnings: string[];
   /** What still stands in the way of a system that is registered in Agent 365, and where a person clears it. */
@@ -51,25 +63,29 @@ export interface Finding {
   link?: string;
 }
 
-/** What is known before anybody typed anything: an address, or a whole entry of the list of systems. */
+/** What is known before anybody typed anything: an address, or a system that somebody picked from the list. */
 interface Known {
+  kind: 'mcp' | 'openapi';
   url: string;
   name: string;
-  kind: 'mcp' | 'openapi';
-  publisher: string;
-  about: string;
-  /** The list of systems says that people have to sign in, even if the server doesn't ask at first. */
-  guarded: boolean;
+  entry: SystemEntry | null;
+  /** What only the customer knows about the system, such as a part of its address. */
+  answers: Record<string, string>;
 }
 
-const blank = ({ url, name, kind, publisher, about }: Known): Draft => {
+const blank = ({ kind, url, name, entry }: Known): Draft => {
   const draft = ConnectionInput.parse({
     displayName: 'New',
-    description: about,
-    system: { kind, url: 'https://placeholder.invalid', publisher, source: publisher ? 'catalog' : 'url' },
+    description: entry?.does ?? '',
+    system: {
+      kind,
+      url: 'https://placeholder.invalid',
+      ...(entry ? { publisher: entry.vendor, source: 'catalog', entry: entry.id } : {}),
+    },
+    // Whoever may read it without a sign-in is everybody. For all other systems, a person has to say.
+    ...(entry?.needs === 'nothing' ? { business: { dataClass: 'public' } } : {}),
   });
-  // The address of an API's description isn't where the API runs. Reading the description tells.
-  return { ...draft, displayName: name, system: { ...draft.system, url: kind === 'mcp' ? url : '' } };
+  return { ...draft, displayName: name, system: { ...draft.system, url } };
 };
 
 const namespaceFor = (name: string) =>
@@ -99,18 +115,26 @@ export function Connect() {
   const [params, setParams] = useSearchParams();
   const editing = params.get('id');
   const existing = useQuery(editing ? `connection-${editing}` : null, () => api.connection(editing!));
-  if (editing && !existing.data) return <Loading label="Opening the connection" />;
+  const start = existing.data ?? null;
+  const picked = editing ? start?.system.entry : params.get('system');
+  const lists = useQuery(picked ? 'systems' : null, () => import('../lib/systems.ts'));
+  if ((editing && !start) || (picked && lists.loading && !lists.data))
+    return <Loading label="Opening the connection" />;
+  const kind = (start ? start.system.kind === 'openapi' : params.get('kind') === 'api') ? 'openapi' : 'mcp';
+  const entry = (picked && lists.data?.entryOf(kind, picked)) || null;
+  const answers = Object.fromEntries(
+    [...params].flatMap(([key, value]) => (key.startsWith('in-') ? [[key.slice(3), value.slice(0, 300)]] : [])),
+  );
   return (
     <Wizard
-      key={editing ?? 'new'}
-      start={existing.data ?? null}
+      key={`${editing ?? 'new'} ${entry?.id ?? ''}`}
+      start={start}
       known={{
-        url: params.get('url') ?? '',
-        name: (params.get('name') ?? '').slice(0, 60),
-        kind: params.get('kind') === 'api' ? 'openapi' : 'mcp',
-        publisher: (params.get('publisher') ?? '').slice(0, 120),
-        about: (params.get('about') ?? '').slice(0, 1000),
-        guarded: params.has('guarded'),
+        kind,
+        url: entry ? fillIn(entry.url, answers) : (params.get('url') ?? ''),
+        name: (entry?.name ?? params.get('name') ?? '').slice(0, 60),
+        entry,
+        answers,
       }}
       step={(params.get('step') as StepId | null) ?? 'system'}
       onStep={(step) =>
@@ -142,6 +166,8 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
   const [finding, setFinding] = useState<Finding>({ state: 'idle', message: '', warnings: [] });
   const [asking, setAsking] = useState<'publish' | 'inspect' | null>(null);
   const [touchedPath, setTouchedPath] = useState(Boolean(start));
+  /** What somebody wants to put right, after the last step named it. */
+  const [fixing, setFixing] = useState('');
   const dirty = useRef(false);
 
   const rules = useQuery('rules', api.rules).data ?? Rules.parse({});
@@ -209,15 +235,26 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
   }, [loaded, usable, path, gateway, draft.displayName, saved, config.defaultGatewayId]);
 
   const check = useCallback(
-    async (token = '') => {
+    async (token = '', visit?: Visit) => {
       const address = draft.system.url.trim();
+      const signedIn = Boolean(token || visit);
       setFinding({ state: 'checking', message: '', warnings: [] });
       try {
-        const found = await api.discover(address, token);
+        const found = await api.discover(address, token, visit);
         const { offers } = found.signIn;
-        const asksLater = offers !== null && known.guarded && address === known.url;
-        const signIn = asksLater ? { ...found.signIn, kind: offers } : found.signIn;
-        const { outcome: state, message, needs = '', link = '' } = found;
+        // The list knows more than a server says: that it wants a key, or a sign-in only when a tool is used.
+        const wants = address === known.url ? known.entry?.needs : undefined;
+        const keyed = wants === 'key' && !signedIn && found.outcome !== 'unreachable';
+        const asksLater = offers !== null && wants !== undefined && wants !== 'nothing';
+        const signIn = keyed
+          ? { ...found.signIn, kind: 'api-key' as const }
+          : asksLater
+            ? { ...found.signIn, kind: offers }
+            : found.signIn;
+        const { needs = '', link = '' } = found;
+        const [state, message] = keyed
+          ? (['sign-in', 'It wants a key before it lists its tools.'] as const)
+          : ([found.outcome, found.message] as const);
         setFinding({ state, message, warnings: [], needs, link });
         change((d) => ({
           displayName: d.displayName || niceName(found.server?.name || nameInAgent365(address), address),
@@ -236,7 +273,7 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
                   ? d.system.reachable
                   : 'internet',
           },
-          signIn: token
+          signIn: signedIn
             ? d.signIn
             : signIn.kind === 'unknown' && found.outcome === 'unreachable'
               ? { ...signIn, kind: 'entra' }
@@ -250,51 +287,85 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
     [draft.system.url, change, known],
   );
 
+  /** Ends the wait for somebody who signs in on another page. */
+  const away = useRef<AbortController | null>(null);
+  useEffect(() => () => away.current?.abort(), []);
+  const [visit] = useAction(async (clientSecret: string = '') => {
+    const before = finding;
+    const giveUp = new AbortController();
+    away.current = giveUp;
+    setFinding({ state: 'away', message: '', warnings: [] });
+    try {
+      const { system, signIn } = draft;
+      const back = await signInAt(system.url.trim(), { clientId: signIn.clientId, clientSecret }, giveUp.signal);
+      if (back) await check('', back);
+      else setFinding(before);
+    } catch (error) {
+      setFinding({ ...before, warnings: [messageOf(error)] });
+      throw error;
+    }
+  });
+
+  const { entry, answers, url: address } = known;
   const readApi = useCallback(
-    async (input: { url?: string; content?: string }) => {
+    async (input: { url?: string; content?: string }, ours = false) => {
       setFinding({ state: 'checking', message: '', warnings: [] });
       try {
         const found: OpenApiDiscovery & { content: string } = await api.readApi(input);
+        const changing = found.tools.filter((t) => t.access !== 'read').length;
         setSpec(found.content);
         setFinding({
           state: 'ready',
-          message: `Read ${count(found.tools.length, 'operation')} from OpenAPI ${found.format}.`,
-          warnings: found.warnings,
+          message: ours
+            ? `${count(found.tools.length, 'tool')} for ${entry?.name}, made for Copilot.`
+            : `Read ${count(found.tools.length, 'operation')} from OpenAPI ${found.format}.`,
+          warnings: ours
+            ? [
+                changing
+                  ? `${changing} can change data. ${changing === 1 ? 'It starts' : 'They start'} switched off.`
+                  : onlyLooks(found.tools.length),
+              ]
+            : found.warnings,
         });
         change((d) => ({
           displayName: d.displayName || found.title.slice(0, 60),
           system: {
             ...d.system,
             kind: 'openapi',
-            url: found.baseUrl || d.system.url,
+            // The list knows the customer's own address. A supplier's description often names one for tests.
+            url: (d.system.entry && d.system.url) || found.baseUrl || d.system.url,
             specUrl: input.url ?? '',
-            reachable: 'internet',
+            reachable: d.system.reachable === 'private' ? 'private' : 'internet',
             serverVersion: found.version,
           },
-          signIn: { ...d.signIn, ...found.signIn, evidence: ['The API description says how it signs in.'] },
+          signIn: {
+            ...d.signIn,
+            ...(d.system.entry ? fillInAll(found.signIn, answers) : found.signIn),
+            evidence: ['The API description says how it signs in.'],
+          },
           tools: found.tools,
         }));
       } catch (error) {
         setFinding({ state: 'failed', message: messageOf(error), warnings: [] });
       }
     },
-    [change],
+    [change, entry, answers],
   );
+  /** Reads the Studio's own description of the API that somebody picked. */
+  const readOurs = useCallback(async () => {
+    if (!entry || !isApi(entry)) return;
+    const file = new URL(ownSpec(entry), location.href).href;
+    // On a PC, the Studio has an address that only this browser reaches.
+    await readApi(file.startsWith('https:') ? { url: file } : { content: await (await fetch(file)).text() }, true);
+  }, [entry, readApi]);
 
   // Arriving with an address means the person already pressed Connect.
   const started = useRef(false);
-  const { url, kind } = known;
   useEffect(() => {
-    if (started.current || start || !url) return;
+    if (started.current || start || !(entry || address)) return;
     started.current = true;
-    const open = async () => {
-      if (kind === 'mcp') return check();
-      // On a PC, the Studio's own examples have an address that only this browser reaches.
-      const local = url.startsWith(location.origin) && !url.startsWith('https:');
-      return readApi(local ? { content: await (await fetch(url)).text() } : { url });
-    };
-    void open();
-  }, [check, readApi, start, url, kind]);
+    void (entry && isApi(entry) ? readOurs() : known.kind === 'mcp' ? check() : readApi({ url: address }));
+  }, [check, readApi, readOurs, start, entry, address, known.kind]);
 
   const save = async (): Promise<Etag<Connection>> => {
     const body = { ...ConnectionInput.parse(complete), ...(spec ? { spec } : {}) };
@@ -332,7 +403,10 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
       void navigate(`/connections/${c.id}?view=test`);
       return live;
     },
-    (c) => (c.state === 'live' ? `${c.displayName} is live.` : 'Approved. WIQD is creating it in Agent 365.'),
+    (c) =>
+      c.state === 'live'
+        ? `${c.displayName} is live.${newest(c).endsWith(SPREADING) ? ` ${SPREADING}` : ''}`
+        : 'Approved. WIQD is creating it in Agent 365.',
   );
 
   const [inspect, inspecting] = useAction(
@@ -360,12 +434,16 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
   const index = STEPS.findIndex((s) => s.id === step);
   /** What the first step still needs, because every later step builds on it. */
   const missing = !URL.canParse(draft.system.url)
-    ? 'Enter an address first.'
-    : draft.displayName.trim().length < 3
-      ? 'Give the connection a name first.'
-      : draft.business.dataClass
-        ? ''
-        : 'Choose how sensitive its data is first. The best path depends on it.';
+    ? draft.system.kind === 'openapi'
+      ? 'Say where the API runs first.'
+      : 'Enter an address first.'
+    : blanksIn(draft.system.url).length
+      ? 'Fill in your part of the address first.'
+      : draft.displayName.trim().length < 3
+        ? 'Give the connection a name first.'
+        : draft.business.dataClass
+          ? ''
+          : 'Choose how sensitive its data is first. The best path depends on it.';
   const go = (to: number) => {
     const next = STEPS[to];
     if (!next) return;
@@ -373,9 +451,21 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
     onStep(next.id);
   };
   const canPublish = me.rights.includes('approve') && selfApproval(draft, rules);
-  const needsSecret = isPublished(draft) && ['api-key', 'oauth', 'oauth-dynamic'].includes(draft.signIn.kind);
+  const needsSecret = isPublished(draft) && asksOf(draft.signIn).length > 0;
   const stops = checks.filter((c) => c.level === 'stop').length;
-  const shared = { draft: complete, change, rules, advice, checks, finding, saved, others };
+  const shared = {
+    draft: complete,
+    change,
+    rules,
+    advice,
+    checks,
+    finding,
+    saved,
+    others,
+    entry,
+    onVisit: (secret?: string) => void visit(secret),
+    onStay: () => away.current?.abort(),
+  };
 
   return (
     <div className="screen wizard">
@@ -409,7 +499,9 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
 
       <div className={`split ${step === 'tools' ? 'wide-side' : ''}`}>
         <section className="card pad fill wizard-main" key={step}>
-          {step === 'system' ? <SystemStep {...shared} onCheck={check} onApi={readApi} /> : null}
+          {step === 'system' ? (
+            <SystemStep {...shared} fixing={fixing} onCheck={check} onApi={readApi} onOurs={readOurs} />
+          ) : null}
           {step === 'path' ? (
             <PathStep
               {...shared}
@@ -437,7 +529,16 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
               onInspect={() => (needsSecret ? setAsking('inspect') : void inspect(''))}
             />
           ) : null}
-          {step === 'review' ? <ReviewStep {...shared} alone={canPublish} onStep={onStep} /> : null}
+          {step === 'review' ? (
+            <ReviewStep
+              {...shared}
+              alone={canPublish}
+              onFix={(check) => {
+                setFixing(check.id);
+                if (check.step) onStep(check.step);
+              }}
+            />
+          ) : null}
         </section>
         <aside className="fill wizard-side">
           {step === 'tools' ? (
@@ -488,16 +589,21 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
               )}
             </>
           ) : (
-            <Button onClick={() => go(index + 1)}>
-              Continue <ArrowRight20Regular />
-            </Button>
+            <>
+              {step === 'system' && missing && finding.state !== 'idle' ? (
+                <span className="small muted needed">{missing.replace(/ first\..*$/, '')} to go on</span>
+              ) : null}
+              <Button onClick={() => go(index + 1)}>
+                Continue <ArrowRight20Regular />
+              </Button>
+            </>
           )}
         </span>
       </footer>
 
       {asking ? (
         <SecretDialog
-          kind={draft.signIn.kind}
+          asks={asksOf(draft.signIn)}
           system={draft.displayName}
           busy={publishing || inspecting}
           onClose={() => setAsking(null)}
@@ -508,45 +614,54 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
   );
 }
 
+/** Asks for a key, or for a name and a password, in the supplier's words. Several answers are on a line each. */
 export function SecretDialog({
-  kind,
+  asks,
   system,
   busy,
   onClose,
   onUse,
 }: {
-  kind: string;
+  asks: string[];
   system: string;
   busy: boolean;
   onClose: () => void;
   onUse: (secret: string) => void;
 }) {
-  const [secret, setSecret] = useState('');
-  const word = kind === 'api-key' ? 'API key' : 'Client secret';
+  const [answers, setAnswers] = useState<string[]>([]);
+  const all = asks.map((_, i) => answers[i]?.trim() ?? '');
   return (
     <Dialog
-      title={`${word} for ${system}`}
+      title={asks.length > 1 ? `Sign-in for ${system}` : `${asks[0]} for ${system}`}
       onClose={onClose}
       foot={
         <span className="end">
           <Button kind="quiet" onClick={onClose}>
             Cancel
           </Button>
-          <Button busy={busy} disabled={!secret.trim()} onClick={() => onUse(secret.trim())}>
+          <Button busy={busy} disabled={!all.every(Boolean)} onClick={() => onUse(all.join('\n'))}>
             Use it
           </Button>
         </span>
       }
     >
-      <Field label={word} hint="It goes straight to your gateway. The Studio doesn't store or show it again.">
-        <input
-          className="input"
-          type="password"
-          autoComplete="off"
-          value={secret}
-          onChange={(e) => setSecret(e.target.value)}
-        />
-      </Field>
+      {asks.map((ask, i) => (
+        <Field key={ask} label={ask}>
+          <input
+            className="input"
+            // The first of several answers is a name, which nobody has to hide.
+            type={i === 0 && asks.length > 1 && !/key|token|secret/i.test(ask) ? 'text' : 'password'}
+            autoComplete="off"
+            spellCheck={false}
+            value={answers[i] ?? ''}
+            onChange={(e) => setAnswers((a) => asks.map((_, at) => (at === i ? e.target.value : (a[at] ?? ''))))}
+          />
+        </Field>
+      ))}
+      <p className="small muted">
+        {asks.length > 1 ? 'They go' : 'It goes'} straight to your gateway. The Studio doesn't store or show{' '}
+        {asks.length > 1 ? 'them' : 'it'} again.
+      </p>
     </Dialog>
   );
 }

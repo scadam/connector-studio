@@ -54,11 +54,36 @@ describe('compileToolServer', () => {
 
   it('refuses to publish without the identity app, and hides keys on screen', () => {
     expect(() => compileToolServer(connection(), { mode: 'live' })).toThrow(/identities/);
-    const keyed = connection({ signIn: { ...input().signIn, kind: 'api-key', headerName: 'x-api-key' } });
+    const keyed = connection({
+      signIn: { ...input().signIn, kind: 'api-key', keys: [{ name: 'x-api-key', format: '{}', asks: ['API key'] }] },
+    });
     expect(() => compileToolServer(keyed, { mode: 'live' })).toThrow(/API key/);
     const body = compileToolServer(keyed, { mode: 'live', secret: 'p@ss' });
     expect(JSON.stringify(body)).toContain('p@ss');
     expect(JSON.stringify(redact(body))).not.toContain('p@ss');
+  });
+});
+
+describe('a REST API behind a gateway', () => {
+  const rest = (headers: { name: string; value: string }[]) =>
+    connection({
+      system: { ...input().system, kind: 'openapi' },
+      signIn: { ...input().signIn, kind: 'none', headers },
+    });
+  const sent = (c: Connection) =>
+    compileToolServer(c, { mode: 'live', spec: '{}' }).properties.endpoints[0]?.authentication as object | undefined;
+
+  it('always hears who is calling, because some APIs turn away everybody who does not say', () => {
+    expect(sent(rest([]))).toEqual({ headers: [{ name: 'User-Agent', value: 'Connector-Studio/1.0' }] });
+    const own = [{ name: 'user-agent', value: 'Contoso admin@contoso.com' }];
+    expect(sent(rest(own))).toEqual({ headers: own });
+    expect(sent(connection({ signIn: { ...input().signIn, kind: 'none' } }))).toBeUndefined();
+  });
+
+  it('gets no header that API Management would run as a program', () => {
+    expect(() => rest([{ name: 'x', value: '@(context.Request.Url)' }])).toThrow(/can't contain/);
+    expect(() => rest([{ name: 'x', value: '{{password}}' }])).toThrow(/can't contain/);
+    expect(() => rest([{ name: '@(1)', value: 'x' }])).toThrow(/letters/);
   });
 });
 
@@ -95,6 +120,7 @@ describe('API Management', () => {
   it("checks the person's token at both hops, and the system never gets it", () => {
     const [, inner, , outer] = compileApim(open('openapi'), { ...service, spec: '{}' });
     expect(policyOf(inner?.body)).toMatch(/validate-azure-ad-token[\s\S]*name="Authorization" exists-action="delete"/);
+    expect(policyOf(inner?.body)).toMatch(/name="User-Agent"[^>]*><value>Connector-Studio/);
     expect(policyOf(outer?.body)).toContain('validate-azure-ad-token');
     // The inner API needs the token as well, so the outer one has to leave it in place.
     expect(policyOf(outer?.body)).not.toContain('name="Authorization"');
@@ -194,6 +220,25 @@ describe('recommendPaths', () => {
     expect(usable(false)).toContain('direct');
   });
 
+  it("keeps a sign-in of each person at the supplier away from Azure's gateways, which can't pass it on", () => {
+    const fits = (kind: 'oauth' | 'oauth-dynamic', registered: boolean) =>
+      Object.fromEntries(
+        recommendPaths(
+          input({
+            signIn: { ...signIn, kind },
+            tools: [readTool],
+            business: { ...input().business, dataClass: 'general' },
+          }),
+          rules,
+          registered,
+        ).map((a) => [a.path, a.fit]),
+      );
+    expect(fits('oauth-dynamic', true)).toMatchObject({ direct: 'best', registered: 'no', gateway: 'possible' });
+    expect(fits('oauth-dynamic', false)).toMatchObject({ direct: 'best', registered: 'no', gateway: 'no' });
+    // An app of the customer's own can sign in for everyone.
+    expect(fits('oauth', true)).toMatchObject({ direct: 'best', registered: 'good' });
+  });
+
   it('puts an Azure gateway on the path that it is really on', () => {
     const order = (registered: boolean | null) => recommendPaths(input(), rules, registered).map((a) => a.path);
     expect(order(true)[0]).toBe('registered');
@@ -239,6 +284,9 @@ describe('approval', () => {
     expect(now).toMatchObject({ path: 'gateway', system: { reachable: 'private' } });
     expect(securityHash(now)).toBe(before);
     expect(securityHash({ ...now, path: 'registered' })).toBe(before);
+    // A sign-in used to know only the name of its header.
+    const keyed = upgrade({ signIn: { kind: 'api-key', headerName: 'x-key' } });
+    expect(keyed).toMatchObject({ signIn: { keys: [{ name: 'x-key', format: '{}' }], headers: [] } });
     // A system that moves out of the private network is another matter.
     expect(securityHash({ ...now, system: { ...now.system, reachable: 'internet' } })).not.toBe(before);
   });
@@ -272,6 +320,21 @@ describe('checkConnection', () => {
         audience: { kind: 'everyone', groups: [] },
       }),
     ).toEqual(expect.arrayContaining(['gateway', 'tools', 'owner', 'purpose', 'audience', 'data']));
+  });
+
+  it('lets a system pass whose tools nobody can see without its supplier, but says so', () => {
+    const open = {
+      path: 'direct' as const,
+      tools: [],
+      signIn: { ...input().signIn, kind: 'oauth-dynamic' as const },
+      business: { ...input().business, dataClass: 'general' as const },
+    };
+    const about = (o: object, r = rules) => checkConnection(input({ ...open, ...o }), r).find((k) => k.id === 'tools');
+    expect(about({})).toMatchObject({ level: 'warn', title: 'Nobody knows its tools' });
+    // Once somebody has read them, or where a gateway offers only what is approved, people have to choose.
+    expect(about({ tools: [{ ...readTool, enabled: false }] })?.level).toBe('stop');
+    expect(about({ path: 'gateway' })?.level).toBe('stop');
+    expect(about({}, { ...rules, approvedOnly: true })?.level).toBe('stop');
   });
 
   it('applies the rule against destructive tools', () => {

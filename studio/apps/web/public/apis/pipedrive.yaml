@@ -1,0 +1,138 @@
+openapi: 3.0.3
+info:
+  title: Pipedrive
+  version: '2'
+servers:
+  - url: https://api.pipedrive.com/api/v2
+security:
+  - token: []
+components:
+  securitySchemes:
+    token: { type: apiKey, in: header, name: x-api-token, x-asks: [API token] }
+paths:
+  /itemSearch:
+    get:
+      operationId: search_pipedrive
+      summary: Search Pipedrive
+      description: 'Finds deals, people, organizations and leads by their names, notes and other fields.'
+      parameters:
+        - name: term
+          in: query
+          required: true
+          description: 'What to look for, with at least two letters.'
+          schema: { type: string }
+        - name: item_types
+          in: query
+          description: 'Kinds to look for, separated with commas: deal, person, organization, product, lead'
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: What was found. } }
+  /deals:
+    get:
+      operationId: list_deals
+      summary: List deals
+      description: 'Returns deals with their value, stage and expected closing date. Use it for the pipeline.'
+      parameters:
+        - name: status
+          in: query
+          description: 'Separate several with commas: open, won, lost'
+          schema: { type: string }
+        - name: org_id
+          in: query
+          description: Only with this organization.
+          schema: { type: integer }
+        - name: owner_id
+          in: query
+          description: Only of this user.
+          schema: { type: integer }
+        - name: sort_by
+          in: query
+          description: Field to sort by.
+          schema: { type: string, enum: [id, update_time, add_time] }
+        - name: sort_direction
+          in: query
+          description: Order of the list.
+          schema: { type: string, enum: [asc, desc] }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 500.'
+          schema: { type: integer }
+      responses: { '200': { description: Deals. } }
+    post:
+      operationId: create_deal
+      summary: Create a deal
+      description: "Creates a deal. Search first, so it doesn't exist twice."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string }
+                value: { type: number, description: What it is worth. }
+                currency: { type: string, description: 'Three-letter code. Example: EUR' }
+                org_id: { type: integer, description: ID of the organization. }
+                person_id: { type: integer, description: ID of the person. }
+                expected_close_date: { type: string, description: 'Example: 2027-03-31' }
+      responses: { '200': { description: The new deal. } }
+  /deals/{id}:
+    get:
+      operationId: get_deal
+      summary: Get a deal
+      description: 'Returns one deal with its value, its stage and the people behind it.'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID of the deal.
+          schema: { type: integer }
+      responses: { '200': { description: The deal. } }
+    patch:
+      operationId: update_deal
+      summary: Update a deal
+      description: 'Changes a deal, for example its value, its stage or whether you won it.'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID of the deal.
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string }
+                value: { type: number }
+                stage_id: { type: integer, description: ID of the stage. }
+                status: { type: string, enum: [open, won, lost] }
+                lost_reason: { type: string, description: Why you lost it. }
+                expected_close_date: { type: string, description: 'Example: 2027-03-31' }
+      responses: { '200': { description: The changed deal. } }
+  /activities:
+    post:
+      operationId: create_activity
+      summary: Plan an activity
+      description: 'Plans something to do for a deal, such as a call or a meeting.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subject, type]
+              properties:
+                subject: { type: string, description: 'Example: Call Contoso about the offer' }
+                type: { type: string, description: 'Example: call, meeting, task, email' }
+                due_date: { type: string, description: 'Example: 2027-01-15' }
+                deal_id: { type: integer, description: ID of the deal. }
+                org_id: { type: integer, description: ID of the organization. }
+                note: { type: string }
+      responses: { '200': { description: The activity. } }

@@ -1,0 +1,133 @@
+# The token address and the permissions are different for each customer, so whoever sets it up enters them.
+openapi: 3.0.3
+info:
+  title: Guidewire Cloud API
+  version: '1'
+servers:
+  - url: https://{claimCenterHost}/rest
+security:
+  - app: []
+components:
+  securitySchemes:
+    app: { type: oauth2, flows: { clientCredentials: { tokenUrl: '', scopes: {} } } }
+paths:
+  /claim/v1/claims:
+    get:
+      operationId: find_claims
+      summary: Find claims
+      description: 'Returns claims with their number, state, cause and adjuster. Without a condition, only open ones.'
+      parameters:
+        - name: filter
+          in: query
+          description: >-
+            Condition as field:operator:value. Example: state:in:open,closed. If a field can't be used, the answer
+            names those that can.
+          schema: { type: string }
+        - name: sort
+          in: query
+          description: Field to sort by. A minus sign in front turns the order around.
+          schema: { type: string }
+        - name: pageSize
+          in: query
+          description: 'How many to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: Claims. } }
+  /claim/v1/claims/{claimId}:
+    get:
+      operationId: get_claim
+      summary: Get a claim
+      description: 'Returns one claim, with what happened, when and where.'
+      parameters:
+        - name: claimId
+          in: path
+          required: true
+          description: ID of the claim. That is not its number.
+          schema: { type: string }
+      responses: { '200': { description: The claim. } }
+  /claim/v1/claims/{claimId}/activities:
+    get:
+      operationId: list_claim_activities
+      summary: List the activities of a claim
+      description: Returns what has to be done for a claim, by whom and until when.
+      parameters:
+        - name: claimId
+          in: path
+          required: true
+          description: ID of the claim. That is not its number.
+          schema: { type: string }
+        - name: pageSize
+          in: query
+          description: 'How many to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: Activities. } }
+  /claim/v1/claims/{claimId}/notes:
+    get:
+      operationId: list_claim_notes
+      summary: List the notes of a claim
+      description: Returns the notes that people wrote about a claim.
+      parameters:
+        - name: claimId
+          in: path
+          required: true
+          description: ID of the claim. That is not its number.
+          schema: { type: string }
+        - name: fields
+          in: query
+          required: true
+          description: 'Write *default,body to get the text of each note too.'
+          schema: { type: string, enum: ['*default,body'] }
+        - name: pageSize
+          in: query
+          description: 'How many to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: Notes. } }
+    post:
+      operationId: add_claim_note
+      summary: Add a note to a claim
+      description: Adds a note to a claim. Everybody who may see the claim can read it.
+      parameters:
+        - name: claimId
+          in: path
+          required: true
+          description: ID of the claim. That is not its number.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: object
+                  required: [attributes]
+                  properties:
+                    attributes:
+                      type: object
+                      required: [body]
+                      properties:
+                        subject: { type: string }
+                        body: { type: string, description: The note. }
+      responses: { '201': { description: The note. } }
+  /common/v1/activities:
+    get:
+      operationId: list_activities
+      summary: List activities
+      description: 'Returns activities across all claims, with who has to do them and until when. Use it for what is due.'
+      parameters:
+        - name: filter
+          in: query
+          description: >-
+            Condition as field:operator:value. Colons inside of a value are doubled. Examples: escalated:eq:true or
+            dueDate:lt:2027-01-08T00::00::00.000Z
+          schema: { type: string }
+        - name: sort
+          in: query
+          description: 'Field to sort by. Example: dueDate, or -dueDate for the latest first'
+          schema: { type: string }
+        - name: pageSize
+          in: query
+          description: 'How many to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: Activities. } }

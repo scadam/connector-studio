@@ -11,6 +11,8 @@ import {
   count,
   discoverOpenApi,
   HttpsUrl,
+  introduction,
+  INTRODUCTION,
   isAgent365,
   isPublished,
   JobStep,
@@ -22,6 +24,7 @@ import {
   riskPack,
   Rules,
   type Tool,
+  Visit,
   WorkspaceInput,
 } from '@studio/core';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
@@ -56,8 +59,12 @@ const LOOK_AGAIN = 15 * 60_000;
 const Id = z.object({ id: z.uuid() });
 const Comment = z.object({ comment: z.string().max(1000).default('') });
 const Secret = z.object({ secret: z.string().max(4000).default('') }).prefault({});
+/** What a person may have to add before a system shows its tools. */
+const Look = z.object({ visit: Visit.optional() });
 const Hours = z.object({ hours: z.coerce.number().int().min(1).max(720).default(24) });
 const Query = z.object({ q: z.string().max(200).default('') });
+/** Where people reach this Studio. A supplier sends them back there after a sign-in. */
+const originOf = (request: FastifyRequest) => `${request.protocol}://${request.host}`;
 /** The workspace that a person looks at. What they make goes into it. */
 const workspaceOf = (request: FastifyRequest) =>
   z
@@ -139,6 +146,12 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
     clientId: config.clientId,
   }));
 
+  // Some suppliers look up here who the Studio is, before they let it sign anybody in.
+  app.get(INTRODUCTION, async (request) => {
+    const origin = originOf(request);
+    return { client_id: `${origin}${INTRODUCTION}`, client_uri: origin, ...introduction(origin) };
+  });
+
   await app.register(
     async (api) => {
       api.addHook('onRequest', async (request) => {
@@ -183,8 +196,10 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
 
       // Finding systems
       api.post('/discover', { ...build, config: slow }, async (request) => {
-        const { url } = z.object({ url: HttpsUrl }).parse(request.body);
-        const token = z.string().max(16_000).default('').parse(request.headers['x-system-token']);
+        const { url, visit } = z.object({ url: HttpsUrl, visit: Visit.optional() }).parse(request.body);
+        const token = visit
+          ? await cloud.finishVisit(url, originOf(request), visit)
+          : z.string().max(16_000).default('').parse(request.headers['x-system-token']);
         const found = await cloud.discover(url, token);
         const suited = async (tools: Tool[]) => offWhereRefused(tools, await store.list('connection'));
         if (token || found.outcome !== 'sign-in' || !isAgent365(url)) {
@@ -199,6 +214,11 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
           if (!(error instanceof Problem)) throw error;
           return { ...found, message: error.message, needs: error.code, link: error.extra.link ?? '' };
         }
+      });
+      api.post('/discover/visit', { ...build, config: slow }, async (request) => {
+        const Own = Visit.pick({ clientSecret: true }).extend({ clientId: z.string().max(2000).default('') });
+        const { url, ...own } = Own.extend({ url: HttpsUrl }).parse(request.body);
+        return cloud.startVisit(url, originOf(request), own);
       });
       api.post('/discover/api', { ...build, config: slow }, async (request) => {
         const { url, content } = z
@@ -241,7 +261,7 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
         const way = z
           .object({ path: z.enum(PATHS), inside: z.boolean().default(false), apim: z.boolean().default(false) })
           .parse(request.body);
-        const from = { token: systemToken(request), origin: `${request.protocol}://${request.host}` };
+        const from = { token: systemToken(request), origin: originOf(request) };
         const made = await demos.connect(request.user, DemoId.parse(request.params).id, way, from);
         await workspaces.adopt(workspaceOf(request), { connections: [made.id] });
         return reply.status(201).send(made);
@@ -302,9 +322,14 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
         );
         return reply.status(202).send({});
       });
-      api.post('/connections/:id/scan', build, async (r) =>
-        connections.scan(r.user, Id.parse(r.params).id, { token: systemToken(r) }),
-      );
+      api.post('/connections/:id/scan', build, async (r) => {
+        const { id } = Id.parse(r.params);
+        const { visit } = Look.parse(r.body ?? {});
+        const token = visit
+          ? await cloud.finishVisit((await connections.get(id)).system.url, originOf(r), visit)
+          : systemToken(r);
+        return connections.scan(r.user, id, { token });
+      });
       for (const decision of ['accept', 'refuse'] as const) {
         api.post(`/connections/:id/${decision}`, approve, async (r) =>
           connections.settleTools(
@@ -507,7 +532,9 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
     });
     app.get('/', (_, reply) => reply.type('text/html; charset=utf-8').header('cache-control', 'no-cache').send(page));
     app.setNotFoundHandler((request, reply) => {
-      const isPage = request.method === 'GET' && !request.url.startsWith('/api/') && !/\.\w+(\?|$)/.test(request.url);
+      // What comes after the question mark can name any system, so it may end like a file does.
+      const [path] = request.url.split('?') as [string];
+      const isPage = request.method === 'GET' && !path.startsWith('/api/') && !/\.\w+$/.test(path);
       if (isPage) return reply.type('text/html; charset=utf-8').header('cache-control', 'no-cache').send(page);
       return reply.status(404).send({ error: 'not_found', message: 'There is nothing at this address.' });
     });

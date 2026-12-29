@@ -1,0 +1,142 @@
+openapi: 3.0.3
+info:
+  title: BambooHR
+  version: '1'
+servers:
+  - url: https://{companyDomain}.bamboohr.com/api/v1
+security:
+  - key: []
+components:
+  securitySchemes:
+    key: { type: http, scheme: basic, x-format: 'Basic {}:x', x-asks: [API key] }
+paths:
+  /employees/directory:
+    get:
+      operationId: list_employees
+      summary: List employees
+      description: 'Returns the company directory: names, job titles, departments, locations, managers and contact details.'
+      responses: { '200': { description: Employees. } }
+  /employees/{id}:
+    get:
+      operationId: get_employee
+      summary: Get an employee
+      description: Returns the fields of one employee that you ask for.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID of the employee. Use 0 for the owner of the key.
+          schema: { type: string }
+        - name: fields
+          in: query
+          required: true
+          description: >-
+            Names of the fields, separated with commas. Example:
+            firstName,lastName,jobTitle,department,supervisor,hireDate,location,workEmail
+          schema: { type: string }
+      responses: { '200': { description: The employee. } }
+  /time_off/whos_out:
+    get:
+      operationId: see_who_is_out
+      summary: See who is out
+      description: 'Returns the people who are off and the company holidays, for a range of days.'
+      parameters:
+        - name: start
+          in: query
+          description: 'First day. Example: 2027-01-04. Without it, the list starts today.'
+          schema: { type: string }
+        - name: end
+          in: query
+          description: 'Last day. Example: 2027-01-08. Without it, the list covers two weeks.'
+          schema: { type: string }
+      responses: { '200': { description: People and holidays. } }
+  /time_off/requests:
+    get:
+      operationId: list_time_off_requests
+      summary: List time off requests
+      description: Returns requests for time off in a range of days. Use it for what still has to be approved.
+      parameters:
+        - name: start
+          in: query
+          required: true
+          description: 'First day. Example: 2027-01-01'
+          schema: { type: string }
+        - name: end
+          in: query
+          required: true
+          description: 'Last day. Example: 2027-03-31'
+          schema: { type: string }
+        - name: status
+          in: query
+          description: 'Separate several with commas: approved, denied, superceded, requested, canceled'
+          schema: { type: string }
+        - name: employeeId
+          in: query
+          description: Only the requests of this employee.
+          schema: { type: string }
+      responses: { '200': { description: Requests. } }
+  /employees/{employeeId}/time_off/calculator:
+    get:
+      operationId: get_time_off_balance
+      summary: Get somebody's time off balance
+      description: 'Returns how much time off somebody has left on a day, for each kind of time off.'
+      parameters:
+        - name: employeeId
+          in: path
+          required: true
+          description: ID of the employee.
+          schema: { type: string }
+        - name: end
+          in: query
+          description: 'The day for which to calculate. Example: 2027-12-31'
+          schema: { type: string }
+      responses: { '200': { description: Balances. } }
+  /employees/{employeeId}/time_off/request:
+    put:
+      operationId: request_time_off
+      summary: Request time off
+      description: >-
+        Enters a request for time off. Look up the balance first. It also returns the number of each kind of time
+        off. Repeat the dates to the person before you enter it.
+      parameters:
+        - name: employeeId
+          in: path
+          required: true
+          description: ID of the employee.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status, start, end, timeOffTypeId, amount]
+              properties:
+                status: { type: string, enum: [requested] }
+                start: { type: string, description: 'First day. Example: 2027-02-15' }
+                end: { type: string, description: 'Last day. Example: 2027-02-19' }
+                timeOffTypeId: { type: string, description: Number of the kind of time off. }
+                amount: { type: number, description: How many days or hours in total. }
+      responses: { '201': { description: The request. } }
+  /time_off/requests/{requestId}/status:
+    put:
+      operationId: decide_time_off_request
+      summary: Approve or deny a request
+      description: Approves or denies a request for time off. The employee is told.
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          description: ID of the request.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [approved, denied, canceled] }
+                note: { type: string, description: A few words about the decision. }
+      responses: { '200': { description: Done. } }

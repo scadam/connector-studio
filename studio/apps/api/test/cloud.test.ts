@@ -1,4 +1,4 @@
-import { toTool } from '@studio/core';
+import { toTool, TOOLS_USER_ROLE } from '@studio/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Auth, User } from '../src/auth.ts';
 import { createCloud } from '../src/cloud.ts';
@@ -13,14 +13,26 @@ const hrCrm = {
   tools: [toTool({ name: 'find', annotations: { readOnlyHint: true } }), toTool({ name: 'book' })],
 };
 
-/** Answers for the gateway. Greetings always work, so a test only says what the interesting request returns. */
-function gateway(answer: (method: string, id: number) => Response) {
-  vi.stubGlobal('fetch', async (_: URL, init: RequestInit) => {
+/**
+ * Answers for the gateway. Greetings always work, so a test only says what the interesting request returns. Like the real
+ * one, it answers nothing else before somebody has greeted it.
+ */
+function gateway(answer: (method: string, id: number) => Response, azure?: (url: URL, method: string) => Response) {
+  const greetings: string[] = [];
+  vi.stubGlobal('fetch', async (to: string | URL, init: RequestInit) => {
+    const url = new URL(to);
+    if (azure && url.hostname === 'management.azure.com') return azure(url, init.method ?? 'GET');
     const { id, method } = JSON.parse(String(init.body)) as { id: number; method: string };
-    return method === 'initialize' || method.startsWith('notifications/')
-      ? Response.json({ jsonrpc: '2.0', id, result: {} })
-      : answer(method, id);
+    const session = new Headers(init.headers).get('mcp-session-id');
+    if (method === 'initialize') {
+      greetings.push(`s${greetings.length + 1}`);
+      const headers = { 'mcp-session-id': greetings.at(-1)! };
+      return Response.json({ jsonrpc: '2.0', id, result: {} }, { headers });
+    }
+    if (!session || !greetings.includes(session)) return Response.json({ message: 'Bad Request' }, { status: 400 });
+    return method.startsWith('notifications/') ? new Response(null, { status: 202 }) : answer(method, id);
   });
+  return greetings;
 }
 
 afterEach(() => {
@@ -37,11 +49,12 @@ describe('waiting for a change to reach the gateway', () => {
     vi.useFakeTimers();
     // One instance answers with the new list first, while others still offer the old one.
     const offers = [old, now, now, now, old, now, now, ...Array.from({ length: 11 }, () => now)];
-    gateway((_, id) => Response.json({ jsonrpc: '2.0', id, result: listed(offers.shift()!) }));
+    const greetings = gateway((_, id) => Response.json({ jsonrpc: '2.0', id, result: listed(offers.shift()!) }));
     const done = cloud.settled(user, hrCrm, 'open');
     await vi.runAllTimersAsync();
-    expect(await done).toBe(true);
+    expect(await done).toBe('seen');
     expect(offers).toEqual([]);
+    expect(greetings).toHaveLength(1);
   });
 
   it('gives up before it uses more than half of what the person may ask in a minute', async () => {
@@ -54,8 +67,77 @@ describe('waiting for a change to reach the gateway', () => {
     const limited = { ...hrCrm, protection: { ...hrCrm.protection, callsPerMinute: 20 } };
     const done = cloud.settled(user, limited, 'open');
     await vi.runAllTimersAsync();
-    expect(await done).toBe(false);
-    expect(asked).toBe(10);
+    expect(await done).toBe('unseen');
+    // A greeting takes two of the ten.
+    expect(asked).toBe(8);
+  });
+
+  it('says right away that the gateway gets no token, because that never settles', async () => {
+    vi.useFakeTimers();
+    let asked = 0;
+    // The gateway words it like this for a wrong secret, and also for a token address that doesn't exist.
+    gateway(() => {
+      asked++;
+      const message = 'The tool server configuration is invalid. Contact the service administrator.';
+      return Response.json({ statusCode: 500, message }, { status: 500 });
+    });
+    const done = cloud.settled(user, hrCrm, 'open');
+    await vi.runAllTimersAsync();
+    expect(await done).toBe('signed-out');
+    expect(asked).toBe(5);
+  });
+});
+
+describe('access to a published server', () => {
+  const open = { ...hrCrm, signIn: { ...hrCrm.signIn, kind: 'none' as const } };
+  const groups = open.audience.kind === 'groups' ? open.audience.groups.map((g) => g.id) : [];
+  const tools = [{ name: 'contoso_find' }];
+
+  /** Azure, where these groups hold the role on every server. Notes what changes there, and when the gateway is asked. */
+  function scene(holders: string[]) {
+    const changes: string[] = [];
+    const asked: number[] = [];
+    const start = Date.now();
+    gateway(
+      (_, id) => {
+        asked.push(Date.now() - start);
+        return Response.json({ jsonrpc: '2.0', id, result: { tools } });
+      },
+      (url, method) => {
+        const [scope = '', role] = url.pathname.split('/providers/Microsoft.Authorization/roleAssignments');
+        const properties = { scope, roleDefinitionId: TOOLS_USER_ROLE };
+        const value = holders.map((principalId) => ({ id: url.pathname, properties: { ...properties, principalId } }));
+        if (method !== 'GET')
+          changes.push(`${method} ${role === undefined ? 'server' : 'role'} ${scope.split('/').pop()}`);
+        return Response.json(role === '' ? { value } : {});
+      },
+    );
+    return { changes, asked };
+  }
+
+  it.each([
+    ['only after new access has reached every instance', [], 12_000, 14_000],
+    ['right away when nobody is new', groups, 0, 2000],
+  ])('is looked at %s', async (_, holders, from, to) => {
+    vi.useFakeTimers();
+    const { asked } = scene(holders);
+    await cloud.publish(user, open, { mode: 'live' });
+    const done = cloud.settled(user, open, 'open');
+    await vi.runAllTimersAsync();
+    expect(await done).toBe('seen');
+    expect(asked[0]).toBeGreaterThanOrEqual(from);
+    expect(asked[0]).toBeLessThan(to);
+  });
+
+  it('ends with the server, because Azure would keep it for the next one of that name', async () => {
+    const { changes } = scene(groups.slice(0, 1));
+    await cloud.unpublish(user, open);
+    expect(changes).toEqual([
+      'DELETE server contoso-hr-and-crm',
+      'DELETE role contoso-hr-and-crm',
+      'DELETE server contoso-hr-and-crm-inspect',
+      'DELETE role contoso-hr-and-crm-inspect',
+    ]);
   });
 });
 
@@ -64,6 +146,7 @@ describe('a call that the gateway refuses', () => {
     ['a tool nobody approved', 400, { error: { code: -32602, message: 'Unknown tool.' } }, 'not approved'],
     ['too many requests', 429, { statusCode: 429, message: 'Rate limit is exceeded.' }, 'Too many requests'],
     ['a system that keeps failing', 503, {}, 'several calls to it had failed'],
+    ['a wrong secret', 500, { message: 'The tool server configuration is invalid.' }, "couldn't sign in"],
     [
       'a paused connection',
       200,
@@ -74,6 +157,22 @@ describe('a call that the gateway refuses', () => {
     gateway((__, id) => Response.json({ jsonrpc: '2.0', id, ...body }, { status }));
     expect(await cloud.call(user, hrCrm, 'book', {})).toMatchObject({
       outcome: 'stopped',
+      message: expect.stringContaining(reason),
+    });
+  });
+});
+
+describe('a system that turns the gateway down', () => {
+  it.each([
+    ["Upstream authentication failed for tool 'x' (HTTP 401). Ask the service administrator.", 'refused the sign-in'],
+    ["The upstream service rejected the request for tool 'x' (HTTP 404). Check the arguments.", 'found nothing'],
+    ['Enter a date.', 'reported a problem'],
+  ])('says why: %s', async (text, reason) => {
+    gateway((_, id) =>
+      Response.json({ jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text }] } }),
+    );
+    expect(await cloud.call(user, hrCrm, 'find', {})).toMatchObject({
+      outcome: 'failed',
       message: expect.stringContaining(reason),
     });
   });

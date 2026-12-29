@@ -6,7 +6,7 @@ import {
   Router20Regular,
   Timeline20Regular,
 } from '@fluentui/react-icons';
-import { COPILOT_PARTS, type Demo, listOf, NEED_TEXT, PATH_FACTS, PATHS, type Rules, type Status } from '@studio/core';
+import { COPILOT_PARTS, type Demo, listOf, needText, PATH_FACTS, PATHS, type Rules, type Status } from '@studio/core';
 import type { ReactNode } from 'react';
 import { CODE } from '../lib/studio.ts';
 import { API, MCP } from '../lib/systems.ts';
@@ -28,9 +28,17 @@ export function WhatIsReal({ demo, rules, onClose }: { demo: Demo; rules: Rules;
           {demo.vendor.replace(/\.$/, '')}. It shows how working with Copilot could feel.
         </Point>
         {real ? (
-          <Point icon={<PersonKey20Regular />} title={`The real ${demo.product} has to be set up first`}>
+          <Point
+            icon={<PersonKey20Regular />}
+            title={
+              real.needs === 'later'
+                ? `The real ${demo.product} can't be connected here yet`
+                : `The real ${demo.product} has to be set up first`
+            }
+          >
             {real.needs === 'admin' ? 'An administrator sets it up once. ' : ''}
-            {NEED_TEXT[real.needs].detail} {real.account ? `Needed: ${real.account}.` : ''}
+            {real.needs === 'later' ? real.note : needText(real).detail}{' '}
+            {real.account ? `Needed: ${real.account}.` : ''}
           </Point>
         ) : null}
         {rules.gatewayForChanges ? (

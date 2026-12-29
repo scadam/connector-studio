@@ -22,6 +22,7 @@ import {
   McpRpcError,
   maySay,
   mergeScan,
+  NO_TOKEN,
   NotReadyError,
   offWhereRefused,
   isReady,
@@ -33,6 +34,7 @@ import {
   securityHash,
   selfApproval,
   slugify,
+  SPREADING,
   statedAccess,
   subsetSpec,
   type Tool,
@@ -235,14 +237,7 @@ export class Connections {
     const seen = isPublished(item)
       ? `${title}${item.gateway?.kind === 'ai-gateway' ? ', confirmed at your gateway' : ''}`
       : 'Ready for plugins, which call this address themselves';
-    return this.confirm(
-      user,
-      saved,
-      'open',
-      seen,
-      `${title}. It can take another minute to reach every call.`,
-      endpoint,
-    );
+    return this.confirm(user, saved, 'open', seen, `${title}. ${SPREADING}`, endpoint);
   }
 
   /** Waits until the gateway acts on a change, then keeps what was seen as evidence. */
@@ -254,8 +249,12 @@ export class Connections {
     unseen: string,
     detail = '',
   ): Promise<Item> {
-    const sure = !isPublished(item) || (await this.cloud.settled(user, item, expected));
-    return this.keep(user, item.id, 'gateway', sure ? 'pass' : 'info', sure ? seen : unseen, detail);
+    const [result, title] = {
+      seen: ['pass', seen],
+      unseen: ['info', unseen],
+      'signed-out': ['fail', NO_TOKEN],
+    }[isPublished(item) ? await this.cloud.settled(user, item, expected) : 'seen'] as [Evidence['result'], string];
+    return this.keep(user, item.id, 'gateway', result, title, detail);
   }
 
   /** Adds to the evidence, even when someone else changes the connection at the same moment. */
@@ -308,13 +307,7 @@ export class Connections {
     }
     await this.reach(() => this.cloud.adjust(user, item, { paused: true }));
     const saved = await this.save(user, { ...item, state: 'paused' }, 'Paused');
-    return this.confirm(
-      user,
-      saved,
-      'closed',
-      'Paused. Your gateway refuses every call.',
-      'Paused. It can take another minute to reach every call.',
-    );
+    return this.confirm(user, saved, 'closed', 'Paused. Your gateway refuses every call.', `Paused. ${SPREADING}`);
   }
 
   async resume(user: User, id: string): Promise<Item> {
@@ -414,14 +407,14 @@ export class Connections {
           saved,
           'open',
           'Your gateway no longer offers the changed tools',
-          'The changed tools are on hold. It can take another minute to reach every call.',
+          `The changed tools are on hold. ${SPREADING}`,
         )
       : this.confirm(
           user,
           saved,
           'open',
           'Your gateway offers the tools again that are as approved',
-          'The tools are back in use. It can take another minute to reach every call.',
+          `The tools are back in use. ${SPREADING}`,
         );
   }
 
@@ -483,7 +476,7 @@ export class Connections {
     const seen = accepted
       ? `Accepted. Your gateway offers the new ${many ? 'versions' : 'version'}`
       : `Refused. Your gateway keeps ${many ? 'them' : 'it'} off`;
-    return this.confirm(user, saved, 'open', `${seen}.`, `${seen}. It can take another minute to reach every call.`);
+    return this.confirm(user, saved, 'open', `${seen}.`, `${seen}. ${SPREADING}`);
   }
 
   async call(
@@ -535,7 +528,7 @@ export class Connections {
   ): Promise<{ tools: Tool[]; via: Scan['via'] }> {
     if (item.system.kind === 'openapi') {
       if (!item.system.specUrl)
-        throw invalid('This API came from an uploaded file, so there is nowhere to check for changes.');
+        throw invalid("This API's description came from a file, so there is nowhere to look for changes.");
       const content = await this.cloud.document(item.system.specUrl);
       const { tools } = discoverOpenApi(content, item.system.specUrl);
       await this.store.put('spec', { id: nextSpec(item.id), content });

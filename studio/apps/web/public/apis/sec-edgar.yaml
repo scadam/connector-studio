@@ -1,0 +1,49 @@
+# The SEC only answers programs that say who they belong to, so every request carries a contact.
+openapi: 3.0.3
+info:
+  title: SEC EDGAR APIs
+  version: '1'
+servers:
+  - url: https://data.sec.gov
+x-headers:
+  User-Agent: '{contact}'
+paths:
+  /submissions/CIK{cik}.json:
+    get:
+      operationId: get_company_filings
+      summary: Get a company's filings
+      description: >-
+        Returns facts about a company that is listed in the U.S., such as its industry and addresses, and its latest
+        filings with their form, date and document. Annual reports are form 10-K, quarterly reports 10-Q and current
+        reports 8-K. A document is at https://www.sec.gov/Archives/edgar/data/ followed by the company number, the
+        accession number without hyphens, and the name of the document.
+      parameters:
+        - name: cik
+          in: path
+          required: true
+          description: 'The number of the company at the SEC (CIK), with zeros in front so it has 10 digits. Example:
+            0000789019 for Microsoft'
+          schema: { type: string }
+      responses: { '200': { description: The company and its latest filings. } }
+  /api/xbrl/companyconcept/CIK{cik}/us-gaap/{concept}.json:
+    get:
+      operationId: get_company_figures
+      summary: Get one figure from a company's reports
+      description: >-
+        Returns one figure from every annual and quarterly report of a company, such as its profit. Use it for how a
+        figure developed. Common names are Revenues, RevenueFromContractWithCustomerExcludingAssessedTax,
+        NetIncomeLoss, OperatingIncomeLoss, Assets, Liabilities, StockholdersEquity and EarningsPerShareDiluted. If
+        a company doesn't use one name, try another.
+      parameters:
+        - name: cik
+          in: path
+          required: true
+          description: 'The number of the company at the SEC (CIK), with zeros in front so it has 10 digits. Example:
+            0000789019 for Microsoft'
+          schema: { type: string }
+        - name: concept
+          in: path
+          required: true
+          description: 'Name of the figure in U.S. accounting rules (US GAAP). Example: NetIncomeLoss'
+          schema: { type: string }
+      responses: { '200': { description: The figure from every report. } }

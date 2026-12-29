@@ -43,12 +43,32 @@ export const System = z.object({
   specUrl: OptionalUrl,
   publisher: text(120).default(''),
   source: z.enum(['url', 'registry', 'catalog', 'import', 'gateway']).default('url'),
+  /** What it is called in the list of systems, if somebody picked it there. */
+  entry: text(60).default(''),
   reachable: z.enum(['internet', 'private', 'unknown']).default('unknown'),
   serverName: text(200).default(''),
   serverVersion: text(100).default(''),
   protocolVersion: text(40).default(''),
 });
 export type System = z.infer<typeof System>;
+
+const HeaderName = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/, 'A header has a name of letters, numbers, _ and -');
+
+/** A header that carries a secret, such as an API key. */
+export const SecretHeader = z.object({
+  name: HeaderName,
+  /** How its value is put together. What people enter replaces each {}. A value that starts with "Basic " is encoded. */
+  format: text(200).default('{}'),
+  /** What people enter, in the supplier's words: "API token", or "Email address" and "API token". */
+  asks: z.array(text(60)).min(1).max(4).default(['API key']),
+});
+export type SecretHeader = z.infer<typeof SecretHeader>;
+
+const Setting = z.object({
+  name: HeaderName,
+  /** API Management would run some texts as a program, or replace them with its own secrets. */
+  value: text(400).refine((v) => !/@[({]|\{\{/.test(v), "This value can't contain @( or @{ or {{"),
+});
 
 export const SignIn = z.object({
   kind: z.enum(SIGN_IN).default('unknown'),
@@ -61,7 +81,12 @@ export const SignIn = z.object({
   resource: text(400).default(''),
   scopes: z.array(text(400)).max(40).default([]),
   clientId: text(200).default(''),
-  headerName: text(100).default(''),
+  /** Where an API key goes. Most systems want one header, a few want two. */
+  keys: z.array(SecretHeader).max(4).default([]),
+  /** Headers without a secret that the system wants with every request, such as the version of its API. */
+  headers: z.array(Setting).max(10).default([]),
+  /** What the system wants to know besides the app and its secret, such as which customer it is for. */
+  tokenParameters: z.array(Setting).max(10).default([]),
   pkce: z.boolean().default(true),
   evidence: z.array(text(500)).max(20).default([]),
 });
@@ -165,13 +190,17 @@ export type ConnectionInput = z.infer<typeof ConnectionInput>;
 
 /**
  * Brings a stored connection up to date. A private system behind the customer's gateway used to be a path of its own.
- * Whether Agent 365 knows that gateway is found out later.
+ * Whether Agent 365 knows that gateway is found out later. A sign-in used to know only the name of its header.
  */
 export function upgrade<T>(stored: T): T {
-  const old = stored as { path?: string; system?: object };
-  return old.path === 'private'
-    ? ({ ...stored, path: 'gateway', system: { ...old.system, reachable: 'private' } } as T)
-    : stored;
+  const old = stored as { path?: string; system?: object; signIn?: { headerName?: string } };
+  const { headerName, ...signIn } = old.signIn ?? {};
+  const keys: SecretHeader[] = headerName ? [{ name: headerName, format: '{}', asks: ['API key'] }] : [];
+  return {
+    ...stored,
+    ...(old.path === 'private' ? { path: 'gateway', system: { ...old.system, reachable: 'private' } } : {}),
+    ...(old.signIn ? { signIn: { keys, headers: [], tokenParameters: [], ...signIn } } : {}),
+  };
 }
 
 export const Approval = z.object({

@@ -98,7 +98,7 @@ beforeEach(async () => {
       }),
     ),
     publish: vi.fn(async (_: unknown, c: Connection) => `https://gw.example/${c.slug}`),
-    settled: vi.fn(async () => true),
+    settled: vi.fn(async () => 'seen' as const),
     unpublish: vi.fn(async () => undefined),
     call: vi.fn(async () => ({ outcome: 'ok', message: '', code: '', text: '', ms: 5, sent: null, route: null })),
   };

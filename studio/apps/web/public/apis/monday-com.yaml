@@ -1,0 +1,34 @@
+# monday.com has a single address for everything, in the language GraphQL. The same tool reads and changes boards.
+openapi: 3.0.3
+info:
+  title: monday.com
+  version: '2'
+servers:
+  - url: https://api.monday.com
+security:
+  - token: []
+components:
+  securitySchemes:
+    token: { type: apiKey, in: header, name: Authorization, x-asks: [API token] }
+paths:
+  /v2:
+    post:
+      operationId: run_graphql
+      summary: Read or change boards
+      description: >-
+        Runs one GraphQL request. To list boards, use { boards (limit: 25) { id name } }. To see the items of a
+        board, use { boards (ids: 123) { columns { id title type } items_page (limit: 50) { items { id name
+        column_values { id text } } } } }. To find items, use { items_page_by_column_values (board_id: 123, limit:
+        25, columns: [{column_id: "status", column_values: ["Stuck"]}]) { items { id name } } }. To add an item, use
+        mutation { create_item (board_id: 123, item_name: "Call Contoso") { id } }. To write an update, use mutation
+        { create_update (item_id: 456, body: "Done.") { id } }. Repeat every mutation to the person before you run
+        it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties: { query: { type: string, description: The GraphQL request. } }
+      responses: { '200': { description: What was asked for. } }

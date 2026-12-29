@@ -1,0 +1,39 @@
+openapi: 3.0.3
+info:
+  title: DHL
+  version: '1'
+servers:
+  - url: https://api-eu.dhl.com
+security:
+  - key: []
+components:
+  securitySchemes:
+    key: { type: apiKey, in: header, name: DHL-API-Key }
+paths:
+  /track/shipments:
+    get:
+      operationId: track_shipment
+      summary: Track a shipment
+      description: >-
+        Returns where a shipment is, what happened to it so far and when it should arrive. It works for most
+        services of DHL.
+      parameters:
+        - name: trackingNumber
+          in: query
+          required: true
+          description: Tracking number of the shipment.
+          schema: { type: string }
+        - name: service
+          in: query
+          description: >-
+            Service, if you know it. Example: express, parcel-de, parcel-uk, ecommerce, freight, dgf, post-de
+          schema: { type: string }
+        - name: recipientPostalCode
+          in: query
+          description: Postal code of the recipient. It makes some answers more detailed.
+          schema: { type: string }
+        - name: language
+          in: query
+          description: 'Two-letter language of the answer. Example: en'
+          schema: { type: string }
+      responses: { '200': { description: The shipment and its events. } }

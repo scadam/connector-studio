@@ -1,4 +1,4 @@
-import { type AzureGateway, azureGateway, type Connection } from './model.ts';
+import { type AzureGateway, azureGateway, type Connection, type SecretHeader, type SignIn } from './model.ts';
 import { callable, publishedName } from './tools.ts';
 
 export const AI_GATEWAY_API = '2026-11-01';
@@ -61,11 +61,50 @@ export function toolServerUrl(
     : `https://${gateway.hostname}/default/toolservers/${name}/mcp`;
 }
 
+/** Where the key of a system goes that nobody described. Most want it this way. */
+export const PLAIN_KEY: SecretHeader = { name: 'Authorization', format: 'Bearer {}', asks: ['API key'] };
+
+const keysOf = ({ keys }: Pick<SignIn, 'keys'>) => (keys.length ? keys : [PLAIN_KEY]);
+
+/** What somebody has to enter when this connection is published, in the supplier's words. */
+export const asksOf = (signIn: Pick<SignIn, 'kind' | 'keys'>): string[] =>
+  signIn.kind === 'api-key'
+    ? keysOf(signIn).flatMap((k) => k.asks)
+    : signIn.kind === 'oauth' || signIn.kind === 'oauth-dynamic'
+      ? ['Client secret']
+      : [];
+
+/** The headers that carry what somebody entered. Each answer is on a line of its own. */
+export function secretHeaders(signIn: Pick<SignIn, 'keys'>, secret: string): { name: string; value: string }[] {
+  const answers = secret.split('\n');
+  return keysOf(signIn).map(({ name, format }) => {
+    const lead = format.split('{}')[0]!.trim().toLowerCase();
+    const value = format.replace(/\{\}/g, () => {
+      const answer = answers.shift()?.trim() ?? '';
+      // People often copy the word in front of a key as well.
+      return lead && answer.toLowerCase().startsWith(`${lead} `) ? answer.slice(lead.length).trim() : answer;
+    });
+    return { name, value: value.replace(/^(Basic )(.+)$/, (_, word: string, pair: string) => word + base64(pair)) };
+  });
+}
+
+const base64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+
+/**
+ * What every request to a system says besides the call itself. Azure's gateways don't name themselves to a REST API, and
+ * a few APIs turn such callers away: GitHub, the SEC and the U.S. Treasury.
+ */
+export const headersFor = ({ system, signIn }: Pick<Publishable, 'system' | 'signIn'>) =>
+  system.kind === 'mcp' || signIn.headers.some((h) => /^user-agent$/i.test(h.name))
+    ? signIn.headers
+    : [{ name: 'User-Agent', value: 'Connector-Studio/1.0' }, ...signIn.headers];
+
 function authentication(c: Publishable, { exchange, secret }: PublishOptions): Record<string, unknown> | undefined {
   const { signIn } = c;
+  const headers = headersFor(c);
   switch (signIn.kind) {
     case 'none':
-      return undefined;
+      return headers.length ? { headers } : undefined;
     case 'entra': {
       if (!exchange)
         throw new NotReadyError('Setup has not created the app that passes identities through the gateway.');
@@ -86,12 +125,13 @@ function authentication(c: Publishable, { exchange, secret }: PublishOptions): R
       };
     }
     case 'api-key':
-      if (!secret) throw new NotReadyError("Enter the system's API key. It goes straight to the gateway.");
-      return { headers: [{ name: signIn.headerName || 'Authorization', value: secret }] };
+      if (!secret)
+        throw new NotReadyError(`Enter the ${asksOf(signIn).join(' and the ')}. It goes straight to the gateway.`);
+      return { headers: [...secretHeaders(signIn, secret), ...headers] };
     case 'oauth':
     case 'oauth-dynamic':
-      if (!signIn.clientId || !secret || !signIn.tokenEndpoint) {
-        throw new NotReadyError("Enter the service account's client ID, secret and token address.");
+      if (!signIn.clientId || !secret || !signIn.tokenEndpoint || !signIn.scopes.length) {
+        throw new NotReadyError("Enter the app's client ID, secret, token address and permission.");
       }
       return {
         oauth2: {
@@ -99,7 +139,8 @@ function authentication(c: Publishable, { exchange, secret }: PublishOptions): R
           clientId: signIn.clientId,
           clientSecret: secret,
           tokenEndpoint: { url: signIn.tokenEndpoint },
-          ...(signIn.scopes.length ? { scopes: signIn.scopes } : {}),
+          scopes: signIn.scopes,
+          ...(signIn.tokenParameters.length ? { tokenParameters: signIn.tokenParameters } : {}),
         },
       };
     default:
@@ -119,8 +160,7 @@ export function compileToolServer(c: Publishable, options: PublishOptions) {
   let source: Record<string, unknown>;
   if (c.system.kind === 'openapi') {
     if (!options.spec) throw new NotReadyError('The API description is missing. Upload it again.');
-    const contentBase64 = btoa(String.fromCharCode(...new TextEncoder().encode(options.spec)));
-    source = { kind: 'openApi', openApi: { specSource: { type: 'inline', contentBase64 } } };
+    source = { kind: 'openApi', openApi: { specSource: { type: 'inline', contentBase64: base64(options.spec) } } };
   } else {
     source = { kind: 'mcp', mcp: { endpoint: { url: c.system.url }, transport: 'streamableHttp' } };
   }
@@ -196,6 +236,32 @@ export const readRefusal = (text: string): Denial | null =>
  */
 export const RESTING =
   'Your gateway stopped calling this system for about a minute, because several calls to it had failed.';
+
+/** What people should know when nobody saw a change arrive at every instance of the gateway. */
+export const SPREADING = 'It can take another minute to reach every call.';
+
+/** What people press to enter a key or a secret again. */
+export const RENEW = 'Renew its sign-in';
+
+/** What an AI Gateway answers when it gets no token for a system. It blames its own settings, whatever the reason. */
+export const NO_TOKEN =
+  "Your gateway couldn't sign in to this system. Check the client ID and the token address, or enter the secret again.";
+export const lacksToken = (status: number, text: string) => status === 500 && /configuration is invalid/i.test(text);
+
+/** Why the system behind a gateway turned a call down. The gateway passes on only the number of its answer. */
+export function readRejection(text: string): string {
+  const status = Number(/\(HTTP (\d{3})\)/.exec(text)?.[1] ?? 0);
+  if (!status) return '';
+  const why: Record<number, string> = {
+    400: "The system didn't accept the inputs",
+    401: `The system refused the sign-in. Enter it again under “${RENEW}”`,
+    403: 'The system refused. Enter the sign-in again, or check what that account may do',
+    404: 'The system found nothing under these inputs',
+    422: "The system didn't accept the inputs",
+    429: 'The system got too many calls and asks to wait',
+  };
+  return `${why[status] ?? 'The system reported a problem'} (HTTP ${status}).`;
+}
 
 /** Why a call was stopped: a few words for lists, and a sentence for the call itself. */
 export const STOPPED = {

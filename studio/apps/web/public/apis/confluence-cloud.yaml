@@ -1,0 +1,112 @@
+openapi: 3.0.3
+info:
+  title: Confluence Cloud
+  version: '2'
+servers:
+  - url: https://{site}.atlassian.net/wiki
+security:
+  - account: []
+components:
+  securitySchemes:
+    account: { type: http, scheme: basic, x-asks: [Atlassian email address, API token] }
+paths:
+  /rest/api/search:
+    get:
+      operationId: search_pages
+      summary: Search Confluence
+      description: Finds pages, blog posts and comments. The condition is in Confluence's own language, CQL.
+      parameters:
+        - name: cql
+          in: query
+          required: true
+          description: >-
+            Condition. Examples: type = page and text ~ "travel policy" or type = page and space = "HR" and
+            lastModified > now("-7d")
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: What was found. } }
+  /api/v2/pages/{id}:
+    get:
+      operationId: get_page
+      summary: Get a page
+      description: Returns the title and the text of a page.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID of the page. It is a number.
+          schema: { type: string }
+        - name: body-format
+          in: query
+          required: true
+          description: Always view. Without it, the text is missing.
+          schema: { type: string, enum: [view] }
+      responses: { '200': { description: The page. } }
+  /api/v2/spaces:
+    get:
+      operationId: list_spaces
+      summary: List spaces
+      description: Returns the spaces with their IDs and keys. You need the ID of a space to create a page in it.
+      parameters:
+        - name: keys
+          in: query
+          description: 'Only the spaces with these keys, separated with commas. Example: HR,IT'
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many spaces to return, up to 250.'
+          schema: { type: integer }
+      responses: { '200': { description: Spaces. } }
+  /api/v2/pages:
+    post:
+      operationId: create_page
+      summary: Create a page
+      description: Creates a page in a space. Look up the ID of the space first.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [spaceId, title, body]
+              properties:
+                spaceId: { type: string, description: ID of the space. It is a number. }
+                parentId: { type: string, description: ID of the page above it. }
+                title: { type: string, description: Title of the page. }
+                body:
+                  type: object
+                  required: [representation, value]
+                  description: The text.
+                  properties:
+                    representation: { type: string, enum: [storage] }
+                    value:
+                      type: string
+                      description: 'The text as simple HTML. Example: <p>Hello</p>'
+      responses: { '200': { description: The new page. } }
+  /api/v2/footer-comments:
+    post:
+      operationId: comment_on_page
+      summary: Comment on a page
+      description: Adds a comment below a page.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pageId, body]
+              properties:
+                pageId: { type: string, description: ID of the page. It is a number. }
+                body:
+                  type: object
+                  required: [representation, value]
+                  description: The comment.
+                  properties:
+                    representation: { type: string, enum: [storage] }
+                    value:
+                      type: string
+                      description: 'The comment as simple HTML. Example: <p>Hello</p>'
+      responses: { '201': { description: The comment. } }

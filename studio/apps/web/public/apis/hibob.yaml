@@ -1,0 +1,158 @@
+openapi: 3.0.3
+info:
+  title: HiBob
+  version: '1'
+servers:
+  - url: https://api.hibob.com/v1
+security:
+  - account: []
+components:
+  securitySchemes:
+    account:
+      type: http
+      scheme: basic
+      x-asks: [ID of the service user, Token of the service user]
+paths:
+  /people/search:
+    post:
+      operationId: find_people
+      summary: Find people
+      description: >-
+        Returns people who work there now, with the fields that you ask for. Without a filter, it returns everybody
+        that the service user may see.
+      x-reads: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fields]
+              properties:
+                fields:
+                  type: array
+                  description: >-
+                    Fields to return. Always ask for root.id. Others are root.fullName, root.email, work.title,
+                    work.department, work.site, work.reportsTo and work.startDate. Unknown ones are left out.
+                  items: { type: string }
+                filters:
+                  type: array
+                  description: 'Only one filter is allowed, on root.id or root.email.'
+                  items:
+                    type: object
+                    properties:
+                      fieldPath: { type: string, enum: [root.id, root.email] }
+                      operator: { type: string, enum: [equals] }
+                      values: { type: array, items: { type: string } }
+                humanReadable:
+                  type: string
+                  enum: [REPLACE, APPEND]
+                  description: REPLACE returns names instead of IDs.
+                showInactive: { type: boolean, description: True to include people who have left. }
+      responses: { '200': { description: Employees. } }
+  /timeoff/whosout:
+    get:
+      operationId: see_who_is_out
+      summary: See who is out
+      description: Returns who is off in a range of days.
+      parameters:
+        - name: from
+          in: query
+          required: true
+          description: 'First day. Example: 2027-01-04'
+          schema: { type: string }
+        - name: to
+          in: query
+          required: true
+          description: 'Last day. Example: 2027-01-08'
+          schema: { type: string }
+        - name: includePending
+          in: query
+          description: Write true to include requests that nobody has approved yet.
+          schema: { type: string }
+      responses: { '200': { description: People and their days off. } }
+  /timeoff/employees/{id}/balance:
+    get:
+      operationId: get_time_off_balance
+      summary: Get somebody's time off balance
+      description: Returns how much time off somebody has left on a day.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID of the employee.
+          schema: { type: string }
+        - name: policyType
+          in: query
+          required: true
+          description: 'Kind of time off, as your company calls it. Example: Holiday'
+          schema: { type: string }
+        - name: date
+          in: query
+          required: true
+          description: 'The day for which to calculate. Example: 2027-12-31'
+          schema: { type: string }
+      responses: { '200': { description: The balance. } }
+  /timeoff/employees/{id}/requests:
+    post:
+      operationId: request_time_off
+      summary: Request time off
+      description: Enters a request for time off. Repeat the dates to the person before you enter it.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID of the employee.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requestRangeType, policyType, startDate, startDatePortion, endDate, endDatePortion]
+              properties:
+                requestRangeType: { type: string, enum: [days] }
+                policyType:
+                  type: string
+                  description: 'Kind of time off, as your company calls it. Example: Holiday'
+                startDate: { type: string, description: 'First day. Example: 2027-02-15' }
+                startDatePortion:
+                  type: string
+                  enum: [all_day, afternoon]
+                  description: How much of the first day.
+                endDate: { type: string, description: 'Last day. Example: 2027-02-19' }
+                endDatePortion:
+                  type: string
+                  enum: [all_day, morning]
+                  description: How much of the last day.
+                description: { type: string, description: A few words about it. }
+      responses: { '200': { description: The request. } }
+  /tasks/people/{id}:
+    get:
+      operationId: list_tasks
+      summary: List somebody's tasks
+      description: 'Returns the tasks of an employee, such as those of the first weeks at work.'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID of the employee.
+          schema: { type: string }
+        - name: task_status
+          in: query
+          description: Only tasks in this state.
+          schema: { type: string, enum: [open, closed] }
+      responses: { '200': { description: Tasks. } }
+  /tasks/{taskId}/complete:
+    post:
+      operationId: complete_task
+      summary: Complete a task
+      description: Marks a task as done.
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          description: ID of the task.
+          schema: { type: string }
+      responses: { '200': { description: Done. } }

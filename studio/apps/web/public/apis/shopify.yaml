@@ -1,0 +1,122 @@
+openapi: 3.0.3
+info:
+  title: Shopify
+  version: '2026-10'
+servers:
+  - url: https://{shop}.myshopify.com/admin/api/2026-10
+security:
+  - token: []
+components:
+  securitySchemes:
+    token:
+      type: apiKey
+      in: header
+      name: X-Shopify-Access-Token
+      x-asks: [Admin API access token]
+paths:
+  /orders.json:
+    get:
+      operationId: find_orders
+      summary: Find orders
+      description: Returns orders with what was bought and whether it is paid and shipped.
+      parameters:
+        - name: status
+          in: query
+          required: true
+          description: Write any for orders in every state. Older orders than 60 days need an extra permission.
+          schema: { type: string, enum: [any, open, closed, cancelled] }
+        - name: name
+          in: query
+          description: 'Number of one order. Example: #1001'
+          schema: { type: string }
+        - name: created_at_min
+          in: query
+          description: 'Only orders since then. Example: 2027-01-01T00:00:00Z'
+          schema: { type: string }
+        - name: fields
+          in: query
+          description: 'Fields to return. Example:
+            id,name,created_at,total_price,financial_status,fulfillment_status,line_items'
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 250.'
+          schema: { type: integer }
+      responses: { '200': { description: Orders. } }
+  /orders/{order_id}.json:
+    get:
+      operationId: get_order
+      summary: Get an order
+      description: 'Returns one order with its customer, address and shipments.'
+      parameters:
+        - name: order_id
+          in: path
+          required: true
+          description: ID of the order. That is not its number.
+          schema: { type: string }
+      responses: { '200': { description: The order. } }
+    put:
+      operationId: note_on_order
+      summary: Write a note on an order
+      description: Sets the note or the tags of an order. Only your own team sees them. What was there before is replaced.
+      parameters:
+        - name: order_id
+          in: path
+          required: true
+          description: ID of the order. That is not its number.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [order]
+              properties:
+                order:
+                  type: object
+                  properties:
+                    note: { type: string }
+                    tags:
+                      type: string
+                      description: 'Separated with commas. Example: gift, urgent'
+      responses: { '200': { description: The changed order. } }
+  /customers/search.json:
+    get:
+      operationId: find_customers
+      summary: Find customers
+      description: Finds customers by name, email address or place.
+      parameters:
+        - name: query
+          in: query
+          required: true
+          description: 'Example: email:megan@contoso.com or Megan or country:Canada'
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 250.'
+          schema: { type: integer }
+      responses: { '200': { description: Customers. } }
+  /products.json:
+    get:
+      operationId: find_products
+      summary: Find products
+      description: Returns products with their prices and how many are in stock.
+      parameters:
+        - name: title
+          in: query
+          description: Exact name of the product.
+          schema: { type: string }
+        - name: vendor
+          in: query
+          description: Only of this maker.
+          schema: { type: string }
+        - name: fields
+          in: query
+          description: 'Fields to return. Example: id,title,status,variants'
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 250.'
+          schema: { type: integer }
+      responses: { '200': { description: Products. } }

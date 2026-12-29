@@ -1,0 +1,93 @@
+openapi: 3.0.3
+info:
+  title: UKG Pro
+  version: '1'
+servers:
+  - url: https://{hostname}/personnel/v1
+security:
+  - account: []
+    customer: []
+components:
+  securitySchemes:
+    account: { type: http, scheme: basic, x-asks: [Name of the service account, Password] }
+    customer: { type: apiKey, in: header, name: US-Customer-Api-Key, x-asks: [Customer API key] }
+paths:
+  /person-details:
+    get:
+      operationId: find_people
+      summary: Find people
+      description: 'Returns employees with their names, addresses and contact details.'
+      parameters:
+        - name: lastName
+          in: query
+          description: Last name.
+          schema: { type: string }
+        - name: emailAddress
+          in: query
+          description: Exact email address.
+          schema: { type: string }
+        - name: employeeId
+          in: query
+          description: ID of one employee.
+          schema: { type: string }
+        - name: page
+          in: query
+          description: 'Which page to return, starting with 1.'
+          schema: { type: integer }
+        - name: per_Page
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: People. } }
+  /employment-details:
+    get:
+      operationId: find_employments
+      summary: Find employments
+      description: 'Returns the job, the location, the manager and the dates of employees.'
+      parameters:
+        - name: employeeId
+          in: query
+          description: ID of one employee.
+          schema: { type: string }
+        - name: supervisorID
+          in: query
+          description: Only the people who report to this employee.
+          schema: { type: string }
+        - name: jobTitle
+          in: query
+          description: Job title.
+          schema: { type: string }
+        - name: employeeStatusCode
+          in: query
+          description: 'A active, L on leave, T has left.'
+          schema: { type: string }
+        - name: page
+          in: query
+          description: 'Which page to return, starting with 1.'
+          schema: { type: integer }
+        - name: per_Page
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: Employments. } }
+  /employee-changes:
+    get:
+      operationId: list_changes
+      summary: List recent changes
+      description: 'Returns employees whose data changed in a span of time, such as new hires and people who left.'
+      parameters:
+        - name: startDate
+          in: query
+          required: true
+          description: 'Start. Example: 2027-01-01'
+          schema: { type: string }
+        - name: endDate
+          in: query
+          required: true
+          description: 'End. Example: 2027-01-31'
+          schema: { type: string }
+        - name: per_page
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: Employees. } }

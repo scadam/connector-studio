@@ -1,0 +1,119 @@
+# These tools only read. Before a change, SAP hands out a token that has to come back with it, which a gateway can't do.
+openapi: 3.0.3
+info:
+  title: SAP S/4HANA Cloud
+  version: '1'
+servers:
+  - url: https://{host}/sap/opu/odata/sap
+security:
+  - account: []
+components:
+  securitySchemes:
+    account: { type: http, scheme: basic, x-asks: [Name of the communication user, Password] }
+paths:
+  /API_BUSINESS_PARTNER/A_BusinessPartner:
+    get:
+      operationId: find_business_partners
+      summary: Find customers and suppliers
+      description: Returns business partners, which are both customers and suppliers in SAP.
+      parameters:
+        - name: $filter
+          in: query
+          description: "Condition. Example: substringof('Contoso',BusinessPartnerFullName)"
+          schema: { type: string }
+        - name: $select
+          in: query
+          required: true
+          description: 'Fields to return, because there are more than 80. Example:
+            BusinessPartner,BusinessPartnerFullName,Customer,Supplier,CreationDate'
+          schema: { type: string }
+        - name: $top
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: Business partners. } }
+  /API_PURCHASEORDER_PROCESS_SRV/A_PurchaseOrder:
+    get:
+      operationId: find_purchase_orders
+      summary: Find purchase orders
+      description: Returns orders to suppliers.
+      parameters:
+        - name: $filter
+          in: query
+          description: "Condition. Example: Supplier eq '17300001' and PurchaseOrderDate ge datetime'2027-01-01T00:00:00'"
+          schema: { type: string }
+        - name: $select
+          in: query
+          required: true
+          description: 'Fields to return. Example:
+            PurchaseOrder,Supplier,PurchaseOrderDate,DocumentCurrency,CreatedByUser,PurchasingProcessingStatus'
+          schema: { type: string }
+        - name: $top
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: Purchase orders. } }
+  /API_SUPPLIERINVOICE_PROCESS_SRV/A_SupplierInvoice:
+    get:
+      operationId: find_supplier_invoices
+      summary: Find invoices of suppliers
+      description: Returns invoices of suppliers and whether a payment is blocked.
+      parameters:
+        - name: $filter
+          in: query
+          description: "Condition. Example: InvoicingParty eq '17300001' and FiscalYear eq '2026'"
+          schema: { type: string }
+        - name: $select
+          in: query
+          required: true
+          description: 'Fields to return. Example:
+            SupplierInvoice,FiscalYear,InvoicingParty,DocumentDate,InvoiceGrossAmount,DocumentCurrency,PaymentBlockingReason'
+          schema: { type: string }
+        - name: $top
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: Invoices. } }
+  /API_SALES_ORDER_SRV/A_SalesOrder:
+    get:
+      operationId: find_sales_orders
+      summary: Find sales orders
+      description: Returns orders of customers and how far they are.
+      parameters:
+        - name: $filter
+          in: query
+          description: "Condition. Example: SoldToParty eq '17100001' and OverallSDProcessStatus ne 'C'"
+          schema: { type: string }
+        - name: $select
+          in: query
+          required: true
+          description: 'Fields to return. Example:
+            SalesOrder,SoldToParty,SalesOrderDate,TotalNetAmount,TransactionCurrency,RequestedDeliveryDate,OverallSDProcessStatus'
+          schema: { type: string }
+        - name: $top
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: Sales orders. } }
+  /API_MATERIAL_STOCK_SRV/A_MatlStkInAcctMod:
+    get:
+      operationId: find_stock
+      summary: Find stock
+      description: Returns how much of a material is in stock in each plant and storage location.
+      parameters:
+        - name: $filter
+          in: query
+          required: true
+          description: "Condition. Example: Material eq 'TG11' and Plant eq '1710'"
+          schema: { type: string }
+        - name: $select
+          in: query
+          required: true
+          description: 'Fields to return. Example:
+            Material,Plant,StorageLocation,MatlWrhsStkQtyInMatlBaseUnit,MaterialBaseUnit,InventoryStockType'
+          schema: { type: string }
+        - name: $top
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: Stock. } }

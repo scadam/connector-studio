@@ -25,5 +25,6 @@ export * from './route.ts';
 export * from './skill.ts';
 export * from './summary.ts';
 export * from './tools.ts';
+export * from './visit.ts';
 export * from './words.ts';
 export * from './workspaces.ts';

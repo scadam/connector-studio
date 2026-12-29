@@ -1,0 +1,132 @@
+openapi: 3.0.3
+info:
+  title: U.S. Treasury Fiscal Data
+  version: '1'
+servers:
+  - url: https://api.fiscaldata.treasury.gov/services/api/fiscal_service
+paths:
+  /v2/accounting/od/debt_to_penny:
+    get:
+      operationId: get_national_debt
+      summary: Get the national debt
+      description: >-
+        Returns the total public debt of the United States for each working day, to the cent. Use it for how high
+        the debt is, or how it changed between two dates.
+      parameters:
+        - name: filter
+          in: query
+          description: >-
+            Limits the days. Write field:operator:value and separate several with commas. Example:
+            record_date:gte:2026-01-01,record_date:lte:2026-03-31
+          schema: { type: string }
+        - name: sort
+          in: query
+          required: true
+          description: 'Field to sort by, with a minus sign for the newest first. Example: -record_date'
+          schema: { type: string }
+        - name: page[size]
+          in: query
+          required: true
+          description: 'How many days to return. Example: 1 for the latest figure'
+          schema: { type: integer }
+      responses: { '200': { description: Debt per day. } }
+  /v2/accounting/od/debt_outstanding:
+    get:
+      operationId: get_debt_by_year
+      summary: Get the debt at the end of each year
+      description: Returns the national debt at the end of every fiscal year since 1790. Use it for long trends.
+      parameters:
+        - name: filter
+          in: query
+          description: 'Limits the years. Example: record_fiscal_year:gte:2000'
+          schema: { type: string }
+        - name: sort
+          in: query
+          required: true
+          description: 'Field to sort by, with a minus sign for the newest first. Example: -record_date'
+          schema: { type: string }
+        - name: page[size]
+          in: query
+          required: true
+          description: 'How many years to return. Example: 10'
+          schema: { type: integer }
+      responses: { '200': { description: Debt per fiscal year. } }
+  /v1/accounting/od/rates_of_exchange:
+    get:
+      operationId: get_exchange_rates
+      summary: Get exchange rates
+      description: >-
+        Returns the official rates that the U.S. government uses to convert foreign currencies to dollars, per
+        quarter. The rate is the number of foreign units for one dollar. They are meant for reports, not for
+        trading.
+      parameters:
+        - name: filter
+          in: query
+          description: >-
+            Limits the rates. Separate several with commas. Example: country:eq:Canada,record_date:gte:2026-01-01.
+            For several countries, write country:in:(Canada,Mexico)
+          schema: { type: string }
+        - name: sort
+          in: query
+          required: true
+          description: 'Field to sort by, with a minus sign for the newest first. Example: -record_date'
+          schema: { type: string }
+        - name: page[size]
+          in: query
+          required: true
+          description: 'How many rates to return. Example: 10'
+          schema: { type: integer }
+      responses: { '200': { description: Rates per currency and quarter. } }
+  /v2/accounting/od/avg_interest_rates:
+    get:
+      operationId: get_interest_rates
+      summary: Get the interest that the Treasury pays
+      description: >-
+        Returns the average interest rate on Treasury bills, notes, bonds and other government debt, per month. Use
+        it for what the government pays for its debt.
+      parameters:
+        - name: filter
+          in: query
+          description: 'Limits the rates. Example: security_desc:eq:Treasury Notes,record_date:gte:2026-01-01'
+          schema: { type: string }
+        - name: sort
+          in: query
+          required: true
+          description: 'Field to sort by, with a minus sign for the newest first. Example: -record_date'
+          schema: { type: string }
+        - name: page[size]
+          in: query
+          required: true
+          description: 'How many rates to return. Example: 17 for the latest month'
+          schema: { type: integer }
+      responses: { '200': { description: Average rates per kind of security and month. } }
+  /v1/accounting/od/auctions_query:
+    get:
+      operationId: find_treasury_auctions
+      summary: Find Treasury auctions
+      description: >-
+        Returns auctions of Treasury bills, notes and bonds, with their dates, terms, amounts and yields. Use it for
+        what was sold or will be sold soon.
+      parameters:
+        - name: filter
+          in: query
+          description: 'Limits the auctions. Example: security_type:eq:Note,auction_date:gte:2026-01-01'
+          schema: { type: string }
+        - name: sort
+          in: query
+          required: true
+          description: 'Field to sort by, with a minus sign for the newest first. Example: -auction_date'
+          schema: { type: string }
+        - name: fields
+          in: query
+          description: >-
+            Which fields to return, separated with commas. Each auction has more than 100, so name the ones you
+            need. Example: security_type,security_term,auction_date,offering_amt,high_yield,bid_to_cover_ratio
+          required: true
+          schema: { type: string }
+        - name: page[size]
+          in: query
+          required: true
+          description: 'How many auctions to return. Example: 10'
+          schema: { type: integer }
+      responses: { '200': { description: Auctions. } }

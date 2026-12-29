@@ -1,0 +1,133 @@
+openapi: 3.0.3
+info:
+  title: Adobe Acrobat Sign
+  version: '6'
+servers:
+  - url: https://{apiHost}/api/rest/v6
+security:
+  - key: []
+components:
+  securitySchemes:
+    key: { type: http, scheme: bearer, x-asks: [Integration key] }
+paths:
+  /agreements:
+    get:
+      operationId: list_agreements
+      summary: List agreements
+      description: >-
+        Returns the agreements of the account that the key belongs to, the newest first, with their names, dates and
+        states. OUT_FOR_SIGNATURE means that somebody still has to sign, SIGNED that everybody has.
+      parameters:
+        - name: pageSize
+          in: query
+          description: How many agreements to return, up to 100.
+          schema: { type: integer }
+        - name: cursor
+          in: query
+          description: Continues a list. Use the nextCursor of the answer before.
+          schema: { type: string }
+      responses: { '200': { description: Agreements. } }
+    post:
+      operationId: send_for_signature
+      summary: Send a document for signature
+      description: >-
+        Sends a document from the library to one or more people, who then sign it. Find the document with "List
+        library documents" first. This sends an email to every signer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, fileInfos, participantSetsInfo, signatureType, state]
+              properties:
+                name: { type: string, description: Name of the agreement. The signers see it. }
+                message: { type: string, description: A few words to the signers. }
+                fileInfos:
+                  type: array
+                  description: The document to sign.
+                  items:
+                    type: object
+                    required: [libraryDocumentId]
+                    properties:
+                      libraryDocumentId: { type: string, description: ID of the document in the library. }
+                participantSetsInfo:
+                  type: array
+                  description: Who signs, and in which order.
+                  items:
+                    type: object
+                    required: [order, role, memberInfos]
+                    properties:
+                      order: { type: integer, description: 'Place in the order, starting with 1.' }
+                      role: { type: string, enum: [SIGNER, APPROVER, CERTIFIED_RECIPIENT] }
+                      memberInfos:
+                        type: array
+                        items: { type: object, required: [email], properties: { email: { type: string } } }
+                signatureType: { type: string, enum: [ESIGN] }
+                state: { type: string, enum: [IN_PROCESS], description: Sends it right away. }
+      responses: { '201': { description: The new agreement. } }
+  /agreements/{agreementId}:
+    get:
+      operationId: get_agreement
+      summary: Get an agreement
+      description: 'Returns the state of one agreement, with its people, its dates and its message.'
+      parameters:
+        - name: agreementId
+          in: path
+          required: true
+          description: ID of the agreement.
+          schema: { type: string }
+      responses: { '200': { description: The agreement. } }
+  /agreements/{agreementId}/members:
+    get:
+      operationId: get_signers
+      summary: See who has signed
+      description: 'Returns everybody who has to sign an agreement, and who has done so. Use it before you send a reminder.'
+      parameters:
+        - name: agreementId
+          in: path
+          required: true
+          description: ID of the agreement.
+          schema: { type: string }
+      responses: { '200': { description: People and their states. } }
+  /agreements/{agreementId}/reminders:
+    post:
+      operationId: remind_signers
+      summary: Remind the signers
+      description: Sends an email to people who still have to sign. Find their IDs with "See who has signed" first.
+      parameters:
+        - name: agreementId
+          in: path
+          required: true
+          description: ID of the agreement.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [recipientParticipantIds, status]
+              properties:
+                recipientParticipantIds:
+                  type: array
+                  description: IDs of the people to remind.
+                  items: { type: string }
+                status: { type: string, enum: [ACTIVE] }
+                note: { type: string, description: A few words to them. }
+      responses: { '201': { description: The reminder. } }
+  /libraryDocuments:
+    get:
+      operationId: list_library_documents
+      summary: List library documents
+      description: Returns the documents in the library that can be sent for signature.
+      parameters:
+        - name: pageSize
+          in: query
+          description: How many documents to return, up to 100.
+          schema: { type: integer }
+        - name: cursor
+          in: query
+          description: Continues a list. Use the nextCursor of the answer before.
+          schema: { type: string }
+      responses: { '200': { description: Documents. } }

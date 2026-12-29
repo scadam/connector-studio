@@ -1,9 +1,19 @@
 import { ACCESS_LABEL, type Tool } from '@studio/core';
 
-export const inputsOf = (tool: Tool) =>
-  Object.entries(
-    (tool.inputSchema.properties ?? {}) as Record<string, { type?: string; description?: string; enum?: unknown[] }>,
-  );
+export interface Input {
+  type?: string;
+  description?: string;
+  enum?: unknown[];
+}
+
+/** What a tool can't do without. */
+export const neededBy = (tool: Tool) => (tool.inputSchema.required ?? []) as string[];
+
+/** What a tool asks for. What it can't do without comes first. */
+export const inputsOf = (tool: Tool) => {
+  const last = ([name]: [string, Input]) => (neededBy(tool).includes(name) ? 0 : 1);
+  return Object.entries((tool.inputSchema.properties ?? {}) as Record<string, Input>).sort((a, b) => last(a) - last(b));
+};
 
 /** Marks the words that one text has and the other doesn't, so a small change can't hide in a long sentence. */
 function Marked({ text, against }: { text: string; against: string }) {

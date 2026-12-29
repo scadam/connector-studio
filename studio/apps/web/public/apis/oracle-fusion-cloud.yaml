@@ -1,0 +1,98 @@
+# "onlyData=true" leaves out the links that would make up most of each answer.
+openapi: 3.0.3
+info:
+  title: Oracle Fusion Cloud
+  version: '11.13.18.05'
+servers:
+  - url: https://{host}/fscmRestApi/resources/11.13.18.05
+x-headers:
+  # Since this version, conditions are joined with "and", and % stands for any text.
+  REST-Framework-Version: '2'
+security:
+  - account: []
+components:
+  securitySchemes:
+    account: { type: http, scheme: basic }
+paths:
+  /purchaseOrders?onlyData=true:
+    get:
+      operationId: find_purchase_orders
+      summary: Find purchase orders
+      description: 'Returns purchase orders with their supplier, state and amount.'
+      parameters:
+        - name: q
+          in: query
+          description: "Condition. Example: Supplier = 'Contoso' and Status = 'Open'"
+          schema: { type: string }
+        - name: fields
+          in: query
+          required: true
+          description: 'Fields to return. Example: POHeaderId,OrderNumber,Status,Supplier,Total,CurrencyCode,CreationDate'
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 500.'
+          schema: { type: integer }
+      responses: { '200': { description: Purchase orders. } }
+  /invoices?onlyData=true:
+    get:
+      operationId: find_invoices
+      summary: Find invoices of suppliers
+      description: Returns invoices of suppliers and whether they are paid.
+      parameters:
+        - name: q
+          in: query
+          description: "Condition. Example: Supplier = 'Contoso' and PaidStatus = 'Unpaid'"
+          schema: { type: string }
+        - name: fields
+          in: query
+          required: true
+          description: 'Fields to return. Example:
+            InvoiceId,InvoiceNumber,Supplier,InvoiceAmount,InvoiceCurrency,InvoiceDate,PaidStatus'
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 500.'
+          schema: { type: integer }
+      responses: { '200': { description: Invoices. } }
+  /suppliers?onlyData=true:
+    get:
+      operationId: find_suppliers
+      summary: Find suppliers
+      description: Returns suppliers with their numbers and states.
+      parameters:
+        - name: q
+          in: query
+          description: "Condition. Example: Supplier like 'Contoso%'"
+          schema: { type: string }
+        - name: fields
+          in: query
+          required: true
+          description: 'Fields to return. Example: SupplierId,Supplier,SupplierNumber,Status,BusinessRelationship'
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 500.'
+          schema: { type: integer }
+      responses: { '200': { description: Suppliers. } }
+  /purchaseRequisitions?onlyData=true:
+    get:
+      operationId: find_requisitions
+      summary: Find requisitions
+      description: Returns what people asked to buy and whether it is approved.
+      parameters:
+        - name: q
+          in: query
+          description: "Condition. Example: DocumentStatus = 'Pending approval'"
+          schema: { type: string }
+        - name: fields
+          in: query
+          required: true
+          description: 'Fields to return. Example:
+            RequisitionHeaderId,Requisition,Description,DocumentStatus,Preparer,CreationDate'
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 500.'
+          schema: { type: integer }
+      responses: { '200': { description: Requisitions. } }

@@ -1,0 +1,56 @@
+openapi: 3.0.3
+info:
+  title: Nager.Date public holidays
+  version: '4'
+servers:
+  - url: https://nagerholidays.com/api/v4
+paths:
+  /Holidays/{countryCode}/{year}:
+    get:
+      operationId: get_holidays
+      summary: Get public holidays
+      description: >-
+        Returns all public holidays of a country in one year, with their dates, their English names, and the regions
+        where they apply. Use it to plan a meeting or a project across countries.
+      parameters:
+        - name: countryCode
+          in: path
+          required: true
+          description: 'Two-letter country code. Example: DE'
+          schema: { type: string }
+        - name: year
+          in: path
+          required: true
+          description: 'Year. Example: 2027'
+          schema: { type: integer }
+      responses: { '200': { description: Public holidays. } }
+  /Holidays/{countryCode}/Next:
+    get:
+      operationId: get_next_holidays
+      summary: Get the next public holidays
+      description: Returns the public holidays of a country during the next 365 days. Use it for when people there are off next.
+      parameters:
+        - name: countryCode
+          in: path
+          required: true
+          description: 'Two-letter country code. Example: DE'
+          schema: { type: string }
+      responses: { '200': { description: Coming public holidays. } }
+  /Countries/{countryCode}:
+    get:
+      operationId: get_country
+      summary: Get facts about a country
+      description: Returns the full name, the region and the neighbors of a country.
+      parameters:
+        - name: countryCode
+          in: path
+          required: true
+          description: 'Two-letter country code. Example: DE'
+          schema: { type: string }
+      responses: { '200': { description: Facts about the country. } }
+  /Countries/Available:
+    get:
+      operationId: list_countries
+      summary: List the countries
+      description: Lists every country whose holidays are known, with its two-letter code.
+      responses: { '200': { description: Countries and their codes. } }

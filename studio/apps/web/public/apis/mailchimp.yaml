@@ -1,0 +1,103 @@
+openapi: 3.0.3
+info:
+  title: Mailchimp
+  version: '3.0'
+servers:
+  - url: https://{dataCenter}.api.mailchimp.com/3.0
+security:
+  - key: []
+components:
+  securitySchemes:
+    key: { type: http, scheme: basic, x-format: 'Basic key:{}', x-asks: [API key] }
+paths:
+  /lists:
+    get:
+      operationId: list_audiences
+      summary: List audiences
+      description: 'Returns your audiences with their IDs, how many people are in them, and how often they open emails.'
+      parameters:
+        - name: count
+          in: query
+          description: 'How many to return, up to 1000.'
+          schema: { type: integer }
+      responses: { '200': { description: Audiences. } }
+  /search-members:
+    get:
+      operationId: find_subscribers
+      summary: Find subscribers
+      description: Finds people in your audiences by name or email address.
+      parameters:
+        - name: query
+          in: query
+          required: true
+          description: Name or email address.
+          schema: { type: string }
+        - name: list_id
+          in: query
+          description: Only in this audience.
+          schema: { type: string }
+      responses: { '200': { description: Subscribers. } }
+  /campaigns:
+    get:
+      operationId: list_campaigns
+      summary: List campaigns
+      description: 'Returns campaigns with their subject, state and time.'
+      parameters:
+        - name: status
+          in: query
+          description: Only in this state.
+          schema: { type: string, enum: [save, paused, schedule, sending, sent] }
+        - name: sort_field
+          in: query
+          description: Field to sort by.
+          schema: { type: string, enum: [create_time, send_time] }
+        - name: sort_dir
+          in: query
+          description: DESC puts the newest first.
+          schema: { type: string, enum: [ASC, DESC] }
+        - name: count
+          in: query
+          description: 'How many to return, up to 1000.'
+          schema: { type: integer }
+      responses: { '200': { description: Campaigns. } }
+  /reports/{campaign_id}:
+    get:
+      operationId: get_campaign_report
+      summary: Get the report of a campaign
+      description: 'Returns how a campaign did: how many people got it, opened it, clicked or unsubscribed.'
+      parameters:
+        - name: campaign_id
+          in: path
+          required: true
+          description: ID of the campaign.
+          schema: { type: string }
+      responses: { '200': { description: The report. } }
+  /lists/{list_id}/members:
+    post:
+      operationId: add_subscriber
+      summary: Add a subscriber
+      description: >-
+        Adds a person to an audience. Only do this for people who agreed to it. With the state pending, Mailchimp
+        asks them to confirm.
+      parameters:
+        - name: list_id
+          in: path
+          required: true
+          description: ID of the audience.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email_address, status]
+              properties:
+                email_address: { type: string }
+                status: { type: string, enum: [pending, subscribed] }
+                merge_fields:
+                  type: object
+                  properties:
+                    FNAME: { type: string, description: First name. }
+                    LNAME: { type: string, description: Last name. }
+      responses: { '200': { description: The subscriber. } }

@@ -1,0 +1,82 @@
+# The API answers in XML unless its address says otherwise, so "format=json" is part of every path.
+openapi: 3.0.3
+info:
+  title: World Bank Indicators
+  version: '2'
+servers:
+  - url: https://api.worldbank.org/v2
+paths:
+  /country/{country}/indicator/{indicator}?format=json:
+    get:
+      operationId: get_indicator
+      summary: Get an indicator for a country
+      description: >-
+        Returns one figure about a country for each year, such as its population or economic output. Use it to
+        describe a country or to compare several. Common indicators are NY.GDP.MKTP.CD (economic output in dollars),
+        SP.POP.TOTL (population), FP.CPI.TOTL.ZG (inflation), SL.UEM.TOTL.ZS (unemployment) and NY.GDP.PCAP.CD
+        (output per person).
+      parameters:
+        - name: country
+          in: path
+          required: true
+          description:
+            'Two- or three-letter country code. Separate several with a semicolon. Example: DE;FR. Use all for
+            every country.'
+          schema: { type: string }
+        - name: indicator
+          in: path
+          required: true
+          description: 'Code of the indicator. Example: SP.POP.TOTL'
+          schema: { type: string }
+        - name: date
+          in: query
+          description: 'A year or a range of years. Example: 2015:2025'
+          schema: { type: string }
+        - name: mrnev
+          in: query
+          description: Returns only this many of the latest years that have a figure. Use 1 for the latest figure.
+          schema: { type: integer }
+        - name: per_page
+          in: query
+          description: How many figures to return at most. The usual number is 50.
+          schema: { type: integer }
+      responses: { '200': { description: One figure per country and year. } }
+  /country/{country}?format=json:
+    get:
+      operationId: get_country
+      summary: Get facts about a country
+      description: Returns the region, the income level, the capital and the position of one or more countries.
+      parameters:
+        - name: country
+          in: path
+          required: true
+          description: 'Two- or three-letter country code. Separate several with a semicolon. Example: BR;AR'
+          schema: { type: string }
+      responses: { '200': { description: Facts about each country. } }
+  /topic?format=json:
+    get:
+      operationId: list_topics
+      summary: List topics
+      description: Lists the 21 topics that the indicators belong to, with their numbers. Use it before you look for an
+        indicator.
+      responses: { '200': { description: Topics. } }
+  /topic/{topic}/indicator?format=json:
+    get:
+      operationId: list_indicators
+      summary: List the indicators of a topic
+      description: Lists the indicators of one topic with their codes and what they measure. Use it when you don't know a code.
+      parameters:
+        - name: topic
+          in: path
+          required: true
+          description: 'Number of the topic. Example: 4 for education, 8 for health'
+          schema: { type: string }
+        - name: per_page
+          in: query
+          description: How many to return. A topic can have several hundred.
+          schema: { type: integer }
+        - name: page
+          in: query
+          description: Which page of the list to return, starting with 1.
+          schema: { type: integer }
+      responses: { '200': { description: Indicators. } }

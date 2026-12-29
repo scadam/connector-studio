@@ -22,7 +22,9 @@ const blankSignIn = (kind: SignInKind, evidence: string[] = []): SignIn => ({
   resource: '',
   scopes: [],
   clientId: '',
-  headerName: '',
+  keys: [],
+  headers: [],
+  tokenParameters: [],
   pkce: true,
   evidence,
 });
@@ -79,6 +81,15 @@ export function issuerMetadataUrls(issuer: string): string[] {
   ];
 }
 
+/** What a sign-in service says about itself. */
+export async function readIssuer(issuer: string, fetch: Fetch): Promise<Record<string, unknown> | null> {
+  for (const candidate of issuerMetadataUrls(issuer)) {
+    const metadata = await getJson(fetch, candidate);
+    if (metadata && https(metadata.token_endpoint)) return metadata;
+  }
+  return null;
+}
+
 /** Works out how a protected server signs people in, following the MCP authorization specification. */
 export async function discoverSignIn(url: string, challenge: string, fetch: Fetch): Promise<SignIn> {
   const evidence = ['The server refused an anonymous request, so it needs a sign-in.'];
@@ -115,12 +126,7 @@ export async function discoverSignIn(url: string, challenge: string, fetch: Fetc
   };
   if (!issuer) return { ...signIn, kind: 'unknown' };
 
-  let metadata: Record<string, unknown> | null = null;
-  for (const candidate of issuerMetadataUrls(issuer)) {
-    metadata = await getJson(fetch, candidate);
-    if (metadata && https(metadata.token_endpoint)) break;
-    metadata = null;
-  }
+  const metadata = await readIssuer(issuer, fetch);
   if (metadata) {
     signIn.authorizationEndpoint = https(metadata.authorization_endpoint);
     signIn.tokenEndpoint = https(metadata.token_endpoint);
@@ -179,7 +185,7 @@ export async function discoverMcp(url: string, fetch: Fetch, options: DiscoverOp
         ? 'The server refused this sign-in. Check that your account has access and the scope is right.'
         : isAgent365(url)
           ? "This system is registered in Agent 365. Microsoft's gateway wants to know who asks before it lists the tools."
-          : 'The server is there and needs a sign-in before it lists its tools.';
+          : 'It needs a sign-in before it lists its tools.';
       return { outcome: 'sign-in', message, server: null, signIn, tools: [] };
     }
     if (error instanceof McpHttpError || error instanceof McpRpcError || isProtocolError(error)) {

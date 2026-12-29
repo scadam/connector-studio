@@ -1,0 +1,155 @@
+openapi: 3.0.3
+info:
+  title: Dynamics 365 and Dataverse
+  version: '9.2'
+servers:
+  - url: https://{organizationHost}/api/data/v9.2
+security:
+  - person: []
+components:
+  securitySchemes:
+    person:
+      type: oauth2
+      flows:
+        authorizationCode:
+          authorizationUrl: https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize
+          tokenUrl: https://login.microsoftonline.com/organizations/oauth2/v2.0/token
+          scopes:
+            'https://{organizationHost}/user_impersonation': Use Dataverse as the person who asks
+paths:
+  /accounts:
+    get:
+      operationId: find_accounts
+      summary: Find accounts
+      description: Returns the companies that you do business with. A person sees only what they may see in Dynamics 365.
+      parameters:
+        - name: $filter
+          in: query
+          description: "Condition. Example: contains(name,'Contoso') and statecode eq 0"
+          schema: { type: string }
+        - name: $select
+          in: query
+          required: true
+          description: 'Fields to return, because there are more than 100. Example:
+            name,accountnumber,telephone1,address1_city,revenue'
+          schema: { type: string }
+        - name: $orderby
+          in: query
+          description: 'Example: revenue desc'
+          schema: { type: string }
+        - name: $top
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: Accounts. } }
+  /contacts:
+    get:
+      operationId: find_contacts
+      summary: Find contacts
+      description: Returns people at the companies that you do business with.
+      parameters:
+        - name: $filter
+          in: query
+          description: "Condition. Example: contains(fullname,'Megan')"
+          schema: { type: string }
+        - name: $select
+          in: query
+          required: true
+          description: 'Fields to return. Example: fullname,jobtitle,emailaddress1,telephone1'
+          schema: { type: string }
+        - name: $top
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: Contacts. } }
+  /opportunities:
+    get:
+      operationId: find_opportunities
+      summary: Find opportunities
+      description: Returns possible sales. Use it for the pipeline or for what closes soon.
+      parameters:
+        - name: $filter
+          in: query
+          description: 'Condition. Example: statecode eq 0 and estimatedclosedate le 2027-03-31'
+          schema: { type: string }
+        - name: $select
+          in: query
+          required: true
+          description: 'Fields to return. Example: name,estimatedvalue,estimatedclosedate,closeprobability,stepname'
+          schema: { type: string }
+        - name: $orderby
+          in: query
+          description: 'Example: estimatedvalue desc'
+          schema: { type: string }
+        - name: $top
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: Opportunities. } }
+  /incidents:
+    get:
+      operationId: find_cases
+      summary: Find cases
+      description: Returns requests of customers to your service team.
+      parameters:
+        - name: $filter
+          in: query
+          description: 'Condition. Example: statecode eq 0 and prioritycode eq 1'
+          schema: { type: string }
+        - name: $select
+          in: query
+          required: true
+          description: 'Fields to return. Example: title,ticketnumber,createdon,prioritycode,statuscode'
+          schema: { type: string }
+        - name: $orderby
+          in: query
+          description: 'Example: createdon desc'
+          schema: { type: string }
+        - name: $top
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: Cases. } }
+  /{table}:
+    get:
+      operationId: find_records
+      summary: Find records in any table
+      description: Returns records of any other table. Use it for what the other tools don't cover.
+      parameters:
+        - name: table
+          in: path
+          required: true
+          description: 'Name of the table in the Web API, which is mostly its plural. Example: leads, tasks, products'
+          schema: { type: string }
+        - name: $filter
+          in: query
+          description: Condition.
+          schema: { type: string }
+        - name: $select
+          in: query
+          description: 'Fields to return, separated with commas.'
+          schema: { type: string }
+        - name: $top
+          in: query
+          description: How many to return.
+          schema: { type: integer }
+      responses: { '200': { description: Records. } }
+    post:
+      operationId: create_record
+      summary: Create a record
+      description: Creates a record in a table. Repeat the values to the person first.
+      parameters:
+        - name: table
+          in: path
+          required: true
+          description: 'Name of the table in the Web API, which is mostly its plural. Example: tasks, contacts, leads'
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: >-
+                JSON text with the values. To point to another record, use its ID. Example: {"subject": "Call back",
+                "scheduledend": "2027-01-15T10:00:00Z", "regardingobjectid_account@odata.bind": "/accounts(ID)"}
+      responses: { '204': { description: Done. } }

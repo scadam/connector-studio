@@ -27,6 +27,7 @@ import {
   toolTitle,
   unguarded,
 } from './tools.ts';
+import { atSupplier } from './visit.ts';
 import { count } from './words.ts';
 
 export interface Check {
@@ -41,6 +42,12 @@ export interface Check {
 
 /** A gateway that gets registered in Agent 365 is still the same one, so that changes nothing about an approval. */
 const routeOf = (c: ConnectionInput) => (isOwnGateway(c.path) ? (isInside(c) ? 'private' : 'gateway') : c.path);
+
+/** What else a sign-in needs. It is left out where there is nothing, so that older approvals still count. */
+const moreOf = ({ keys, headers, tokenParameters }: ConnectionInput['signIn']) =>
+  keys.length > 1 || keys[0]?.format.replace('{}', '') || headers.length || tokenParameters.length
+    ? { keys, headers, tokenParameters }
+    : undefined;
 
 /**
  * Everything a reviewer agreed to. If any of it changes, the approval no longer applies. Wording changes to the name or
@@ -61,7 +68,8 @@ export function securityHash(c: ConnectionInput): string {
       token: c.signIn.tokenEndpoint,
       scopes: [...c.signIn.scopes].sort(),
       client: c.signIn.clientId,
-      header: c.signIn.headerName,
+      header: c.signIn.keys[0]?.name ?? '',
+      more: moreOf(c.signIn),
     },
     tools: c.tools
       .filter((t) => t.enabled)
@@ -131,6 +139,18 @@ export function checkConnection(
       "Enter the client ID and addresses from the supplier's app.",
       'access',
     );
+  } else if (
+    c.signIn.kind === 'oauth' &&
+    published &&
+    !(c.signIn.clientId && c.signIn.tokenEndpoint && c.signIn.scopes.length)
+  ) {
+    add(
+      'stop',
+      'sign-in',
+      'Sign-in incomplete',
+      "Enter the client ID, the token address and the permission of the supplier's app.",
+      'access',
+    );
   } else {
     const seen = {
       person: 'The system sees the person who asked',
@@ -161,7 +181,17 @@ export function checkConnection(
     add('ok', 'audience', `For: ${audienceOf(c)}`, '', 'access');
   }
 
-  if (!on.length) {
+  const unseen = !c.tools.length && c.path === 'direct' && atSupplier(c.signIn);
+  if (unseen && !rules.approvedOnly) {
+    // No gateway could hide a tool on this path, so what the supplier allows each person counts anyway.
+    add(
+      'warn',
+      'tools',
+      'Nobody knows its tools',
+      'It lists them only after a sign-in. Copilot can use whatever the supplier lets each person use.',
+      'tools',
+    );
+  } else if (!on.length) {
     add('stop', 'tools', 'No tools switched on', 'Switch on at least one tool.', 'tools');
   } else {
     const changing = on.filter((t) => t.access !== 'read').length;
@@ -304,7 +334,7 @@ export function checkConnection(
       'description',
       'Short description',
       'Copilot uses the description to decide when to use the connection.',
-      'review',
+      'system',
     );
   }
   if (!c.business.dataClass) {
@@ -323,7 +353,7 @@ export function checkConnection(
       'purpose',
       'No business purpose',
       'Say in a sentence why people need it. Reviewers read this first.',
-      'review',
+      'system',
     );
   }
 

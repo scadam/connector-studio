@@ -1,0 +1,111 @@
+openapi: 3.0.3
+info:
+  title: Box
+  version: '2.0'
+servers:
+  - url: https://api.box.com/2.0
+security:
+  - app: []
+components:
+  securitySchemes:
+    app:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://api.box.com/oauth2/token
+          scopes: { root_readwrite: Read and write files }
+      x-token-parameters: { box_subject_type: enterprise, box_subject_id: '{enterpriseId}' }
+paths:
+  /search:
+    get:
+      operationId: search_files
+      summary: Search files and folders
+      description: >-
+        Finds files and folders by words in their names, their descriptions or their text. Only what the app may see
+        is found, so share folders with its service account.
+      parameters:
+        - name: query
+          in: query
+          required: true
+          description: Words to look for.
+          schema: { type: string }
+        - name: type
+          in: query
+          description: Only this kind.
+          schema: { type: string, enum: [file, folder, web_link] }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 200.'
+          schema: { type: integer }
+      responses: { '200': { description: Files and folders. } }
+  /folders/{folder_id}/items:
+    get:
+      operationId: list_folder
+      summary: List what is in a folder
+      description: Returns the files and folders in a folder.
+      parameters:
+        - name: folder_id
+          in: path
+          required: true
+          description: ID of the folder. The top folder is 0.
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 1000.'
+          schema: { type: integer }
+      responses: { '200': { description: Files and folders. } }
+  /files/{file_id}:
+    get:
+      operationId: get_file
+      summary: Get facts about a file
+      description: "Returns the name, the size, the owner, the dates and the folder of a file. It doesn't return the text."
+      parameters:
+        - name: file_id
+          in: path
+          required: true
+          description: ID of the file.
+          schema: { type: string }
+      responses: { '200': { description: The file. } }
+  /folders:
+    post:
+      operationId: create_folder
+      summary: Create a folder
+      description: Creates an empty folder inside another one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, parent]
+              properties:
+                name: { type: string, description: Name of the new folder. }
+                parent:
+                  type: object
+                  required: [id]
+                  properties:
+                    id:
+                      type: string
+                      description: ID of the folder that it goes into. The top folder is 0.
+      responses: { '201': { description: The new folder. } }
+  /comments:
+    post:
+      operationId: comment_on_file
+      summary: Comment on a file
+      description: Adds a comment to a file.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message, item]
+              properties:
+                message: { type: string, description: The comment. }
+                item:
+                  type: object
+                  required: [id, type]
+                  properties:
+                    id: { type: string, description: ID of the file. }
+                    type: { type: string, enum: [file] }
+      responses: { '201': { description: The comment. } }

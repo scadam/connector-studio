@@ -1,4 +1,4 @@
-import { type Cause, STOPPED } from '@studio/core';
+import { type Cause, type Connection, STOPPED } from '@studio/core';
 import type { CallTotal } from './api.ts';
 
 const DAY = 86_400_000;
@@ -38,6 +38,15 @@ export const initials = (name: string) =>
 export { count } from '@studio/core';
 
 export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** What the Studio saw last on a connection. A failure is for whoever just acted, so it is thrown. */
+export function newest({ evidence: [last] }: Pick<Connection, 'evidence'>): string {
+  if (last?.result === 'fail') throw new Error(last.title);
+  return last?.title ?? '';
+}
+
+/** What is true of tools when none of them changes anything. */
+export const onlyLooks = (tools: number) => (tools === 1 ? 'It only looks things up.' : 'They only look things up.');
 
 /** Adds up the calls in a log, and those that were stopped, with the reasons from the most to the least common. */
 export function tally(totals: CallTotal[]): { all: number; stopped: number; why: string } {

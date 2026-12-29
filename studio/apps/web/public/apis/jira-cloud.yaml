@@ -1,0 +1,155 @@
+# Version 3 finds issues. Version 2 creates them, because it takes ordinary text for the description.
+openapi: 3.0.3
+info:
+  title: Jira Cloud
+  version: '3'
+servers:
+  - url: https://{site}.atlassian.net/rest/api
+security:
+  - account: []
+components:
+  securitySchemes:
+    account: { type: http, scheme: basic, x-asks: [Atlassian email address, API token] }
+paths:
+  /3/search/jql:
+    get:
+      operationId: search_issues
+      summary: Search issues
+      description: Finds issues. The condition is in Jira's own language, JQL.
+      parameters:
+        - name: jql
+          in: query
+          required: true
+          description: >-
+            Condition. Examples: project = SHOP AND statusCategory != Done ORDER BY updated DESC or assignee =
+            currentUser() AND due <= 7d
+          schema: { type: string }
+        - name: fields
+          in: query
+          required: true
+          description: 'Fields to return, separated with commas. Example: summary,status,assignee,priority,duedate,updated'
+          schema: { type: string }
+        - name: maxResults
+          in: query
+          description: 'How many issues to return, up to 100.'
+          schema: { type: integer }
+      responses: { '200': { description: Issues. } }
+  /2/issue/{issueIdOrKey}:
+    get:
+      operationId: get_issue
+      summary: Get an issue
+      description: Returns one issue with its description and its comments.
+      parameters:
+        - name: issueIdOrKey
+          in: path
+          required: true
+          description: 'Key of the issue. Example: SHOP-123'
+          schema: { type: string }
+        - name: fields
+          in: query
+          description: 'Fields to return, separated with commas. Example: summary,description,status,assignee,comment'
+          schema: { type: string }
+      responses: { '200': { description: The issue. } }
+  /3/project/search:
+    get:
+      operationId: list_projects
+      summary: List projects
+      description: Returns projects with their keys.
+      parameters:
+        - name: query
+          in: query
+          description: Words in the name or the key.
+          schema: { type: string }
+        - name: maxResults
+          in: query
+          description: 'How many projects to return, up to 50.'
+          schema: { type: integer }
+      responses: { '200': { description: Projects. } }
+  /2/issue:
+    post:
+      operationId: create_issue
+      summary: Create an issue
+      description: Creates an issue in a project. Repeat it to the person before you create it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fields]
+              properties:
+                fields:
+                  type: object
+                  required: [project, issuetype, summary]
+                  properties:
+                    project:
+                      type: object
+                      required: [key]
+                      properties: { key: { type: string, description: 'Example: SHOP' } }
+                    issuetype:
+                      type: object
+                      required: [name]
+                      properties: { name: { type: string, description: 'Example: Task, Bug, Story' } }
+                    summary: { type: string, description: What it is about. }
+                    description: { type: string, description: Details as ordinary text. }
+                    priority:
+                      type: object
+                      properties: { name: { type: string, description: 'Example: High' } }
+                    duedate: { type: string, description: 'Example: 2027-01-31' }
+                    labels: { type: array, items: { type: string } }
+      responses: { '201': { description: The new issue. } }
+  /2/issue/{issueIdOrKey}/comment:
+    post:
+      operationId: comment_on_issue
+      summary: Comment on an issue
+      description: Adds a comment to an issue.
+      parameters:
+        - name: issueIdOrKey
+          in: path
+          required: true
+          description: 'Key of the issue. Example: SHOP-123'
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties: { body: { type: string, description: The comment. } }
+      responses: { '201': { description: The comment. } }
+  /3/issue/{issueIdOrKey}/transitions:
+    get:
+      operationId: list_next_states
+      summary: See where an issue can go
+      description: Returns the states that an issue can move to now, with their IDs.
+      parameters:
+        - name: issueIdOrKey
+          in: path
+          required: true
+          description: 'Key of the issue. Example: SHOP-123'
+          schema: { type: string }
+      responses: { '200': { description: Possible next states. } }
+    post:
+      operationId: move_issue
+      summary: Move an issue
+      description: 'Moves an issue to another state, for example to Done. Look up the possible states first.'
+      parameters:
+        - name: issueIdOrKey
+          in: path
+          required: true
+          description: 'Key of the issue. Example: SHOP-123'
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [transition]
+              properties:
+                transition:
+                  type: object
+                  required: [id]
+                  properties: { id: { type: string, description: ID of the step. } }
+      responses: { '204': { description: Done. } }

@@ -1,0 +1,152 @@
+openapi: 3.0.3
+info:
+  title: HubSpot
+  version: '2026-09'
+servers:
+  - url: https://api.hubapi.com
+security:
+  - token: []
+components:
+  securitySchemes:
+    token: { type: http, scheme: bearer, x-asks: [Service key] }
+paths:
+  /crm/objects/2026-09/{objectType}/search:
+    post:
+      operationId: search_crm
+      summary: Search the CRM
+      description: 'Finds contacts, companies, deals or tickets.'
+      x-reads: true
+      parameters:
+        - name: objectType
+          in: path
+          required: true
+          description: What to look for.
+          schema: { type: string, enum: [contacts, companies, deals, tickets] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [properties, limit]
+              properties:
+                query:
+                  type: string
+                  description: 'Words in the usual fields, such as a name or an email address.'
+                filterGroups:
+                  type: array
+                  description: Conditions. Records have to match one of the groups.
+                  items:
+                    type: object
+                    properties:
+                      filters:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            propertyName: { type: string, description: 'Example: dealstage' }
+                            operator:
+                              type: string
+                              enum:
+                                - EQ
+                                - NEQ
+                                - GT
+                                - GTE
+                                - LT
+                                - LTE
+                                - CONTAINS_TOKEN
+                                - HAS_PROPERTY
+                            value: { type: string }
+                properties:
+                  type: array
+                  description: 'Fields to return. Example for deals: dealname, amount, dealstage, closedate'
+                  items: { type: string }
+                sorts:
+                  type: array
+                  items: { type: string }
+                  description: 'Field to sort by. A minus sign turns the order around.'
+                limit: { type: integer, description: 'How many to return, up to 200.' }
+      responses: { '200': { description: Records. } }
+  /crm/objects/2026-09/{objectType}/{objectId}:
+    get:
+      operationId: get_crm_record
+      summary: Get a record
+      description: 'Returns one contact, company, deal or ticket.'
+      parameters:
+        - name: objectType
+          in: path
+          required: true
+          description: Kind of the record.
+          schema: { type: string, enum: [contacts, companies, deals, tickets] }
+        - name: objectId
+          in: path
+          required: true
+          description: ID of the record.
+          schema: { type: string }
+        - name: properties
+          in: query
+          description: 'Fields to return, separated with commas.'
+          schema: { type: string }
+        - name: associations
+          in: query
+          description: 'Also returns the IDs of related records. Example: companies,deals'
+          schema: { type: string }
+      responses: { '200': { description: The record. } }
+    patch:
+      operationId: update_crm_record
+      summary: Update a record
+      description: 'Changes some fields of a contact, company, deal or ticket. The other fields stay as they are.'
+      parameters:
+        - name: objectType
+          in: path
+          required: true
+          description: Kind of the record.
+          schema: { type: string, enum: [contacts, companies, deals, tickets] }
+        - name: objectId
+          in: path
+          required: true
+          description: ID of the record.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: >-
+                JSON text with the new values. Example: {"properties": {"dealstage": "closedwon", "amount": "15000"}}
+      responses: { '200': { description: The changed record. } }
+  /crm/objects/2026-09/{objectType}:
+    post:
+      operationId: create_crm_record
+      summary: Create a record
+      description: 'Creates a contact, company, deal or ticket. Search first, so nothing exists twice.'
+      parameters:
+        - name: objectType
+          in: path
+          required: true
+          description: Kind of the record.
+          schema: { type: string, enum: [contacts, companies, deals, tickets] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: >-
+                JSON text with the values. Example: {"properties": {"email": "megan@contoso.com", "firstname":
+                "Megan", "lastname": "Bowen"}, "associations": []}
+      responses: { '201': { description: The new record. } }
+  /crm/v3/owners:
+    get:
+      operationId: list_owners
+      summary: List owners
+      description: Returns the people who can own records. Use it to turn the ID of an owner into a name.
+      parameters:
+        - name: email
+          in: query
+          description: Email address of one owner.
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 500.'
+          schema: { type: integer }
+      responses: { '200': { description: Owners. } }

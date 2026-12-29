@@ -17,6 +17,8 @@ import type {
   RouteFacts,
   Rules,
   Sent,
+  Visit,
+  VisitStart,
   Workspace,
   WorkspaceInput,
 } from '@studio/core';
@@ -269,8 +271,10 @@ export const api = {
   settings: () => get<Settings>('/settings'),
   overview: () => get<Overview>('/overview'),
 
-  discover: (url: string, token = '') =>
-    post<McpDiscovery & Hurdle>('/discover', { url }, token ? { 'x-system-token': token } : {}),
+  discover: (url: string, token = '', visit?: Visit) =>
+    post<McpDiscovery & Hurdle>('/discover', { url, visit }, token ? { 'x-system-token': token } : {}),
+  startVisit: (url: string, own: Pick<Visit, 'clientId' | 'clientSecret'>) =>
+    post<VisitStart>('/discover/visit', { url, ...own }),
   readApi: (input: { url?: string; content?: string }) =>
     post<OpenApiDiscovery & { content: string }>('/discover/api', input),
   registry: (text: string) => get<RegistryServer[]>(`/registry?q=${q(text)}`),
@@ -298,8 +302,8 @@ export const api = {
   settle: (id: string, decision: 'accept' | 'refuse', tools: string[]) =>
     post<Etag<Connection>>(`/connections/${id}/${decision}`, { tools }),
   /** Reads the tools again. Some systems first want to know who asks, or need a key. */
-  scan: (id: string, { token = '', secret = '' } = {}) =>
-    post<Etag<Connection>>(`/connections/${id}/scan`, { secret }, token ? { 'x-system-token': token } : {}),
+  scan: (id: string, { token = '', visit }: { token?: string; visit?: Visit } = {}) =>
+    post<Etag<Connection>>(`/connections/${id}/scan`, { visit }, token ? { 'x-system-token': token } : {}),
   approve: (id: string, comment = '') => post<Etag<Connection>>(`/connections/${id}/approve`, { comment }),
   sendBack: (id: string, comment: string) => post<Etag<Connection>>(`/connections/${id}/return`, { comment }),
   publish: (id: string, secret = '') => post<Etag<Connection>>(`/connections/${id}/publish`, { secret }),

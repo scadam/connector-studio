@@ -1,0 +1,143 @@
+openapi: 3.0.3
+info:
+  title: Okta
+  version: '1'
+servers:
+  - url: https://{yourOktaDomain}/api/v1
+security:
+  - token: []
+components:
+  securitySchemes:
+    token:
+      type: apiKey
+      in: header
+      name: Authorization
+      x-format: 'SSWS {}'
+      x-asks: [API token]
+paths:
+  /users:
+    get:
+      operationId: find_users
+      summary: Find users
+      description: 'Finds people by name, email address or another field, with the state of their accounts.'
+      parameters:
+        - name: q
+          in: query
+          description: 'Start of the first name, the last name or the email address.'
+          schema: { type: string }
+        - name: search
+          in: query
+          description: 'Condition. Examples: status eq "LOCKED_OUT" or profile.department eq "Finance"'
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 200.'
+          schema: { type: integer }
+      responses: { '200': { description: Users. } }
+  /users/{id}:
+    get:
+      operationId: get_user
+      summary: Get a user
+      description: 'Returns one person, with the state of the account and the last sign-in.'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID or sign-in name of the person.
+          schema: { type: string }
+      responses: { '200': { description: The user. } }
+  /users/{id}/groups:
+    get:
+      operationId: list_user_groups
+      summary: List somebody's groups
+      description: Returns the groups that a person belongs to.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID or sign-in name of the person.
+          schema: { type: string }
+      responses: { '200': { description: Groups. } }
+  /users/{id}/appLinks:
+    get:
+      operationId: list_user_apps
+      summary: List somebody's apps
+      description: Returns the apps that a person can open.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID or sign-in name of the person.
+          schema: { type: string }
+      responses: { '200': { description: Apps. } }
+  /groups:
+    get:
+      operationId: find_groups
+      summary: Find groups
+      description: Finds groups by the start of their names.
+      parameters:
+        - name: q
+          in: query
+          description: Start of the name.
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many to return, up to 200.'
+          schema: { type: integer }
+      responses: { '200': { description: Groups. } }
+  /logs:
+    get:
+      operationId: search_log
+      summary: Search the log
+      description: "Returns what happened in Okta, such as failed sign-ins. Use it to find out why somebody can't sign in."
+      parameters:
+        - name: since
+          in: query
+          description: 'Start. Example: 2027-01-04T00:00:00Z'
+          schema: { type: string }
+        - name: until
+          in: query
+          description: 'End. Example: 2027-01-05T00:00:00Z'
+          schema: { type: string }
+        - name: q
+          in: query
+          description: 'Words to look for, such as a sign-in name.'
+          schema: { type: string }
+        - name: filter
+          in: query
+          description: 'Condition. Example: outcome.result eq "FAILURE"'
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: 'How many entries to return, up to 1000.'
+          schema: { type: integer }
+      responses: { '200': { description: Entries. } }
+  /users/{id}/lifecycle/unlock:
+    post:
+      operationId: unlock_user
+      summary: Unlock a user
+      description: Unlocks an account that is locked after too many wrong passwords. Check who is asking first.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID or sign-in name of the person.
+          schema: { type: string }
+      responses: { '200': { description: Done. } }
+  /groups/{groupId}/users/{userId}:
+    put:
+      operationId: add_to_group
+      summary: Add somebody to a group
+      description: Adds a person to a group. That can give access to apps, so repeat it to the person who asks first.
+      parameters:
+        - name: groupId
+          in: path
+          required: true
+          description: ID of the group.
+          schema: { type: string }
+        - name: userId
+          in: path
+          required: true
+          description: ID of the person.
+          schema: { type: string }
+      responses: { '204': { description: Done. } }

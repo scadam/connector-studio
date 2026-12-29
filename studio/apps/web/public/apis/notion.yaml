@@ -1,0 +1,124 @@
+openapi: 3.0.3
+info:
+  title: Notion
+  version: '2026-12-01'
+servers:
+  - url: https://api.notion.com/v1
+security:
+  - token: []
+components:
+  securitySchemes:
+    token: { type: http, scheme: bearer, x-asks: [Integration token] }
+x-headers:
+  Notion-Version: '2026-12-01'
+paths:
+  /search:
+    post:
+      operationId: search_notion
+      summary: Search pages and databases
+      description: >-
+        Finds pages and data sources by their titles. Only what somebody shared with the integration is found. A
+        data source is what Notion shows as a table.
+      x-reads: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                query: { type: string, description: Words in the title. }
+                filter:
+                  type: object
+                  properties:
+                    property: { type: string, enum: [object] }
+                    value: { type: string, enum: [page, data_source] }
+                page_size: { type: integer, description: 'How many to return, up to 100.' }
+      responses: { '200': { description: Pages and data sources. } }
+  /pages/{page_id}/markdown:
+    get:
+      operationId: read_page
+      summary: Read a page
+      description: Returns the text of a page as Markdown.
+      parameters:
+        - name: page_id
+          in: path
+          required: true
+          description: ID of the page.
+          schema: { type: string }
+      responses: { '200': { description: The text. } }
+  /pages/{page_id}:
+    get:
+      operationId: get_page
+      summary: Get the properties of a page
+      description: 'Returns the title, the dates and the other properties of a page, but not its text.'
+      parameters:
+        - name: page_id
+          in: path
+          required: true
+          description: ID of the page.
+          schema: { type: string }
+      responses: { '200': { description: The page. } }
+  /data_sources/{data_source_id}/query:
+    post:
+      operationId: query_data_source
+      summary: Find entries in a table
+      description: Returns the entries of a data source that match a condition.
+      x-reads: true
+      parameters:
+        - name: data_source_id
+          in: path
+          required: true
+          description: ID of the data source.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: >-
+                JSON text with a condition and an order. Example: {"filter": {"property": "Status", "status":
+                {"equals": "In progress"}}, "sorts": [{"property": "Due", "direction": "ascending"}], "page_size":
+                25}. Use {} for all entries.
+      responses: { '200': { description: Entries. } }
+  /pages:
+    post:
+      operationId: create_page
+      summary: Create a page
+      description: Creates a page below another one, or an entry in a table.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              description: >-
+                JSON text. Example for a page: {"parent": {"page_id": "ID"}, "properties": {"title": [{"text":
+                {"content": "Meeting notes"}}]}, "markdown": "What we decided"}. For an entry in a table, use
+                {"data_source_id": "ID"} as the parent and the names of its columns as properties.
+      responses: { '200': { description: The new page. } }
+  /comments:
+    post:
+      operationId: comment_on_page
+      summary: Comment on a page
+      description: Adds a comment to a page.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [parent, rich_text]
+              properties:
+                parent:
+                  type: object
+                  required: [page_id]
+                  properties: { page_id: { type: string, description: ID of the page. } }
+                rich_text:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      text:
+                        type: object
+                        properties: { content: { type: string, description: The comment. } }
+      responses: { '200': { description: The comment. } }

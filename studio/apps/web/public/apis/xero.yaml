@@ -1,0 +1,153 @@
+openapi: 3.0.3
+info:
+  title: Xero
+  version: '2.0'
+servers:
+  - url: https://api.xero.com/api.xro/2.0
+security:
+  - app: []
+components:
+  securitySchemes:
+    app:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://identity.xero.com/connect/token
+          scopes:
+            accounting.contacts.read: Read customers and suppliers
+            accounting.invoices: Read and create invoices
+            accounting.reports.profitandloss.read: Read the profit and loss report
+            accounting.reports.aged.read: Read who owes you money
+paths:
+  /Contacts:
+    get:
+      operationId: find_contacts
+      summary: Find customers and suppliers
+      description: 'Finds customers and suppliers by name, email address or number.'
+      parameters:
+        - name: searchTerm
+          in: query
+          description: Words to look for.
+          schema: { type: string }
+        - name: summaryOnly
+          in: query
+          description: Write true for a short answer.
+          schema: { type: string }
+        - name: page
+          in: query
+          description: 'Which page to return, starting with 1.'
+          schema: { type: integer }
+        - name: pageSize
+          in: query
+          description: 'How many to return, up to 1000.'
+          schema: { type: integer }
+      responses: { '200': { description: Customers and suppliers. } }
+  /Invoices:
+    get:
+      operationId: find_invoices
+      summary: Find invoices and bills
+      description: >-
+        Returns invoices to customers, whose type is ACCREC, and bills of suppliers, whose type is ACCPAY. Use it
+        for what is still unpaid.
+      parameters:
+        - name: Statuses
+          in: query
+          description: 'Separate several with commas: DRAFT, SUBMITTED, AUTHORISED, PAID. AUTHORISED means unpaid.'
+          schema: { type: string }
+        - name: ContactIDs
+          in: query
+          description: 'Only of these customers or suppliers. IDs, separated with commas.'
+          schema: { type: string }
+        - name: InvoiceNumbers
+          in: query
+          description: 'Only these numbers, separated with commas. Example: INV-0041'
+          schema: { type: string }
+        - name: where
+          in: query
+          description: 'Another condition. Example: Type=="ACCREC" AND DueDate<=DateTime(2027,01,31)'
+          schema: { type: string }
+        - name: order
+          in: query
+          description: 'Example: DueDate ASC'
+          schema: { type: string }
+        - name: page
+          in: query
+          description: 'Which page to return, starting with 1.'
+          schema: { type: integer }
+        - name: pageSize
+          in: query
+          description: 'How many to return, up to 1000.'
+          schema: { type: integer }
+      responses: { '200': { description: Invoices and bills. } }
+    post:
+      operationId: draft_invoice
+      summary: Draft an invoice
+      description: Creates an invoice as a draft. Somebody has to approve it in Xero before a customer gets it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [Invoices]
+              properties:
+                Invoices:
+                  type: array
+                  items:
+                    type: object
+                    required: [Type, Status, Contact, LineItems]
+                    properties:
+                      Type: { type: string, enum: [ACCREC] }
+                      Status: { type: string, enum: [DRAFT] }
+                      Contact:
+                        type: object
+                        required: [ContactID]
+                        properties: { ContactID: { type: string, description: ID of the customer. } }
+                      DueDate: { type: string, description: 'Example: 2027-01-31' }
+                      Reference: { type: string }
+                      LineItems:
+                        type: array
+                        items:
+                          type: object
+                          required: [Description, Quantity, UnitAmount]
+                          properties:
+                            Description: { type: string }
+                            Quantity: { type: number }
+                            UnitAmount: { type: number, description: Price of one. }
+                            AccountCode:
+                              type: string
+                              description: 'Account for the income. Example: 200'
+      responses: { '200': { description: The draft. } }
+  /Reports/ProfitAndLoss:
+    get:
+      operationId: get_profit_and_loss
+      summary: Get profit and loss
+      description: 'Returns income, costs and profit for a span of time.'
+      parameters:
+        - name: fromDate
+          in: query
+          required: true
+          description: 'First day. Example: 2026-10-01'
+          schema: { type: string }
+        - name: toDate
+          in: query
+          required: true
+          description: 'Last day. Example: 2026-12-31'
+          schema: { type: string }
+      responses: { '200': { description: The report. } }
+  /Reports/AgedReceivablesByContact:
+    get:
+      operationId: get_money_owed
+      summary: See what a customer owes
+      description: Returns the unpaid invoices of one customer by how late they are.
+      parameters:
+        - name: contactId
+          in: query
+          required: true
+          description: ID of the customer.
+          schema: { type: string }
+        - name: date
+          in: query
+          description: 'As of this day. Example: 2026-12-31'
+          schema: { type: string }
+      responses: { '200': { description: The report. } }
