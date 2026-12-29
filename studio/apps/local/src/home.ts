@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 /** Where the Studio's code is. */
 export const STUDIO = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 export const REPOSITORY = dirname(STUDIO);
+/** What people open to get this window. */
+export const START = join(REPOSITORY, process.platform === 'win32' ? 'Start-Studio.cmd' : 'start-studio.sh');
 
 /** What setup remembers is kept outside the repository, so it can't be committed by accident. */
 export const HOME = process.env.STUDIO_SETUP_HOME ?? join(userFolder(), 'ConnectorStudio');
@@ -25,7 +27,9 @@ export interface Choice {
   resourceGroup: string;
   /** A second copy of every demo system that has no public address. */
   privateSystem: boolean;
-  /** An API Management instance besides the AI Gateway. */
+  /** Joins this network to Cowork's own environment, so nothing is on the internet. It uses the same private systems. */
+  extended: boolean;
+  /** A small API Management instance besides the AI Gateway. Agent 365 doesn't know it. */
   apiManagement: boolean;
   /** Lets WIQD create connections in Agent 365, which go through Microsoft's gateway. */
   managed: boolean;
@@ -39,7 +43,8 @@ export const DEFAULT_CHOICE: Choice = {
   region: 'eastus2',
   resourceGroup: 'rg-connector-studio',
   privateSystem: true,
-  apiManagement: false,
+  extended: false,
+  apiManagement: true,
   managed: true,
   standard: true,
 };

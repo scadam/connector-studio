@@ -1,11 +1,11 @@
 import { Add20Regular, Copy20Regular, Open20Regular, Router24Regular } from '@fluentui/react-icons';
-import { AI_GATEWAY_COST } from '@studio/core';
+import { AI_GATEWAY_COST, GATEWAY_FACTS, isSimple } from '@studio/core';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { toast } from '../components/toast.tsx';
 import { Button, Dialog, Empty, LevelIcon, Loading, Note, Paged, PathTile, Pill } from '../components/ui.tsx';
 import { api, type Gateway } from '../lib/api.ts';
-import { count, region } from '../lib/format.ts';
+import { count, gatewayLabel, region } from '../lib/format.ts';
 import { useQuery } from '../lib/query.ts';
 
 const TOOLS_PAGE = 'https://admin.cloud.microsoft/?#/agents/tools';
@@ -48,10 +48,10 @@ export function YourGateways() {
                   {x.name}
                 </b>
                 <span className="small muted clip" style={{ display: 'block' }}>
-                  {x.kind === 'ai-gateway' ? 'Azure AI Gateway' : `API Management ${x.tier.replace(/v2$/i, ' v2')}`}
+                  {GATEWAY_FACTS[x.kind].name.replace(/^Azure /, '')}
                 </span>
               </span>
-              {x.registered ? <Pill tone="ok">Registered</Pill> : x.governable ? null : <Pill>Older tier</Pill>}
+              {x.registered ? <Pill tone="ok">Registered</Pill> : null}
             </button>
           )}
         />
@@ -75,7 +75,10 @@ function Detail({ gateway: g }: { gateway: Gateway }) {
     <section className="card pad fill gateway-body">
       <div className="row">
         <h2 className="clip">{g.name}</h2>
-        <span className="grow small muted">{region(g.region)}</span>
+        <span className="grow small muted">
+          {ai ? '' : `${gatewayLabel(g)}, `}
+          {region(g.region)}
+        </span>
         {ai ? (
           <a
             className="small muted clip"
@@ -115,7 +118,7 @@ function Detail({ gateway: g }: { gateway: Gateway }) {
           }
           detail={
             !g.governable
-              ? 'That needs a v2 tier, or an Azure AI Gateway.'
+              ? "Agent 365 doesn't take in this tier. Only you can block its tools."
               : !data?.connected
                 ? 'So nobody can block its tools in the admin center. An administrator registers it once.'
                 : ai
@@ -126,7 +129,13 @@ function Detail({ gateway: g }: { gateway: Gateway }) {
         <Fact
           on={Boolean(g.subnet)}
           title={g.subnet ? 'Reaches your private network' : 'Internet only'}
-          detail={g.subnet ? `Through ${g.subnet}.` : 'Add a subnet to reach private systems.'}
+          detail={
+            g.subnet
+              ? `Through ${g.subnet}.`
+              : isSimple(g)
+                ? "This tier can't join a network."
+                : 'Add a subnet to reach private systems.'
+          }
         />
       </ul>
       {error && !data ? (
@@ -177,7 +186,7 @@ function Detail({ gateway: g }: { gateway: Gateway }) {
           {data?.connected ? `How to block a ${ai ? 'tool' : 'system'}` : 'Register it in Agent 365'}
         </Button>
         <span className="end">
-          <Button icon={<Add20Regular />} disabled={!g.governable} onClick={() => void navigate('/connect')}>
+          <Button icon={<Add20Regular />} onClick={() => void navigate('/connect')}>
             Add a system
           </Button>
         </span>

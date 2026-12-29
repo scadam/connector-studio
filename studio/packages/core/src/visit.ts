@@ -70,7 +70,7 @@ const reasonIn = (answer: Metadata, status: number) =>
 
 /** What the Studio says about itself. A supplier may ask for it at an address, instead of being told. */
 export const introduction = (origin: string) => ({
-  client_name: 'Connector Studio',
+  client_name: 'Copilot Connector Studio',
   redirect_uris: [`${origin}${RETURN_PAGE}`],
   grant_types: ['authorization_code', 'refresh_token'],
   response_types: ['code'],

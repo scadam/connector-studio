@@ -6,6 +6,7 @@ import {
   Flash20Regular,
   History20Regular,
   Key20Regular,
+  NetworkCheck20Regular,
   Pause20Regular,
   Play20Regular,
   PuzzlePiece20Regular,
@@ -34,6 +35,7 @@ import {
   isPublished,
   isReady,
   isRegistered,
+  isSimple,
   newTools,
   onlyCowork,
   PATH_FACTS,
@@ -175,7 +177,10 @@ function Actions({ c }: { c: Etag<Connection> }) {
       setAsking(false);
       return next;
     },
-    (n) => (n.state === 'live' && !isMade(n) ? finding(n) : 'WIQD is creating it in Agent 365.'),
+    (n) =>
+      n.state === 'live' && !isMade(n)
+        ? finding(n)
+        : `WIQD is creating it in ${n.path === 'extended' ? "Cowork's environment" : 'Agent 365'}.`,
   );
   const [remove] = useAction(async () => {
     await api.deleteConnection(c.id);
@@ -289,7 +294,7 @@ function Actions({ c }: { c: Etag<Connection> }) {
                 ? 'The address on your gateway is removed, so nothing can call it. The history stays.'
                 : `New plugins can no longer use it. The history stays.${
                     isMade(c)
-                      ? ' The connection itself stays in Agent 365 with nothing using it, because WIQD has no way to delete one yet.'
+                      ? ` The connection itself stays in ${c.path === 'extended' ? "Cowork's environment" : 'Agent 365'} with nothing using it, because WIQD has no way to delete one yet.`
                       : isRegistered(c)
                         ? ' The system stays registered in Agent 365, where an administrator can remove it.'
                         : ''
@@ -398,7 +403,9 @@ function Overview({ c }: { c: Connection }) {
                 text={
                   id === 'limit' && through && c.protection.callsPerMinute
                     ? `At most ${c.protection.callsPerMinute} calls a minute for each person`
-                    : (say[controls[id].has] ?? controls[id].text)
+                    : id === 'calls' && c.gateway && isSimple(c.gateway)
+                      ? 'Your gateway keeps no log by itself'
+                      : (say[controls[id].has] ?? controls[id].text)
                 }
               />
             ))}
@@ -676,6 +683,33 @@ function Test({ c }: { c: Etag<Connection> }) {
     void api.connection(c.id).then((next) => setQuery(`connection-${c.id}`, next));
   });
 
+  if (c.path === 'extended' && !isRegistered(c)) {
+    return (
+      <Empty
+        icon={<NetworkCheck20Regular />}
+        title="Cowork's environment makes these calls"
+        action={
+          <div className="row">
+            <Link className="btn" to="?view=route" replace>
+              Test the way in
+            </Link>
+            {c.demo ? (
+              <Link className="btn ghost" to={`/systems/${c.demo}`}>
+                Try its questions
+              </Link>
+            ) : (
+              <Link className="btn ghost" to={`/plugins/new?connection=${c.id}`}>
+                Put it in a plugin
+              </Link>
+            )}
+          </div>
+        }
+      >
+        The Studio can't make one for you. It can show that the environment reaches the system from inside your network.
+        {c.demo ? ' What people could ask it, you can try on its own page.' : ' To try a tool, use it in Cowork.'}
+      </Empty>
+    );
+  }
   if (isMade(c) || (isReady(c) && !isRegistered(c) && c.signIn.kind !== 'none')) {
     return (
       <Empty

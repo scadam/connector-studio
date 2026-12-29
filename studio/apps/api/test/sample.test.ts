@@ -24,3 +24,10 @@ it('logs a made-up call the way it ended, newest first', async () => {
   ]);
   expect(totals.filter((t) => t.cause)).toHaveLength(before + 2);
 });
+
+it('shows no calls on a connection that somebody just made', async () => {
+  const cloud = sampleCloud();
+  const joined = sampleConnections().find((c) => c.path === 'extended')!;
+  expect(await cloud.arrivals(user, joined)).not.toEqual([]);
+  expect(await cloud.arrivals(user, { ...joined, id: 'new' })).toEqual([]);
+});

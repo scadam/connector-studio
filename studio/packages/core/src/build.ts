@@ -1,7 +1,7 @@
 import { type Demo, demoPlugin, type DemoSummary, firstLook, MAKER } from './demos.ts';
 import { exampleOf } from './examples.ts';
 import type { Ask, Connection, Job, PathId, Plugin, PluginInput, Rules, Workspace } from './model.ts';
-import { isManaged, isOwnGateway } from './paths.ts';
+import { azureGateway, isManaged, isOwnGateway } from './paths.ts';
 import { partKey, type Recipe, type RecipePlugin } from './recipes.ts';
 import { draftSkill } from './skill.ts';
 import { listOf, shorten } from './words.ts';
@@ -84,7 +84,7 @@ export const pluginFor = (name: string, about: string, parts: PlanPart[]): Recip
   return {
     name: name.slice(0, 30).trim(),
     summary: shorten(about.length >= 10 ? about : `Works with ${systems}.`, 80),
-    description: `${about} It works with ${systems}. Made with Connector Studio.`.trim(),
+    description: `${about} It works with ${systems}. Made with Copilot Connector Studio.`.trim(),
     needs: parts.map(partKey),
     likes: [],
     skills: [],
@@ -333,8 +333,14 @@ async function wantedPlugins(
   return [...plugins, ...more];
 }
 
-const wayOf = ({ have, path, inside }: PlanPart) =>
-  have ? { path: have.path, inside: have.system.reachable === 'private' } : { path, inside: inside === true };
+const wayOf = ({ have, path, inside, apim }: PlanPart) =>
+  have
+    ? {
+        path: have.path,
+        inside: have.system.reachable === 'private' || have.path === 'extended',
+        apim: azureGateway(have)?.kind === 'api-management',
+      }
+    : { path, inside: path === 'extended' || inside === true, apim: apim === true };
 
 /** Fills in a plugin: the instructions for the story first, then the ones that each system brings along. */
 async function pluginInput(

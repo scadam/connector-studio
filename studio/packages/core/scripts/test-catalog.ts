@@ -82,7 +82,7 @@ async function testApi(e: ApiEntry): Promise<void> {
   const headers = {
     accept: 'application/json',
     'content-type': 'application/json',
-    'user-agent': 'Connector-Studio/1.0',
+    'user-agent': 'Copilot-Connector-Studio/1.0',
     ...Object.fromEntries(
       Object.entries(doc['x-headers'] ?? {}).map(([name, value]) => [
         name.toLowerCase(),

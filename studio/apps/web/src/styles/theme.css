@@ -39,6 +39,8 @@
   --managed-b: #d8461b;
   --private-a: #5bd48a;
   --private-b: #0c7a45;
+  --extended-a: #3cc9c4;
+  --extended-b: #0a6470;
 
   /* A customer's own network, wherever it is drawn */
   --safe: #1c8a50;

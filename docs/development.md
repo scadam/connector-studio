@@ -15,6 +15,7 @@ You need [Node.js](https://nodejs.org) 24.15 or later. For the demo systems, als
 | `studio/apps/local` | The setup page. It needs nothing but Node.js, so it opens right after somebody got the code |
 | `studio/infra` | Bicep for everything in Azure |
 | `studio/e2e` | The screen test |
+| `vendor` | Empty. [Microsoft's module for path 5](../vendor/README.md) goes here |
 | `demo-systems` | The 17 demo systems, and Contoso HR and CRM. In Python |
 
 ## The Studio

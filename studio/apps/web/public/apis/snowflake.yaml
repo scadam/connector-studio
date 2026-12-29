@@ -10,7 +10,7 @@ components:
   securitySchemes:
     token: { type: http, scheme: bearer, x-asks: [Programmatic access token] }
 x-headers:
-  User-Agent: Connector-Studio/1.0
+  User-Agent: Copilot-Connector-Studio/1.0
   X-Snowflake-Authorization-Token-Type: PROGRAMMATIC_ACCESS_TOKEN
 paths:
   /databases:

@@ -2,23 +2,26 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Connection } from '@studio/core';
 import { type Account, Azure } from './azure.ts';
+import { extend, retract, missingForExtended } from './cowork.ts';
 import {
-  apiManagementId,
   build,
   callLog,
   connectTelemetry,
   deploy,
   ensureGroup,
   type Existing,
-  findApiManagement,
+  type Extension,
+  findFormer,
   findStudios,
+  formerId,
   holdsForeignStudio,
   IMAGES,
   note,
+  noteExtension,
   type Operation,
   registerServices,
   releaseApiManagement,
-  removeApiManagement,
+  removeFormer,
   removeGroup,
   TAG,
 } from './deploy.ts';
@@ -29,7 +32,7 @@ import {
   finishApps,
   isGlobalAdministrator,
   removeApps,
-  removeToolsApp,
+  removeFormerApp,
 } from './entra.ts';
 import { type Choice, DEFAULT_CHOICE, HOME, load, save, suffixFor } from './home.ts';
 import { createStandardDemo, DEMO, hasStandardDemo, StudioApi, welcome, withdrawAll } from './hosted.ts';
@@ -71,6 +74,8 @@ export interface View {
   subscriptions: { id: string; name: string; owner: boolean }[];
   regions: { id: string; name: string }[];
   choice: Choice;
+  /** Why this PC can't join Cowork's environment to the network. Empty when it can. */
+  missingForExtended: string;
   /** Options that Azure has now, by the names on the resource group. */
   added: string[];
   tiles: Tile[];
@@ -112,7 +117,6 @@ interface Base {
   gatewayName: string;
   gatewayPrincipalId: string;
   gatewayHost: string;
-  apimId: string;
 }
 
 interface Running {
@@ -151,6 +155,7 @@ export class Setup {
     subscriptions: [],
     regions: [],
     choice: load<Choice>('choice.json', DEFAULT_CHOICE),
+    missingForExtended: missingForExtended(),
     added: [],
     tiles: [],
     startedAt: 0,
@@ -221,6 +226,7 @@ export class Setup {
     const [az, tool] = await Promise.all([azVersion().catch(() => ''), findWiqd().catch(() => null)]);
     const terms = tool ? await wiqdTermsAccepted().catch(() => false) : false;
     view.pc = { ...view.pc, az, wiqd: tool?.version ?? '', terms, checked: true };
+    view.missingForExtended = missingForExtended();
     const [account, wiqdUser] = await Promise.all([
       az ? this.azure.account() : null,
       terms ? wiqdAccount().catch(() => '') : '',
@@ -335,6 +341,7 @@ export class Setup {
         ...(known.options.length
           ? {
               privateSystem: known.options.includes('private'),
+              extended: known.options.includes('extended'),
               apiManagement: known.options.includes('apim'),
               managed: known.options.includes('managed'),
             }
@@ -378,8 +385,13 @@ export class Setup {
   }
 
   choose(change: Partial<Choice>): void {
-    this.view.choice = { ...this.view.choice, ...change };
-    save('choice.json', this.view.choice);
+    const next = { ...this.view.choice, ...change };
+    const impossible = Boolean(this.view.missingForExtended) && !this.known()?.extension;
+    // Microsoft's gateway is a second way to the private system, so neither choice makes sense against the other.
+    if (change.extended && !impossible) next.privateSystem = true;
+    if (!next.privateSystem || impossible) next.extended = false;
+    this.view.choice = next;
+    save('choice.json', next);
   }
 
   // ---- The Studio is there ----------------------------------------------------------------------------------------
@@ -433,11 +445,11 @@ export class Setup {
           'Enter a different name for the resource group.',
         );
       }
-      // Asked of Azure, not of the tags, so an instance from an attempt that never finished isn't left running.
-      const dropping = !choice.apiManagement && Boolean(await findApiManagement(this.azure, choice).catch(() => null));
+      // It costs far more than the one that setup makes now, so it isn't left running.
+      const dropping = Boolean(await findFormer(this.azure, choice).catch(() => null));
 
       const titles: [string, string][] = [
-        ...(dropping ? ([['remove', 'Removing API Management']] as [string, string][]) : []),
+        ...(dropping ? ([['remove', 'The old API Management']] as [string, string][]) : []),
         ['services', 'Azure services'],
         ['apps', 'Sign-in apps'],
         ['network', 'Private network'],
@@ -446,6 +458,7 @@ export class Setup {
         ['registry', 'Image store'],
         ['hosting', 'App hosting'],
         ...(choice.privateSystem ? ([['private-hosting', 'Private hosting']] as [string, string][]) : []),
+        ...(choice.extended ? ([['extension', "Cowork's environment"]] as [string, string][]) : []),
         ['gateway', 'AI Gateway'],
         ...(choice.apiManagement ? ([['apim', 'API Management']] as [string, string][]) : []),
         ['studio', 'The Studio'],
@@ -511,8 +524,8 @@ export class Setup {
       await registerServices(azure, choice, say);
       if (choice.apiManagement) await releaseApiManagement(azure, choice, say);
     });
-    const apps = group.then(() => this.work('apps', (say) => ensureApps(azure, suffix, choice.apiManagement, say)));
-    const dropped = dropping && this.work('remove', (say) => this.dropApiManagement(choice, suffix, apps, say));
+    const apps = group.then(() => this.work('apps', (say) => ensureApps(azure, suffix, say)));
+    const dropped = dropping && this.work('remove', (say) => this.dropFormer(choice, suffix, apps, say));
     const base = services.then(() => this.base(choice, suffix, tags));
     const registry = `acrstudio${suffix}`;
     const images = services.then(() =>
@@ -529,8 +542,23 @@ export class Setup {
       ),
     );
 
-    const parts = Promise.all([base, apps, images, target.catch(() => null)]);
-    const running = parts.then(([b, a, [studioImage, demoImage], log]) =>
+    // The rest of the Studio works without it, so a problem here doesn't stop the build.
+    const before = this.known()?.extension ?? null;
+    const extension: Promise<Extension | null> = !choice.extended
+      ? Promise.resolve(null)
+      : base.then(async (b) => {
+          const made = await this.tolerate('extension', async (say) => {
+            // Another PC has the admin module. What it joined still works.
+            if (before && view.missingForExtended) return before;
+            const x = await extend(azure, choice, suffix, { tags, zone: b.privateEnvironmentDomain }, say);
+            await noteExtension(azure, choice, x);
+            return x;
+          });
+          return made ?? before;
+        });
+
+    const parts = Promise.all([base, apps, images, target.catch(() => null), extension]);
+    const running = parts.then(([b, a, [studioImage, demoImage], log, x]) =>
       this.work('running', async (say) => {
         const version = studioImage.split(':')[1] ?? '';
         const result = await deploy<Running>(
@@ -560,11 +588,13 @@ export class Setup {
             exchangeClientId: a.exchange.appId,
             gatewayIdentityClientId: b.gatewayIdentityClientId,
             copilotClientId: a.copilot.appId,
-            apimAudience: a.tools?.appId ?? '',
             cosmosEndpoint: b.cosmosEndpoint,
             logWorkspaceId: b.logWorkspaceId,
             gatewayId: b.gatewayId,
             tracesEndpoint: log?.traces ?? '',
+            extensionPolicyId: x?.policyId ?? '',
+            coworkEnvironmentId: x?.environmentId ?? '',
+            coworkRegion: x?.region ?? '',
             managed: choice.managed,
             version,
           },
@@ -582,16 +612,18 @@ export class Setup {
         const api = new StudioApi(azure, result.studioUrl, a.studio.appId);
         await api.ready(version, say);
         await welcome(api);
-        return { result, api };
+        return { x, result, api };
       }),
     );
 
     let agent365 = false;
-    const finished = running.then(async ({ result, api }) => {
+    let extended = false;
+    const finished = running.then(async ({ x, result, api }) => {
       view.studioUrl = result.studioUrl;
+      extended = Boolean(x);
       if (view.wiqd.account) this.runner.start(api);
-      // It needs WIQD, and the permission to create connections that Microsoft runs.
-      if (choice.managed && view.wiqd.account) {
+      // Both options need WIQD, and the permission to create connections that Microsoft runs.
+      if ((choice.managed || x) && view.wiqd.account) {
         try {
           if (await allowManaged(azure)) await note(azure, choice, { wiqd: 'allowed' });
           agent365 = true;
@@ -617,6 +649,7 @@ export class Setup {
     if (failure) throw failure.reason;
     view.added = [
       ...(choice.privateSystem ? ['private'] : []),
+      ...(extended ? ['extended'] : []),
       ...(choice.apiManagement ? ['apim'] : []),
       ...(choice.managed && agent365 ? ['managed'] : []),
       'studio',
@@ -629,11 +662,11 @@ export class Setup {
   }
 
   /** Retires the connections that use it first, so nothing in the Studio points at something that is gone. */
-  private async dropApiManagement(choice: Choice, suffix: string, apps: Promise<unknown>, say: Say): Promise<void> {
+  private async dropFormer(choice: Choice, suffix: string, apps: Promise<unknown>, say: Say): Promise<void> {
     const { azure, view } = this;
     if (view.studioUrl) {
       const api = await this.open(view.studioUrl);
-      const id = apiManagementId(choice).toLowerCase();
+      const id = formerId(choice).toLowerCase();
       for (const c of await api.call<Connection[]>('GET', '/connections')) {
         const its = c.gateway && c.gateway.kind !== 'other' ? c.gateway.id.toLowerCase() : '';
         if (c.state === 'retired' || its !== id) continue;
@@ -641,10 +674,10 @@ export class Setup {
         await api.call('POST', `/connections/${c.id}/retire`, {});
       }
     }
-    await removeApiManagement(azure, choice, say);
+    await removeFormer(azure, choice, say);
     // Both work on the same apps, so one has to wait for the other.
     await apps;
-    await removeToolsApp(azure, suffix);
+    await removeFormerApp(azure, suffix);
   }
 
   private async base(choice: Choice, suffix: string, tags: Record<string, string>): Promise<Base> {
@@ -711,6 +744,7 @@ export class Setup {
       this.runner.stop();
       const apps = Promise.withResolvers<void>();
       const work = this.work('azure', async (say) => {
+        await retract(azure, choice, suffix, say);
         await removeGroup(azure, choice, say, apps.resolve);
       });
       // The group may refuse to go. Then the apps have to stay as well.

@@ -1,6 +1,6 @@
 import { isReady } from './flow.ts';
 import { identityOf } from './identity.ts';
-import { type Connection, isInside, isOwnGateway, isRegistered } from './model.ts';
+import { type Connection, isInside, isOwnGateway, isRegistered, isSimple } from './model.ts';
 import { nameParts } from './words.ts';
 
 /** One header. A value that could be used to sign in is hidden before it leaves the side that recorded it. */
@@ -80,6 +80,16 @@ export interface Subnet {
   range: string;
 }
 
+/** How a customer's network reaches into Cowork's own environment. */
+export interface Extension {
+  /** The enterprise policy that joins the two. */
+  policy: string;
+  /** Azure region that Cowork's environment is in. */
+  region: string;
+  /** The subnets that the customer delegated to Microsoft: one in each region of the pair. */
+  subnets: (Subnet & { network: string; region: string })[];
+}
+
 /** Names and addresses along the route, looked up just now. */
 export interface RouteFacts {
   gateway: { host: string; addresses: string[] } | null;
@@ -87,17 +97,20 @@ export interface RouteFacts {
   system: { host: string; addresses: string[]; subnet: Subnet | null };
   /** The network that the gateway's calls leave through, and the subnet they come from. */
   network: { name: string; range: string; entry: Subnet } | null;
+  /** Null when this tenant's network doesn't reach into Cowork's environment. */
+  extension: Extension | null;
   /** Whether the internet knows the system's name. Null when that couldn't be checked. */
   onInternet: boolean | null;
 }
 
-export type PointId = 'in' | 'before' | 'system' | 'after' | 'out';
+export type PointId = 'in' | 'entry' | 'before' | 'system' | 'after' | 'out';
 
 /** The inspection points of a connection, in the order in which a call passes them. */
 export function pointsOf(c: Pick<Connection, 'path' | 'gateway' | 'protection' | 'system'>): PointId[] {
   // What somebody else's gateway does with a call stays there. The Studio sees what it sends and what comes back.
   if (isReady(c)) return ['in', 'out'];
   if (c.path === 'managed') return [];
+  if (c.path === 'extended') return ['entry', 'system'];
   const { purview } = c.protection;
   const checked = c.gateway?.kind === 'ai-gateway';
   return [
@@ -151,19 +164,28 @@ export function tellStop(
       if (isRegistered(c)) {
         return {
           does: `${asker} asks Microsoft's gateway`,
-          means: `It checks who asks, and Defender reads the call. Then it asks ${system}. ${sees}`,
+          means: `It checks who asks, and Defender reads the call. Then it asks ${system}${c.path === 'extended' ? ', inside your network' : ''}. ${sees}`,
         };
       }
       return {
         does: `${asker} asks your gateway`,
         means: isReady(c)
           ? `It decides by its own rules, then asks ${system}. This Studio can't look inside.`
-          : 'It checks who asks, whether the tool is approved, and how often they call.',
+          : c.gateway && isSimple(c.gateway)
+            ? 'It checks who asks, and whether the tool is approved.'
+            : 'It checks who asks, whether the tool is approved, and how often they call.',
+      };
+    case 'entry':
+      return {
+        does: 'The call starts inside your network',
+        means: `You lent Microsoft a small part of it, for Cowork's environment. That is subnet delegation.`,
       };
     case 'before':
       return { does: 'Purview and Defender read what is sent', means: 'The call waits until they have decided.' };
     case 'system':
-      return { does: `Your gateway asks ${system}`, means: `${over} ${sees}` };
+      return c.path === 'extended'
+        ? { does: `It goes straight to ${system}`, means: `It never touches the internet. ${sees}` }
+        : { does: `Your gateway asks ${system}`, means: `${over} ${sees}` };
     case 'after':
       return { does: 'Purview and Defender read the answer', means: 'It waits until they have decided, too.' };
     case 'out':
@@ -194,7 +216,7 @@ export function tellStop(
 export function isWhole(points: PointId[], { exchanges }: CallRoute, stoppedBy: '' | 'gateway' | 'checks'): boolean {
   if (stoppedBy === 'gateway') return exchanges.length > 0;
   if (stoppedBy === 'checks') return exchanges.some((x) => x.verdict === 'stopped');
-  const due = points.filter((p) => p !== 'out');
+  const due = points.filter((p) => p !== 'entry' && p !== 'out');
   // Before the call itself, the gateway only opens a session with the system.
   const opens = (x: Exchange) => x.point === 'system' && x.purpose !== '' && x.purpose !== 'tools/call';
   return (
@@ -205,6 +227,13 @@ export function isWhole(points: PointId[], { exchanges }: CallRoute, stoppedBy: 
 
 /** Header in which the Studio asks the REST API behind an MCP server on API Management to record a call as well. */
 export const INNER_TRACE_HEADER = 'x-studio-trace';
+
+/**
+ * Headers that API Management adds to a call for a system of the customer's own: the address that was called on the
+ * gateway, and the program that called it. The system's record of the call then says both.
+ */
+export const CONNECTION_HEADER = 'x-gateway-connection';
+export const PROGRAM_HEADER = 'x-gateway-program';
 
 const SECRET =
   /authorization$|cookie|api-?key|(subscription|functions)-key|token|secret|password|session-id|^x-studio-trace$/i;
@@ -227,6 +256,7 @@ const MEANING: [RegExp, string][] = [
   [/^authorization$/, 'Proves who is asking. The token itself is never shown.'],
   [/^client-ip$/, 'The address that the request came from.'],
   [/^x-forwarded-for$/, 'Every address it came through. Only trust the last one.'],
+  [/^x-ms-subnet-delegation-enabled$/, "Microsoft's own mark: it ran in the subnet you delegated."],
   [/^traceparent$/, 'Joins every record of this call together.'],
   [/^host$/, 'The name that the caller asked for.'],
   [/^user-agent$/, 'The program that sent the request.'],
@@ -245,6 +275,8 @@ const MEANING: [RegExp, string][] = [
   [/^retry-after$/, 'How many seconds to wait before trying again.'],
   [/^(apim-debug-authorization|x-studio-trace)$/, 'Asks API Management to record this one call.'],
   [/^apim-trace-id$/, 'Where API Management keeps its record of this call.'],
+  [/^x-gateway-connection$/, 'Set by your gateway: the address that was called there.'],
+  [/^x-gateway-program$/, 'Set by your gateway: the program that called, by the ID of its app.'],
   [/^x-ms-correlation-id$/, "Microsoft's number for this call. Quote it to support."],
   [/^(x-ms-(nexus-source-)?environment-id|environmentid)$/, "The environment that made the call, one of Microsoft's."],
   [/^(forwarded|x-forwarded-host)$/, 'How the request was addressed one hop earlier.'],

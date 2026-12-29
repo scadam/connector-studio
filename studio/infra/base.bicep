@@ -174,7 +174,7 @@ resource vnet 'Microsoft.Network/virtualNetworks@2024-05-01' = {
         properties: {
           addressPrefix: '10.50.3.0/27'
           networkSecurityGroup: { id: nsg.id }
-          // Private endpoints ignore network rules unless this is on.
+          // Private endpoints ignore network rules unless this is on. Setup adds a rule that keeps joined networks out.
           privateEndpointNetworkPolicies: 'NetworkSecurityGroupEnabled'
         }
       }
@@ -374,14 +374,20 @@ resource gateway 'Microsoft.ApiManagement/aigateways@2026-11-01' = {
   }
 }
 
+// A second gateway that Agent 365 can't take in, for the path that shows what a gateway does by itself. The first million
+// calls a month are free. Sweden Central is the only region of the AI Gateway without this tier.
 resource apim 'Microsoft.ApiManagement/service@2024-05-01' = if (apiManagement) {
-  name: 'apim-studio-${suffix}'
-  location: location
+  name: 'apim-classic-${suffix}'
+  location: location == 'swedencentral' ? 'northeurope' : location
   tags: tags
-  sku: { name: 'BasicV2', capacity: 1 }
-  identity: { type: 'SystemAssigned' }
+  sku: { name: 'Consumption', capacity: 0 }
+  // With this identity it signs in to a system as each person, without a stored secret.
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: { '${gatewayIdentity.id}': {} }
+  }
   properties: {
-    publisherName: 'Connector Studio'
+    publisherName: 'Copilot Connector Studio'
     publisherEmail: contactEmail
   }
 }
@@ -408,4 +414,3 @@ output gatewayId string = gateway.id
 output gatewayName string = gateway.name
 output gatewayPrincipalId string = gateway.identity.principalId
 output gatewayHost string = gateway.properties.frontend.defaultHostname
-output apimId string = apiManagement ? apim.id : ''

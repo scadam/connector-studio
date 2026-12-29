@@ -11,6 +11,7 @@ import {
   Info20Regular,
   MoreHorizontal20Regular,
   Router24Regular,
+  ShieldLock24Regular,
   Warning20Filled,
 } from '@fluentui/react-icons';
 import {
@@ -35,6 +36,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { hold } from '../lib/version.ts';
 
 export type Tone = 'ok' | 'warn' | 'stop' | 'info' | '';
 
@@ -78,6 +80,7 @@ export const Pill = ({ tone = '', children, title }: { tone?: Tone; children: Re
 const STATUS_TONE: Record<Status, Tone> = {
   released: 'ok',
   preview: 'warn',
+  'private-preview': 'warn',
   'not-available': 'stop',
   'not-documented': '',
 };
@@ -120,6 +123,7 @@ const PATH_ICON: Record<PathId, typeof Globe24Regular> = {
   gateway: Router24Regular,
   registered: CheckmarkStarburst24Regular,
   managed: Cloud24Regular,
+  extended: ShieldLock24Regular,
 };
 /** A path's sign, with the number that people know it by. */
 export function PathTile({ path, size = '' }: { path: PathId; size?: 's' | 'xs' | '' }) {
@@ -286,7 +290,7 @@ export function Empty({
   );
 }
 
-export const Loading = ({ label = 'Loading' }: { label?: string }) => (
+export const Loading = ({ label = 'Loading' }: { label?: ReactNode }) => (
   <div className="empty" role="status">
     <span className="spin" />
     <span className="small muted">{label}</span>
@@ -310,6 +314,7 @@ export function Dialog({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const id = useId();
+  useEffect(hold, []);
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     const find = (what: string) => ref.current?.querySelector<HTMLElement>(what);

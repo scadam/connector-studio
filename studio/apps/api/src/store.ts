@@ -12,11 +12,16 @@ import {
 import type { Config } from './config.ts';
 import { conflict } from './problem.ts';
 
+/** A PC on which somebody had the Start-Studio window open. It does WIQD's work. */
 export interface Helper {
   id: string;
+  /** Who that was. */
+  person?: string;
   name: string;
   machine: string;
   wiqd: string;
+  /** The file that opens the window. It can hold somebody's user name, so only that person sees it. */
+  start?: string;
   seenAt: string;
 }
 

@@ -33,7 +33,7 @@ function choose(groups: Connection[][], room: number): Connection[] {
 
 /**
  * The whole story in one picture, from left to right: the four parts of Copilot, the plugin that works in all of them,
- * the four paths, and the systems that each one leads to.
+ * the five paths, and the systems that each one leads to.
  */
 export function ConnectionMap({ connections }: { connections: Connection[] }) {
   const [ref, { width, height }] = useSize<HTMLDivElement>();
@@ -108,7 +108,7 @@ export function ConnectionMap({ connections }: { connections: Connection[] }) {
               : COPILOT_PARTS.map((p, i) => {
                   const d = curve(card - 8, partY(i), plugX + 4, middle);
                   return (
-                    <g key={p.id}>
+                    <g key={p.id} className={unsure(p.id, over) ? 'faint' : ''}>
                       <path d={d} stroke="url(#g-parts)" />
                       <Pulse along={d} color="var(--direct-b)" seconds={2.4} head={i * 0.6} />
                     </g>
@@ -150,7 +150,7 @@ export function ConnectionMap({ connections }: { connections: Connection[] }) {
             {COPILOT_PARTS.map((p) => (
               <span
                 key={p.id}
-                className="map-part"
+                className={`map-part ${unsure(p.id, over) ? 'faint' : ''}`}
                 style={{ height: partHeight, marginBottom: PART_GAP }}
                 title={`“${p.ask}”: ${p.does}`}
               >
@@ -172,7 +172,7 @@ export function ConnectionMap({ connections }: { connections: Connection[] }) {
             <b>Plugin</b>
           </Link>
           <p className="map-head" style={{ left: hubX, top: hubY(0) - hubHeight / 2 - HEAD + 4 }}>
-            <b>Four paths</b>
+            <b>Five paths</b>
             <Link to="/paths">What each lets you do</Link>
           </p>
           {PATHS.map((path, i) => (
@@ -234,6 +234,9 @@ export function ConnectionMap({ connections }: { connections: Connection[] }) {
     </div>
   );
 }
+
+/** It is Cowork's own environment that joins the network, so there the other parts may not reach the system. */
+const unsure = (part: string, path: PathId | null) => part !== 'cowork' && path === 'extended';
 
 /** A dot that travels along a line. It starts part-way: one that waits for its turn would sit in the corner. */
 const Pulse = ({ along, color, seconds, head }: { along: string; color: string; seconds: number; head: number }) => (

@@ -8,6 +8,7 @@ import {
   isOwnGateway,
   isPublished,
   isRegistered,
+  isSimple,
   type Tool,
 } from './model.ts';
 import { callable } from './tools.ts';
@@ -112,7 +113,10 @@ export function watchOf(c: Watched): { calls: Statement; stops: Statement } {
       stops: { has: 'no', text: 'Nothing', note: 'Only the whole plugin', why: only },
     };
   }
-  const refuses = 'Your gateway refuses tools nobody approved, people without access and too many calls.';
+  const refuses =
+    gateway && isSimple(gateway)
+      ? 'Your gateway refuses tools nobody approved, and people without access.'
+      : 'Your gateway refuses tools nobody approved, people without access and too many calls.';
   const blind = `${refuses} It doesn't look at what a call contains.`;
   if (gateway?.kind === 'api-management') {
     const missing = 'Azure API Management has no such check. An Azure AI Gateway has.';
@@ -160,17 +164,17 @@ export function watchOf(c: Watched): { calls: Statement; stops: Statement } {
  */
 export function noteOf(c: Pick<ConnectionInput, 'displayName' | 'path' | 'system'>): string {
   const { note } = nameParts(c.displayName);
-  const aside = isOwnGateway(c.path) ? '' : asideOf(c.path, isInside(c));
+  const aside = isOwnGateway(c.path) ? '' : asideOf({ path: c.path, inside: isInside(c) });
   return aside && note.endsWith(aside) ? note.slice(0, -aside.length).replace(/,\s*$/, '') : note;
 }
 
 /** Parts of a connection that Microsoft still calls a preview. */
 export function previewsOf(c: Watched): string[] {
-  const reads = isPublished(c) && c.gateway?.kind !== 'api-management' && c.protection.purview !== 'off';
+  const ai = isPublished(c) && c.gateway?.kind !== 'api-management';
   return [
     ...(isManaged(c.path) ? ['this path'] : c.path === 'registered' ? ['what Agent 365 adds'] : []),
-    ...(isInside(c) && isPublished(c) ? ["the gateway's way into your network"] : []),
-    ...(reads ? ['the Purview and Defender checks'] : []),
+    ...(isInside(c) && ai ? ["the gateway's way into your network"] : []),
+    ...(ai && c.protection.purview !== 'off' ? ['the Purview and Defender checks'] : []),
   ];
 }
 

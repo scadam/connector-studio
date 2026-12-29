@@ -28,6 +28,7 @@ import { strToU8, zipSync } from 'fflate';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { WherePluginsWork } from '../components/parts.tsx';
+import { isOpen, StartTip } from '../components/start-tip.tsx';
 import { OnlyIn } from '../components/switcher.tsx';
 import { toast } from '../components/toast.tsx';
 import {
@@ -45,10 +46,11 @@ import {
   Standing,
   Tabs,
 } from '../components/ui.tsx';
-import { api, type Etag, type Helper, openFile, save as saveFile } from '../lib/api.ts';
+import { api, type Etag, openFile, save as saveFile } from '../lib/api.ts';
 import { ago, count } from '../lib/format.ts';
 import { messageOf, reload, setQuery, useAction, useQuery } from '../lib/query.ts';
 import { useStudio } from '../lib/studio.ts';
+import { hold } from '../lib/version.ts';
 import { useWorkspace } from '../lib/workspace.ts';
 import { CheckRow, GroupPicker } from './connect-steps.tsx';
 
@@ -204,6 +206,7 @@ function Editor({
   const view = (params.get('view') as View | null) ?? (plugin?.state === 'deployed' ? 'deploy' : 'about');
   const [draft, setDraft] = useState(start);
   const [dirty, setDirty] = useState(!plugin);
+  useEffect(() => (dirty ? hold() : undefined), [dirty]);
   const navigate = useNavigate();
   const change = (patch: Partial<PluginInput>) => {
     setDirty(true);
@@ -622,9 +625,6 @@ function Skills({
   );
 }
 
-const ONLINE = 90_000;
-export const helperOnline = (h: Helper | null | undefined) => Boolean(h && Date.now() - Date.parse(h.seenAt) < ONLINE);
-
 function Deploy({
   plugin,
   checks,
@@ -646,7 +646,8 @@ function Deploy({
   const overview = useQuery('overview', api.overview, 15_000);
   const job = plugin ? jobs.data?.find((j) => j.subjectId === plugin.id) : undefined;
   const working = job?.state === 'queued' || job?.state === 'running';
-  const online = helperOnline(overview.data?.helper);
+  const pc = overview.data?.helper;
+  const online = isOpen(pc);
   useEffect(() => {
     if (plugin && job?.finishedAt) reload(`plugin-${plugin.id}`, 'plugins');
   }, [job?.finishedAt, plugin?.id]);
@@ -693,23 +694,21 @@ function Deploy({
           <Pill tone={online ? 'ok' : 'warn'}>
             {online ? (
               <>
-                <DesktopCheckmark20Regular style={{ width: 14, height: 14 }} /> Ready on{' '}
-                {overview.data?.helper?.machine}
+                <DesktopCheckmark20Regular style={{ width: 14, height: 14 }} /> Ready on {pc?.machine}
               </>
             ) : (
-              'Helper is not running'
+              'Start-Studio is closed'
             )}
           </Pill>
         </div>
         {!online ? (
           <Note tone="warn">
-            The helper is the Start-Studio window on your PC. Open it, and it uploads the plugin with your own sign-in
-            and WIQD, Microsoft's tool for plugins. Work that is waiting starts by itself.
+            The upload needs the Start-Studio window on your PC. <StartTip />
           </Note>
         ) : (
           <p className="small muted">
-            The helper, which is the Start-Studio window on {overview.data?.helper?.machine}, uploads it with your own
-            sign-in and WIQD, Microsoft's tool for plugins.
+            The Start-Studio window on {pc?.machine} does the upload, with the sign-in of {pc?.name} and WIQD,
+            Microsoft's tool for plugins.
           </p>
         )}
         {job ? (
@@ -770,7 +769,7 @@ export function Pipeline({ job }: { job: Job }) {
     <div className="pipe">
       <p className="small muted">
         {waiting
-          ? 'Waiting for the helper to pick it up'
+          ? 'Waiting for the Start-Studio window'
           : job.state === 'running'
             ? `Running for ${job.runner}`
             : `${job.state === 'succeeded' ? 'Finished' : 'Stopped'} ${ago(job.finishedAt)}`}

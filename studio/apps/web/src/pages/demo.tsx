@@ -23,6 +23,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { AreaIcon } from '../components/area.tsx';
 import { DemoWindow, text } from '../components/demo-window.tsx';
 import { WhatIsReal } from '../components/real.tsx';
+import { StartTip } from '../components/start-tip.tsx';
 import { toast } from '../components/toast.tsx';
 import { Button, Dialog, Empty, Loading, Note, Paged, PathTile, standing } from '../components/ui.tsx';
 import { api } from '../lib/api.ts';
@@ -180,7 +181,7 @@ export function DemoPage() {
           <section className="card fill">
             {!running ? (
               <Empty title="The demo systems aren't running yet">
-                Open Start-Studio on your PC and switch on the demo systems. It takes a few minutes.
+                Open Start-Studio on your PC, and choose “Add or update”. It takes a few minutes. <StartTip />
               </Empty>
             ) : records.error ? (
               <Empty

@@ -404,6 +404,11 @@ mark {
     var(--fence) border-box;
 }
 
+.extended .path-fence {
+  flex: 1 1 auto;
+  max-width: 236px;
+}
+
 .path-fence > svg {
   position: absolute;
   top: -10px;
@@ -532,7 +537,7 @@ mark {
   color: #4d33bd;
 }
 
-/* What each path lets you do: fifteen questions down, four paths across, and the chosen answer beside them */
+/* What each path lets you do: fifteen questions down, five paths across, and the chosen answer beside them */
 .purpose-key {
   flex-wrap: wrap;
   gap: 2px 18px;
@@ -547,7 +552,7 @@ mark {
 
 .control-table {
   --lead: 72px;
-  --across: minmax(0, 1.8fr) repeat(4, minmax(0, 1fr));
+  --across: minmax(0, 1.8fr) repeat(5, minmax(0, 1fr));
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   overflow: hidden;

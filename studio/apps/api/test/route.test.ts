@@ -1,3 +1,4 @@
+import { isWhole } from '@studio/core';
 import { describe, expect, it } from 'vitest';
 import { type ApimTrace, innerTraceId, readApimTrace } from '../src/services/apim-trace.ts';
 import { subnetOf } from '../src/services/network.ts';
@@ -70,6 +71,22 @@ describe('one call in the log', () => {
     });
     expect(readRoute([]).found).toBe(false);
   });
+
+  it('has both sides when it came through API Management, from what the gateway told the system', () => {
+    const passed = {
+      ...arrived,
+      'oauth.client_id': 'exchange',
+      'http.request.header.x-gateway-connection': '["apim.azure-api.net/hr"]',
+      'http.request.header.x-gateway-program': '["copilot"]',
+    };
+    const route = readRoute([span('there', '', { Kind: 'Server', Service: 'hr' }, passed)], 'there');
+    expect(route.exchanges.map((x) => [x.point, x.url, x.caller?.app.id])).toEqual([
+      ['in', 'https://apim.azure-api.net/hr', 'copilot'],
+      ['system', 'https://hr.internal.contoso.com/mcp', 'exchange'],
+    ]);
+    // So the page knows that it has all of the call, and doesn't wait for more.
+    expect(isWhole(['in', 'system', 'out'], route, '')).toBe(true);
+  });
 });
 
 describe("API Management's own record", () => {
@@ -113,6 +130,39 @@ describe("API Management's own record", () => {
     expect(innerTraceId(outer)).toBe('inner');
     const { exchanges } = readApimTrace(outer, inner, 200, 120);
     expect(exchanges[1]).toMatchObject({ url: 'https://prices.example/api', status: 401, at: 20, ms: 70 });
+  });
+
+  it('never shows a token of the sign-in swap, and reads the address behind the front door', () => {
+    const swapped = {
+      traceEntries: {
+        inbound: [
+          {
+            source: 'api-inspector',
+            elapsed: at(0),
+            data: {
+              request: {
+                method: 'POST',
+                url: 'https://x.azure-api.net/hr',
+                headers: [
+                  { name: 'CLIENT-IP', value: '10.0.32.22:58936' },
+                  { name: 'X-Forwarded-For', value: '192.0.2.44:49858' },
+                  // It writes this one as a number.
+                  { name: 'Content-Length', value: 105 },
+                ],
+              },
+            },
+          },
+          { source: 'send-request', elapsed: at(9), data: { message: 'Request is being forwarded.' } },
+          { source: 'send-request', elapsed: at(90), data: { message: 'POST request has been sent.' } },
+          { source: 'other', elapsed: at(91), data: { message: 'Bearer eyJ0eXAiOiJKV1Qi.eyJhdWQi.x' } },
+          { source: 'set-header', elapsed: at(92), data: { message: 'Authorization was set' } },
+        ],
+      },
+    };
+    const [first] = readApimTrace(swapped, null, 200, 120).exchanges;
+    expect(first?.capture?.from).toBe('192.0.2.44');
+    expect(first?.capture?.request).toContainEqual({ name: 'content-length', value: '105' });
+    expect(first?.steps).toEqual([{ name: 'send-request', detail: 'POST request has been sent.' }]);
   });
 
   it("gives the caller's address without its port, and never the token or the Studio's own marks", () => {

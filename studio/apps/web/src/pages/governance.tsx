@@ -355,7 +355,7 @@ function CheckAll({ all, onUnread }: { all: Item[]; onUnread: (unread: Unread) =
           setDone((n) => n + 1);
         }
       };
-      // Four at a time, so that a slow system doesn't hold up the others.
+      // One that only Cowork's environment reaches can take two minutes. The others needn't wait for it.
       await Promise.all([work(), work(), work(), work()]);
       onUnread(unread);
       return { changed, held, missed: live.filter((c) => unread[c.id]).map((c) => c.displayName) };

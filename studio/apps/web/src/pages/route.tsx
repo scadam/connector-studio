@@ -1,4 +1,4 @@
-import { Send20Regular } from '@fluentui/react-icons';
+import { NetworkCheck20Regular, Send20Regular } from '@fluentui/react-icons';
 import {
   azureGateway,
   callable,
@@ -18,7 +18,9 @@ import { Link, useSearchParams } from 'react-router';
 import { Inspector } from '../components/inspector.tsx';
 import { OUTCOME } from '../components/journey.tsx';
 import { type PointState, RouteMap } from '../components/route-map.tsx';
+import { isOpen, StartTip } from '../components/start-tip.tsx';
 import { Story } from '../components/story.tsx';
+import { toast } from '../components/toast.tsx';
 import { Button, Pill } from '../components/ui.tsx';
 import { api, sentCalls, type ToolCall } from '../lib/api.ts';
 import { ago } from '../lib/format.ts';
@@ -33,6 +35,32 @@ const isEasy = (t: Tool) => t.access === 'read' && !(t.inputSchema.required as s
 /** How long the Studio keeps looking for a new call in the log. It normally takes about ten seconds. */
 const PATIENCE = 45_000;
 
+/** Has the Start-Studio window run Microsoft's network test, and says when it is done. */
+function useNetworkTest(c: Connection) {
+  const [id, setId] = useState('');
+  const pc = useQuery('overview', api.overview).data?.helper;
+  const jobs = useQuery(id ? 'jobs' : null, api.jobs, 2500);
+  const job = jobs.data?.find((j) => j.id === id);
+  useEffect(() => {
+    if (!job?.finishedAt) return;
+    setId('');
+    reload(`connection-${c.id}`, `facts-${c.id}`);
+    if (job.state === 'succeeded') toast('ok', "Cowork's environment reached the system.");
+    else toast('stop', job.error || 'The test stopped.');
+  }, [job?.finishedAt, job?.state, job?.error, c.id]);
+  const [start, starting] = useAction(async () => setId((await api.testNetwork(c.id)).id));
+  return {
+    start,
+    running: starting || id !== '',
+    waiting:
+      job?.state === 'running' ? (
+        'Microsoft is testing it. After a quiet time this can take two minutes.'
+      ) : (
+        <>Waiting for the Start-Studio window on your PC. {isOpen(pc) ? null : <StartTip />}</>
+      ),
+  };
+}
+
 /** Follows one call along its route. Every numbered stop shows what passed there, or says why nobody can see it. */
 export function RouteView({ c }: { c: Connection }) {
   const { me } = useStudio();
@@ -40,7 +68,8 @@ export function RouteView({ c }: { c: Connection }) {
   /** The stop that people look into. Empty while the route is told in plain words. */
   const [point, setPoint] = useState<PointId | ''>('');
   const published = isPublished(c);
-  const logged = published && c.gateway?.kind === 'ai-gateway';
+  const joined = c.path === 'extended' && !isRegistered(c);
+  const logged = published;
   /** The call that was just sent, here or on another page, and that may not be in the log yet. */
   const [awaited, setAwaited] = useState(() => {
     const [first = ''] = (params.get('call') ?? '').split('.');
@@ -48,14 +77,19 @@ export function RouteView({ c }: { c: Connection }) {
   });
   const facts = useQuery(`facts-${c.id}`, () => api.facts(c.id)).data ?? null;
   const calls = useQuery(logged ? 'calls-24' : null, () => api.calls(24), 15_000);
+  // No gateway sees these, so the system itself has to report them.
+  const arrivals = useQuery(joined && c.deployed ? `arrivals-${c.id}` : null, () => api.arrivals(c.id), 15_000);
+  const test = useNetworkTest(c);
 
-  const recent = (calls.data?.latest ?? []).filter((x) => x.server === azureGateway(c)?.server && x.tool).slice(0, 25);
+  const recent = joined
+    ? (arrivals.data ?? [])
+    : (calls.data?.latest ?? []).filter((x) => x.server === azureGateway(c)?.server && x.tool).slice(0, 25);
   const [trace = '', request = ''] = (params.get('call') || (recent[0] ? keyOf(recent[0]) : '')).split('.');
   const entry = recent.find((x) => x.trace === trace && (!request || x.request === request));
   const own = sentCalls.get(trace);
   const waiting = trace !== '' && awaited === trace;
   const log = useQuery(
-    logged && trace ? `route-${trace}-${request}` : null,
+    (logged || joined) && trace ? `route-${trace}-${request}` : null,
     () => api.route(trace, request),
     waiting ? 2500 : 0,
   );
@@ -107,13 +141,15 @@ export function RouteView({ c }: { c: Connection }) {
   }
 
   const stateOf = (id: PointId): PointState => {
+    if (id === 'entry') return test.running ? 'waiting' : c.networkTest ? 'seen' : 'idle';
     if (!trace) return 'idle';
     if (own && (id === 'in' || id === 'out')) return 'seen';
     if (seen && (id === 'out' || seen.exchanges.some((x) => x.point === id))) return 'seen';
     if (waiting || log.loading) return 'waiting';
     // Only a call that was stopped can have ended before this point. Otherwise the log misses a part.
     if (seen && stoppedBy) return 'never';
-    return logged ? 'missing' : 'blind';
+    // API Management keeps its own log. Of its calls, the Studio's log has only what the systems report themselves.
+    return c.gateway?.kind === 'api-management' && own ? 'blind' : logged || joined ? 'missing' : 'blind';
   };
   const timeOf = (id: PointId) =>
     id === 'out'
@@ -135,9 +171,11 @@ export function RouteView({ c }: { c: Connection }) {
     ? `${titleOf(own.tool)}, sent from here just now`
     : trace
       ? 'An earlier call'
-      : calls.loading && logged
+      : (calls.loading && logged) || (arrivals.loading && joined && c.deployed)
         ? 'Reading the log'
-        : 'No call to follow yet';
+        : joined
+          ? 'No call from Cowork yet'
+          : 'No call to follow yet';
   const arrived = seen?.exchanges.findLast((x) => x.point === 'system')?.capture?.from ?? '';
   const caller = own
     ? { app: 'this Studio', person: me.name }
@@ -199,18 +237,30 @@ export function RouteView({ c }: { c: Connection }) {
               <Send20Regular /> Send a call
             </Link>
           ) : null}
+          {joined && canBuild ? (
+            <Button
+              busy={test.running}
+              icon={<NetworkCheck20Regular />}
+              onClick={() => {
+                setPoint('entry');
+                void test.start();
+              }}
+            >
+              Test the way in
+            </Button>
+          ) : null}
         </div>
         <RouteMap
           connection={c}
           facts={facts}
           caller={caller}
-          entry={arrived}
+          entry={arrived || (joined ? (c.networkTest?.from ?? '') : '')}
           states={states}
           times={times}
           titles={each((id) => told[id].does)}
           picked={point}
           onPick={setPoint}
-          moving={sending}
+          moving={sending || test.running}
           halted={stoppedBy}
         />
       </section>
@@ -227,7 +277,7 @@ export function RouteView({ c }: { c: Connection }) {
             void log.refresh();
           }}
           canSend={canSend}
-          waiting="Waiting for the log. It has a new call after about ten seconds."
+          waiting={point === 'entry' ? test.waiting : 'Waiting for the log. It has a new call after about ten seconds.'}
           facts={facts}
           seen={seen}
           own={own}

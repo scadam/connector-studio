@@ -2,6 +2,7 @@ import {
   AGENT365_HOST,
   AI_GATEWAY_API,
   APIM_API,
+  type ApimOptions,
   type AzureGateway,
   azureGateway,
   callable,
@@ -17,6 +18,7 @@ import {
   INNER_TRACE_HEADER,
   isAgent365,
   isInside,
+  isManaged,
   isPublished,
   isRegistered,
   type McpDiscovery,
@@ -46,13 +48,13 @@ import {
   type VisitStart,
 } from '@studio/core';
 import type { Auth, User } from './auth.ts';
-import { APIM_SCOPE_NAME, type Config } from './config.ts';
+import { APIM_SCOPE_NAME, apimScope, type Config } from './config.ts';
 import { Problem } from './problem.ts';
 import { innerTraceId, readApimTrace } from './services/apim-trace.ts';
 import { Arm, ARM_SCOPE, type GatewayServer, type GatewaySummary } from './services/arm.ts';
 import { type AuditPage, type DirectoryItem, Graph, GRAPH_SCOPE, type Label } from './services/graph.ts';
 import { addressesOf, isOnInternet, subnetOf } from './services/network.ts';
-import { type CallLog, type RegistryServer, searchRegistry, Telemetry } from './services/signals.ts';
+import { type CallLog, type RegistryServer, searchRegistry, Telemetry, type ToolCall } from './services/signals.ts';
 import { recorded } from './services/wire.ts';
 import type { CatalogEntry } from './store.ts';
 
@@ -108,6 +110,8 @@ export interface Cloud {
   activity(user: User, hours: number): Promise<CallLog>;
   /** One of those calls, request by request. */
   route(user: User, trace: string, request: string): Promise<CallRoute>;
+  /** The newest calls that reached a connection's system without passing the gateway, as the system reported them. */
+  arrivals(user: User, c: Connection): Promise<ToolCall[]>;
   /** The names, addresses and networks along a connection's route, looked up now. */
   facts(user: User, c: Connection): Promise<RouteFacts>;
   /** A demo system's records as this person sees them, after putting everything back if asked. */
@@ -159,6 +163,23 @@ const connectFirst = (text: string) =>
     link: connectPage(text),
   });
 
+/** What API Management needs to check callers by itself, and to sign in to a system as the person. */
+export const apimOptions = (
+  config: Config,
+  { audience }: Pick<Connection, 'audience'>,
+  gateway: AzureGateway,
+  maker: string,
+  spec = '',
+): ApimOptions => ({
+  serviceId: gateway.id,
+  tenantId: config.tenantId,
+  audience: config.exchangeClientId,
+  scope: APIM_SCOPE_NAME,
+  identityClientId: config.gatewayIdentityClientId,
+  holders: audience.kind === 'groups' ? audience.groups.map((g) => g.id) : [maker],
+  ...(spec ? { spec } : {}),
+});
+
 /** Microsoft's own clients that people may point at the same gateway. These IDs are the same in every tenant. */
 const KNOWN_APPS: Record<string, string> = {
   '04b07795-8ddb-461a-bbee-02f9e1bf7b46': 'Azure CLI',
@@ -172,10 +193,19 @@ const GREETING = 2;
 const ACCESS_SPREADS = 12_000;
 
 /**
- * Says what a published address offers right now, as often as somebody asks. Nothing runs. The instances of an AI Gateway
+ * How long to look for a change, and how long to pause in between. Large tiers of API Management take their time: 28 to
+ * 48 seconds, measured on 29 December 2026. Its Consumption tier and an AI Gateway need less than ten.
+ */
+const LOOKING = {
+  'ai-gateway': { pause: 1000, limit: 60_000 },
+  'api-management': { pause: 2500, limit: 90_000 },
+};
+
+/**
+ * Says what a published address offers right now, as often as somebody asks. Nothing runs. The instances of a gateway
  * share a greeting, so one is enough for all looks.
  */
-function watch(kind: AzureGateway['kind'], url: string, token: string) {
+function watch(url: string, token: string) {
   let greeted: Promise<McpClient> | null = null;
   const greet = async () => {
     const client = new McpClient(url, gatewayFetch, { token, timeoutMs: 8000 });
@@ -184,7 +214,6 @@ function watch(kind: AzureGateway['kind'], url: string, token: string) {
   };
   return async (): Promise<{ state: 'open' | 'closed' | 'refused' | 'signed-out' | 'missing'; tools: RawTool[] }> => {
     try {
-      if (kind !== 'ai-gateway') return await greet().then(() => ({ state: 'open', tools: [] }));
       greeted ??= greet();
       return { state: 'open', tools: await (await greeted).listTools() };
     } catch (error) {
@@ -198,6 +227,10 @@ function watch(kind: AzureGateway['kind'], url: string, token: string) {
     }
   };
 }
+
+/** Agent 365 holds its role on every gateway of the tenant, also on one in a tier that it doesn't take in. */
+const knownToAgent365 = async (azure: Arm, { id, governable }: GatewaySummary): Promise<boolean> =>
+  governable && azure.toolsGatewayConnected(id);
 
 export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud {
   const arm = async (user: User) => new Arm(await auth.tokenFor(user, ARM_SCOPE));
@@ -250,23 +283,31 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
   const gatewayToken = (user: User, c: Connection) =>
     auth.tokenFor(
       user,
-      c.gateway?.kind === 'api-management'
-        ? `api://${config.apimAudience}/${APIM_SCOPE_NAME}`
-        : 'https://ai.gateway.azure.com/.default',
+      c.gateway?.kind === 'api-management' ? apimScope(config) : 'https://ai.gateway.azure.com/.default',
     );
+
+  /**
+   * API Management signs in to a system with the managed identity of the Studio's gateway. The setup gives it to the
+   * instance that it makes. For any other one, its owner decides.
+   */
+  async function assertTrusted(azure: Arm, gateway: AzureGateway) {
+    const wanted = config.gatewayIdentityClientId;
+    if ((await azure.identities(gateway.id)).has(wanted)) return;
+    const name = (await azure.identities(config.defaultGatewayId)).get(wanted) ?? wanted;
+    throw new Problem(
+      409,
+      'conflict',
+      `First give ${gateway.name} the managed identity ${name}, in the Azure portal under Managed identities. With it, the gateway signs in to the system as each person.`,
+    );
+  }
 
   async function putServer(user: User, c: Connection, options: Pick<PublishOptions, 'mode' | 'secret' | 'spec'>) {
     const gateway = azureGateway(c);
     if (!gateway) throw new Problem(400, 'invalid', 'Choose a gateway first.');
     const azure = await arm(user);
     if (gateway.kind === 'api-management') {
-      const resources = compileApim(c, {
-        serviceId: gateway.id,
-        tenantId: config.tenantId,
-        audience: config.apimAudience,
-        scope: APIM_SCOPE_NAME,
-        ...(options.spec ? { spec: options.spec } : {}),
-      });
+      const resources = compileApim(c, apimOptions(config, c, gateway, user.id, options.spec));
+      if (c.signIn.kind === 'entra') await assertTrusted(azure, gateway);
       for (const r of resources) await azure.replace(`${gateway.id}${r.path}`, APIM_API, r.body);
       return toolServerUrl(c);
     }
@@ -337,7 +378,7 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
       return Promise.all(
         (await azure.gateways()).map(async (g) => ({
           ...g,
-          registered: g.governable ? await azure.toolsGatewayConnected(g.id).catch(() => null) : false,
+          registered: await knownToAgent365(azure, g).catch(() => null),
         })),
       );
     },
@@ -347,7 +388,7 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
       const gateway = await azure.gateway(id);
       const [servers, connected] = await Promise.all([
         azure.servers(gateway),
-        azure.toolsGatewayConnected(gateway.id).catch(() => false),
+        knownToAgent365(azure, gateway).catch(() => false),
       ]);
       return { gateway, servers, connected };
     },
@@ -364,14 +405,11 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
           await azure.replace(`${gateway.id}/apis/${gateway.server}/policies/policy`, APIM_API, policy);
           return;
         }
-        const resources = compileApim(c, {
-          serviceId: gateway.id,
-          tenantId: config.tenantId,
-          audience: config.apimAudience,
-          scope: APIM_SCOPE_NAME,
-          spec: '{}',
-        });
-        for (const r of resources.filter((x) => !x.path.endsWith('-rest'))) {
+        const maker = c.deployed?.by.id ?? user.id;
+        const resources = compileApim(c, apimOptions(config, c, gateway, maker, '{}'));
+        // The rules say which tools of an MCP server get through. For a REST API, that is part of the server itself.
+        const rules = c.system.kind === 'mcp' ? /\/policy$/ : /(?<!-rest)$/;
+        for (const r of resources.filter((x) => rules.test(x.path))) {
           await azure.replace(`${gateway.id}${r.path}`, APIM_API, r.body);
         }
         return;
@@ -389,7 +427,7 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
       if (!gateway) return 'seen';
       const { kind, namespace } = gateway;
       await accessArrived(toolServerId(gateway));
-      const look = watch(kind, toolServerUrl(c), await gatewayToken(user, c));
+      const look = watch(toolServerUrl(c), await gatewayToken(user, c));
       const names = (tools: { name: string }[]) =>
         tools
           .map((t) => t.name)
@@ -402,7 +440,8 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
         signedOut = state === 'signed-out' ? signedOut + 1 : 0;
         if (expected === 'closed') return state === 'closed';
         // The old list stays in force for some seconds, so the new one has to be seen, not just an answer.
-        if (state === 'open') return kind !== 'ai-gateway' || names(stripNamespace(namespace, tools)) === approved;
+        if (state === 'open')
+          return names(kind === 'ai-gateway' ? stripNamespace(namespace, tools) : tools) === approved;
         // Someone outside the chosen groups is refused, which still proves that the address is there.
         return state === 'refused' && c.audience.kind === 'groups';
       };
@@ -410,9 +449,10 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
       // look reaches one of them and counts towards this person's own limit. So the Studio watches with single looks,
       // and once the change appears, five at a time have to agree twice. At least half of the limit stays free.
       let left = (c.protection.callsPerMinute ? Math.floor(c.protection.callsPerMinute / 2) : 60) - GREETING;
-      const until = Date.now() + 60_000;
+      const { pause, limit } = LOOKING[kind];
+      const until = Date.now() + limit;
       for (let agreed = 0; left > 0 && Date.now() < until;) {
-        await new Promise((r) => setTimeout(r, agreed ? 2500 : 1000));
+        await new Promise((r) => setTimeout(r, agreed ? 2500 : pause));
         const looks = agreed ? 5 : 1;
         left -= looks;
         const answers = await Promise.all(Array.from({ length: looks }, seen));
@@ -584,6 +624,15 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
       };
     },
 
+    async arrivals(user, c) {
+      const calls = await telemetry.arrivals(c.system.url, 24);
+      const name = await naming(
+        user,
+        calls.map((x) => x.person.id),
+      );
+      return calls.map((x) => ({ ...x, person: name.person(x.person.id), app: name.app(x.app.id) }));
+    },
+
     async facts(user, c) {
       const through = isPublished(c) ? azureGateway(c) : null;
       const known = isRegistered(c);
@@ -591,11 +640,16 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
       // Agent 365 keeps the address of a registered system to itself.
       const host = !known && URL.canParse(c.system.url) ? new URL(c.system.url).hostname : '';
       const inside = isInside(c);
-      const [network, gateway, checks, system, onInternet] = await Promise.all([
+      const [network, extension, gateway, checks, system, onInternet] = await Promise.all([
         // Someone who can't see the network in Azure still gets the rest.
         through?.kind === 'ai-gateway'
           ? arm(user)
               .then((azure) => azure.network(through.id))
+              .catch(() => null)
+          : null,
+        isManaged(c.path) && config.extensionPolicyId
+          ? arm(user)
+              .then((azure) => azure.extension(config.extensionPolicyId))
               .catch(() => null)
           : null,
         through ? addressesOf(through.hostname) : known ? addressesOf(AGENT365_HOST) : [],
@@ -603,6 +657,7 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
         host ? addressesOf(host) : [],
         known ? null : inside ? isOnInternet(host) : true,
       ]);
+      const subnets = network?.subnets ?? extension?.reachable ?? [];
       return {
         gateway: through
           ? { host: through.hostname, addresses: gateway }
@@ -610,8 +665,13 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
             ? { host: AGENT365_HOST, addresses: gateway }
             : null,
         checks: checked ? { host: CHECKS_HOST, addresses: checks } : null,
-        system: { host, addresses: system, subnet: subnetOf(system[0] ?? '', network?.subnets ?? []) },
+        system: { host, addresses: system, subnet: subnetOf(system[0] ?? '', subnets) },
         network: network && { name: network.name, range: network.range, entry: network.entry },
+        extension: extension && {
+          policy: extension.name,
+          region: config.coworkRegion,
+          subnets: extension.joined,
+        },
         onInternet,
       };
     },

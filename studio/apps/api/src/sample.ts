@@ -37,7 +37,17 @@ import type { CallOutcome, Cloud } from './cloud.ts';
 import type { Assignment } from './plugins.ts';
 import { Problem } from './problem.ts';
 import { SampleDemos } from './sample-demos.ts';
-import { hex, sampleCall, sampleFacts, sampleRoute, sampleSent, sampleTraced } from './sample-route.ts';
+import {
+  hex,
+  sampleArrivalRoute,
+  sampleArrivals,
+  sampleCall,
+  sampleFacts,
+  sampleNetworkTest,
+  sampleRoute,
+  sampleSent,
+  sampleTraced,
+} from './sample-route.ts';
 import type { GatewayServer, GatewaySummary } from './services/arm.ts';
 import { readRecord } from './services/graph.ts';
 import type { CallLog, ToolCall } from './services/signals.ts';
@@ -78,24 +88,30 @@ const AI_GATEWAY: GatewaySummary = {
   registered: true,
   subnet: 'snet-gateway',
 };
+/** The one that setup makes. Agent 365 doesn't take in its tier. */
 const APIM: GatewaySummary = {
   ...AI_GATEWAY,
   id: `${SUB}/service/apim-contoso`,
   name: 'apim-contoso',
   kind: 'api-management',
-  tier: 'BasicV2',
+  tier: 'Consumption',
   hostname: 'apim-contoso.azure-api.net',
-  subnet: '',
-};
-const OLD: GatewaySummary = {
-  ...APIM,
-  id: `${SUB}/service/apim-legacy`,
-  name: 'apim-legacy',
-  tier: 'Developer',
-  hostname: 'apim-legacy.azure-api.net',
   governable: false,
   registered: false,
+  subnet: '',
 };
+/** One that another team had already. */
+const APIM_V2: GatewaySummary = {
+  ...APIM,
+  id: `${SUB.replace('rg-connector-studio', 'rg-finance')}/service/apim-finance`,
+  name: 'apim-finance',
+  tier: 'BasicV2',
+  hostname: 'apim-finance.azure-api.net',
+  resourceGroup: 'rg-finance',
+  governable: true,
+  registered: true,
+};
+const GATEWAYS = [AI_GATEWAY, APIM, APIM_V2];
 
 const read = (name: string, title: string, description: string, input: Record<string, unknown> = {}): RawTool => ({
   name,
@@ -291,14 +307,24 @@ function seedConnection({ n, slug, state, input, review, by = adele, hours, comm
   };
   const published = isPublished(base);
   const endpoint = published ? toolServerUrl(base) : base.system.url;
+  const networkTest = base.path === 'extended' ? sampleNetworkTest(ago(Math.min(hours, 5))) : null;
   // The Studio can only try out what it holds a sign-in for.
   const tested = published || isRegistered(base) || (base.path === 'direct' && base.signIn.kind === 'none');
-  const proofs = tested
-    ? [{ kind: 'test', title: `${callable(base.tools)[0]?.name} answered in 318 ms`, detail: '' }]
-    : [];
+  const proofs = networkTest
+    ? [
+        {
+          kind: 'network',
+          title: `Cowork's environment reached the system from ${networkTest.from}, inside your network`,
+          detail: `Its name led to ${networkTest.found.join(', ')}. ${networkTest.tls}`,
+        },
+      ]
+    : tested
+      ? [{ kind: 'test', title: `${callable(base.tools)[0]?.name} answered in 318 ms`, detail: '' }]
+      : [];
   return {
     ...base,
     approval,
+    networkTest,
     deployed: { hash: approval.hash, at, by, endpoint, tools: callable(base.tools).map((t) => t.name) },
     evidence: [
       ...proofs.map((proof) => ({ at: ago(Math.min(hours, 5)), by: by.name, result: 'pass' as const, ...proof })),
@@ -309,9 +335,11 @@ function seedConnection({ n, slug, state, input, review, by = adele, hours, comm
         result: 'pass',
         title: published
           ? `Published ${count(callable(base.tools).length, 'tool')}`
-          : isManaged(base.path) && !isRegistered(base)
-            ? 'Created in Agent 365'
-            : 'Ready for plugins, which call this address themselves',
+          : networkTest
+            ? "Created in Cowork's environment"
+            : isManaged(base.path) && !isRegistered(base)
+              ? 'Created in Agent 365'
+              : 'Ready for plugins, which call this address themselves',
         detail: endpoint,
       },
     ],
@@ -322,6 +350,7 @@ const gateway = (server: string, namespace: string, on = AI_GATEWAY): Connection
   id: on.id,
   name: on.name,
   kind: on.kind,
+  tier: on.tier,
   hostname: on.hostname,
   server,
   namespace,
@@ -597,7 +626,7 @@ export function sampleConnections(): Connection[] {
           source: 'url',
         },
         path: 'registered',
-        gateway: gateway('azure-prices-apim', 'apimprices', APIM),
+        gateway: gateway('azure-prices-apim', 'apimprices', APIM_V2),
         signIn: signIn('none'),
         tools: tools([
           read('list_prices', 'List prices', 'List retail prices that match a filter.', {
@@ -607,6 +636,35 @@ export function sampleConnections(): Connection[] {
         protection: protection({ purview: 'off' }),
         audience: groups(0),
         business: business('Shows that an existing API Management instance works too.', 'public'),
+      },
+    }),
+    seedConnection({
+      n: 9,
+      slug: 'contoso-hr-and-crm-inside',
+      state: 'live',
+      hours: 28,
+      input: {
+        displayName: 'Contoso HR and CRM (private, via Microsoft)',
+        description:
+          "The same private HR and CRM system, reached from Cowork's environment. Nothing faces the internet.",
+        system: {
+          kind: 'mcp',
+          url: 'https://hr-crm.internal.contoso.com/mcp',
+          publisher: 'Contoso',
+          reachable: 'private',
+          serverName: 'Contoso HR and CRM (private)',
+          serverVersion: '1.0.0',
+          protocolVersion: '2025-11-25',
+          specUrl: '',
+          source: 'url',
+        },
+        path: 'extended',
+        gateway: gateway('contoso-hr-and-crm-inside', 'complete'),
+        signIn: signIn('entra', { scopes: ['api://contoso-hr-and-crm/Tools.Access'] }),
+        tools: tools(HR_CRM),
+        protection: protection({ purview: 'off', callsPerMinute: 0 }),
+        audience: groups(0),
+        business: business('Reach the HR system when nothing may face the internet.', 'general'),
       },
     }),
     seedConnection({
@@ -667,6 +725,34 @@ export function sampleConnections(): Connection[] {
         business: business('Let people hand in expenses while they plan a trip.', 'general'),
       },
     }),
+    seedConnection({
+      n: 12,
+      slug: 'contoso-hr-and-crm-apim',
+      state: 'live',
+      hours: 27,
+      input: {
+        displayName: 'Contoso HR and CRM (via API Management)',
+        description: "The same HR and CRM system, through an API Management instance that Agent 365 doesn't know.",
+        system: {
+          kind: 'mcp',
+          url: 'https://hr-crm.contoso.com/mcp',
+          publisher: 'Contoso',
+          reachable: 'internet',
+          serverName: 'Contoso HR and CRM',
+          serverVersion: '1.0.0',
+          protocolVersion: '2025-11-25',
+          specUrl: '',
+          source: 'url',
+        },
+        path: 'gateway',
+        gateway: gateway('contoso-hr-and-crm-apim', 'apimcontoso', APIM),
+        signIn: signIn('entra', { scopes: ['api://contoso-hr-and-crm/Tools.Access'] }),
+        tools: textOnly(tools(HR_CRM, ['create_case'])),
+        protection: protection({ purview: 'off', callsPerMinute: 0 }),
+        audience: groups(0),
+        business: business('Show what a gateway does by itself, without Agent 365.', 'general'),
+      },
+    }),
   ];
 }
 
@@ -686,7 +772,7 @@ export async function seedSample(store: Store): Promise<void> {
     updatedBy: adele,
     updatedAt: ago(hours),
   });
-  const id = (n: number) => connections.find((c) => c.id.endsWith(`-${String(n).padStart(12, '0')}`))!.id;
+  const id = (n: number) => connections[n - 1]!.id;
   await store.put('plugin', {
     ...Plugin.parse({
       id: '50000000-0000-4000-8000-000000000001',
@@ -912,32 +998,44 @@ export function startSampleRunner(app: FastifyInstance): () => void {
         await new Promise((r) => setTimeout(r, 1500));
         continue;
       }
-      const { job, bundle } = assignment;
+      const { job, bundle, network } = assignment;
+      const test: [string, string, string][] = network
+        ? [['network', 'Test the way in', "Microsoft's network test"]]
+        : [];
       const titles: [string, string, string][] =
         job.kind === 'plugin.withdraw'
           ? [['delete', 'Withdraw from Microsoft 365', 'wiqd plugin delete --title-id T_sample']]
-          : job.kind === 'connector.create'
-            ? [['create', 'Create it in Agent 365', 'wiqd connector add --input-file connector.json']]
-            : [
-                ['create', 'Create the project', `wiqd plugin create --name ${bundle?.slug}`],
-                ['skills', `Add ${count(bundle?.skills.length ?? 0, 'skill')}`, 'wiqd plugin add skill'],
-                [
-                  'connections',
-                  `Add ${count(bundle?.connectors.length ?? 0, 'connection')}`,
-                  'wiqd plugin add connector',
-                ],
-                ['validate', 'Validate', 'wiqd plugin validate --mode source'],
-                ...(job.kind === 'plugin.deploy'
-                  ? ([
-                      ['provision', 'Deploy to Microsoft 365', 'wiqd plugin provision --env dev'],
-                      ['share', 'Share with people', 'wiqd plugin share --scope users'],
-                    ] as [string, string, string][])
-                  : ([['package', 'Build the package', 'wiqd plugin package --offline']] as [
-                      string,
-                      string,
-                      string,
-                    ][])),
-              ];
+          : job.kind === 'network.test'
+            ? test
+            : job.kind === 'connector.create'
+              ? [
+                  ...test,
+                  [
+                    'create',
+                    network ? "Create it in Cowork's environment" : 'Create it in Agent 365',
+                    'wiqd connector add --input-file connector.json',
+                  ],
+                ]
+              : [
+                  ['create', 'Create the project', `wiqd plugin create --name ${bundle?.slug}`],
+                  ['skills', `Add ${count(bundle?.skills.length ?? 0, 'skill')}`, 'wiqd plugin add skill'],
+                  [
+                    'connections',
+                    `Add ${count(bundle?.connectors.length ?? 0, 'connection')}`,
+                    'wiqd plugin add connector',
+                  ],
+                  ['validate', 'Validate', 'wiqd plugin validate --mode source'],
+                  ...(job.kind === 'plugin.deploy'
+                    ? ([
+                        ['provision', 'Deploy to Microsoft 365', 'wiqd plugin provision --env dev'],
+                        ['share', 'Share with people', 'wiqd plugin share --scope users'],
+                      ] as [string, string, string][])
+                    : ([['package', 'Build the package', 'wiqd plugin package --offline']] as [
+                        string,
+                        string,
+                        string,
+                      ][])),
+                ];
       const steps: JobStep[] = titles.map(([id, title, command]) => ({
         id,
         title,
@@ -964,6 +1062,7 @@ export function startSampleRunner(app: FastifyInstance): () => void {
           appId: 'sample',
           connectorId: 'shared_sample',
           package: { sha256: 'sample', bytes: 12_288 },
+          ...(network ? { networkTest: sampleNetworkTest(new Date().toISOString()) } : {}),
         },
       });
     }
@@ -990,6 +1089,16 @@ const ANSWERS: Record<string, string> = {
 export function sampleCloud(): Cloud {
   const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
   const demos = new SampleDemos();
+  const seeded = new Set(sampleConnections().map((c) => c.id));
+  /** Nobody has used a connection that a visitor just made. */
+  const arrivals = (c: Connection) =>
+    c.path === 'extended' && c.deployed && seeded.has(c.id)
+      ? sampleArrivals(
+          c,
+          [adele, alex, megan].map(({ id, name }) => ({ id, name })),
+          ago,
+        )
+      : [];
   /** Calls that someone sent from this Studio, newest first. */
   const own: { call: ToolCall; since: number }[] = [];
   /** What the gateways publish now, by its name there. */
@@ -1012,7 +1121,8 @@ export function sampleCloud(): Cloud {
         description: c.description,
         type: c.system.kind === 'openapi' ? 'openApi' : 'mcp',
         state: c.state === 'paused' ? 'blocked' : 'active',
-        tools: callable(c.tools).map((t) => t.name),
+        // Only an AI Gateway says which tools of a server it offers.
+        tools: g.kind === 'ai-gateway' ? callable(c.tools).map((t) => t.name) : null,
         checks: c.protection.purview !== 'off',
         url: toolServerUrl(c),
       }));
@@ -1140,11 +1250,11 @@ export function sampleCloud(): Cloud {
       const q = query.toLowerCase();
       return all.filter((s) => `${s.title} ${s.description} ${s.publisher}`.toLowerCase().includes(q));
     },
-    gateways: async () => [AI_GATEWAY, APIM, OLD],
+    gateways: async () => GATEWAYS,
     async servers(_, id) {
-      const g = [AI_GATEWAY, APIM, OLD].find((x) => x.id === id);
+      const g = GATEWAYS.find((x) => x.id === id);
       if (!g) throw new Problem(404, 'not_found', 'This gateway no longer exists.');
-      return { gateway: g, servers: servers(g), connected: g !== OLD };
+      return { gateway: g, servers: servers(g), connected: g.registered === true };
     },
     async publish(_, c, { mode }) {
       await wait(700);
@@ -1185,7 +1295,7 @@ export function sampleCloud(): Cloud {
         const { text, ms, message } = o;
         const error = o.outcome === 'ok' ? {} : { error: message };
         const sent = sampleSent(c, tool, args, { text, status, ms, ...error });
-        if (managed) return { ...o, sent, route: sampleTraced(c, sent) };
+        if (managed) return { ...o, sent, route: sampleTraced(c, sent, cause !== '') };
         if (isPublished(c)) {
           const mine = sampleCall(c, tool, { id: user.id, name: user.name }, sent, cause);
           own.unshift({ call: mine, since: Date.now() });
@@ -1196,7 +1306,7 @@ export function sampleCloud(): Cloud {
       if (!allowed) {
         const message = 'This tool is not approved, so the gateway did not run it.';
         const refused = { outcome: 'stopped', message, code: 'ToolNotAvailable', text: '', ms: 41 } as const;
-        return answered(refused, 'unapproved', 400);
+        return answered(refused, 'unapproved', managed ? 200 : 400);
       }
       // As if a Defender rule that blocks secrets and disguised instructions were already on.
       const content = JSON.stringify(args);
@@ -1342,6 +1452,10 @@ export function sampleCloud(): Cloud {
       const mine = own.find(({ call }) => call.trace === trace);
       // A real log needs a few seconds before it has a new call.
       if (mine && Date.now() - mine.since < LOG_DELAY) return { found: false, exchanges: [] };
+      for (const c of sampleConnections().filter((x) => x.path === 'extended')) {
+        const arrived = arrivals(c).find((x) => x.trace === trace);
+        if (arrived) return sampleArrivalRoute(c, arrived);
+      }
       const call = mine?.call ?? sampleCalls(24).find((x) => x.trace === trace);
       const c = call && published.get(call.server);
       return call && c ? sampleRoute(c, call) : { found: false, exchanges: [] };
@@ -1349,6 +1463,10 @@ export function sampleCloud(): Cloud {
     async facts(_, c) {
       await wait(150);
       return sampleFacts(c);
+    },
+    async arrivals(_, c) {
+      await wait(150);
+      return arrivals(c);
     },
     async demoData(id, _, reset) {
       await wait(250);
@@ -1368,8 +1486,32 @@ const beforeNow = (hours: number) => {
   return new Date(counted - hours * 3_600_000).toISOString();
 };
 
+/** Calls through API Management. Only the system itself says something about them, so they have a single stage. */
+const passedCalls = (hours: number): ToolCall[] =>
+  ['get_leave_balance', 'list_my_cases', 'create_case', 'get_account_summary'].map((tool, i) => {
+    const who = [megan, alex, adele][i % 3]!;
+    const ms = 41 + i * 13;
+    return {
+      id: `passed-${i}`,
+      trace: hex(`passed-${i}`),
+      request: hex(`passed-request-${i}`, 16),
+      at: beforeNow((hours * (i + 0.6)) / 4.5),
+      server: 'contoso-hr-and-crm-apim',
+      tool,
+      person: { id: who.id, name: who.name },
+      app: { id: 'copilot', name: 'Copilot' },
+      outcome: 'ok',
+      cause: '',
+      reason: '',
+      ms,
+      stages: [{ id: 'system', from: 0, ms, verdict: '' }],
+    };
+  });
+
 /** Made-up calls from the last hours. The same ones each time, so a call can be looked up again. */
-function sampleCalls(hours: number): ToolCall[] {
+const sampleCalls = (hours: number): ToolCall[] => [...checkedCalls(hours), ...passedCalls(hours)];
+
+function checkedCalls(hours: number): ToolCall[] {
   const pattern = [
     ['contoso-hr-and-crm-private', 'list_my_cases'],
     ['contoso-hr-and-crm', 'get_leave_balance'],

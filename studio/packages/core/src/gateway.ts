@@ -97,7 +97,14 @@ const base64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().e
 export const headersFor = ({ system, signIn }: Pick<Publishable, 'system' | 'signIn'>) =>
   system.kind === 'mcp' || signIn.headers.some((h) => /^user-agent$/i.test(h.name))
     ? signIn.headers
-    : [{ name: 'User-Agent', value: 'Connector-Studio/1.0' }, ...signIn.headers];
+    : [{ name: 'User-Agent', value: 'Copilot-Connector-Studio/1.0' }, ...signIn.headers];
+
+/** The permissions that a gateway asks for when it signs in to a system as the person. */
+export function permissionsOf({ scopes }: Pick<SignIn, 'scopes'>): string[] {
+  const found = scopes.filter((s) => !/^(openid|profile|email|offline_access)$|\/\.default$/.test(s));
+  if (!found.length) throw new NotReadyError('Enter the permission (scope) that the system expects.');
+  return found;
+}
 
 function authentication(c: Publishable, { exchange, secret }: PublishOptions): Record<string, unknown> | undefined {
   const { signIn } = c;
@@ -108,8 +115,6 @@ function authentication(c: Publishable, { exchange, secret }: PublishOptions): R
     case 'entra': {
       if (!exchange)
         throw new NotReadyError('Setup has not created the app that passes identities through the gateway.');
-      const scopes = signIn.scopes.filter((s) => !/^(openid|profile|email|offline_access)$|\/\.default$/.test(s));
-      if (!scopes.length) throw new NotReadyError('Enter the permission (scope) that the system expects.');
       return {
         oauth2: {
           grantType: 'tokenExchange',
@@ -119,7 +124,7 @@ function authentication(c: Publishable, { exchange, secret }: PublishOptions): R
               applicationId: exchange.applicationId,
               appCredential: { type: 'userAssignedManagedIdentity', clientId: exchange.identityClientId },
             },
-            scopes,
+            scopes: permissionsOf(signIn),
           },
         },
       };
@@ -182,7 +187,7 @@ export function compileToolServer(c: Publishable, options: PublishOptions) {
     properties: {
       displayName: inspect ? `${c.displayName} (inspection)` : c.displayName,
       description: inspect
-        ? 'Lists every tool so that Connector Studio can spot changes. No tool can run here.'
+        ? 'Lists every tool so that Copilot Connector Studio can spot changes. No tool can run here.'
         : c.description || c.displayName,
       toolServerType: c.system.kind === 'openapi' ? 'openApi' : 'mcp',
       accessState: options.mode === 'paused' ? 'blocked' : 'active',

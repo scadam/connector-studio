@@ -15,7 +15,10 @@ const WIQD = '7ea7c24c-b1f6-4a20-9d11-9ae12e9e7ac0';
 /** Where Microsoft 365 returns after a person signs in to a plugin's connection. */
 const TEAMS_REDIRECT = 'https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect';
 
-export type AppKey = 'studio' | 'system' | 'exchange' | 'copilot' | 'tools';
+const KEYS = ['studio', 'system', 'exchange', 'copilot'] as const;
+export type AppKey = (typeof KEYS)[number];
+/** An app that the first versions of setup made for API Management. The app of the gateway does its work now. */
+const FORMER = 'tools';
 
 export interface App {
   appId: string;
@@ -24,21 +27,23 @@ export interface App {
   principalId: string;
 }
 
-export type Apps = Record<Exclude<AppKey, 'tools'>, App> & { tools?: App };
+export type Apps = Record<AppKey, App>;
 
 interface Exposed {
   value: string;
   name: string;
   detail: string;
+  /** Apps that may ask for it without a consent prompt. */
+  trusted?: string[];
 }
 
 interface Definition {
   key: AppKey;
   name: string;
   notes: string;
-  exposes?: Exposed;
-  /** Apps that may ask for this app's permission without a consent prompt. */
-  trusted?: string[];
+  exposes?: Exposed[];
+  /** Whether a token for this app says which groups the person is in. */
+  groups?: boolean;
   roles?: { value: string; name: string; detail: string }[];
 }
 
@@ -49,84 +54,87 @@ const ROLES = [
   { value: 'Studio.Admin', name: 'Administrator', detail: 'Does everything, and sets the rules.' },
 ];
 
-export function definitions(apiManagement: boolean): Definition[] {
-  return [
-    {
-      key: 'studio',
-      name: 'Connector Studio',
-      notes: 'Signs people in to the Studio, which then acts in Azure and Microsoft 365 as them.',
-      exposes: { value: 'access_as_user', name: 'Use the Studio', detail: 'Lets the Studio act for the person.' },
-      trusted: [AZURE_CLI],
-      roles: ROLES,
-    },
-    {
-      key: 'system',
-      name: `${DEMO.name} (demo system)`,
-      notes: 'A demo business system with made-up HR, case and customer records.',
-      exposes: {
+const DEFINITIONS: Definition[] = [
+  {
+    key: 'studio',
+    name: 'Copilot Connector Studio',
+    notes: 'Signs people in to the Studio, which then acts in Azure and Microsoft 365 as them.',
+    exposes: [
+      {
+        value: 'access_as_user',
+        name: 'Use the Studio',
+        detail: 'Lets the Studio act for the person.',
+        trusted: [AZURE_CLI],
+      },
+    ],
+    roles: ROLES,
+  },
+  {
+    key: 'system',
+    name: `${DEMO.name} (demo system)`,
+    notes: 'A demo business system with made-up HR, case and customer records.',
+    exposes: [
+      {
         value: 'Tools.Access',
         name: `Use ${DEMO.name}`,
         detail: `Lets an app call ${DEMO.name} as the person.`,
+        trusted: [AZURE_CLI],
       },
-      trusted: [AZURE_CLI],
-    },
-    {
-      key: 'exchange',
-      name: 'Connector Studio gateway',
-      notes: 'Lets Azure AI Gateway pass the person who asked on to business systems.',
-      exposes: {
+    ],
+  },
+  {
+    key: 'exchange',
+    name: 'Copilot Connector Studio gateway',
+    notes: 'Stands for your gateways in Azure. They pass the person who asked on to business systems.',
+    exposes: [
+      {
         value: 'FederationApp.Access',
         name: 'Exchange tokens',
         detail: 'Lets Azure AI Gateway exchange a token for one that a business system accepts.',
+        trusted: [AI_GATEWAY],
       },
-      trusted: [AI_GATEWAY],
-    },
-    {
-      key: 'copilot',
-      name: 'Copilot connections (Connector Studio)',
-      notes: 'Signs people in when Copilot first uses a connection in a plugin.',
-    },
-    ...(apiManagement
-      ? [
-          {
-            key: 'tools' as const,
-            name: 'API Management tools (Connector Studio)',
-            notes: 'Stands for the tools that Azure API Management publishes.',
-            exposes: { value: 'Tools.Call', name: 'Call tools', detail: 'Lets an app call tools as the person.' },
-          },
-        ]
-      : []),
-  ];
-}
+      {
+        value: 'Tools.Call',
+        name: 'Call tools',
+        detail: 'Lets an app call the tools that Azure API Management publishes, as the person.',
+      },
+    ],
+    // API Management has no roles of its own, so it compares the groups that a connection is for.
+    groups: true,
+  },
+  {
+    key: 'copilot',
+    name: 'Copilot Connector Studio connections',
+    notes: 'Signs people in when Copilot first uses a connection in a plugin.',
+  },
+];
 
 /** A key that nobody sees. Entra never lets it change, so it has the name that the Studio had at first. */
-const uniqueName = (suffix: string, key: AppKey) => `connector-plugin-studio-${suffix}-${key}`;
+const uniqueName = (suffix: string, key: AppKey | typeof FORMER) => `connector-plugin-studio-${suffix}-${key}`;
 export const roleId = (suffix: string, value: string) => stableGuid(`${suffix}|role|${value}`);
 const scopeId = (suffix: string, value: string) => stableGuid(`${suffix}|scope|${value}`);
 
 /** Creates or updates one app registration and its service principal. */
 async function ensureApp(azure: Azure, suffix: string, d: Definition): Promise<App> {
   const at = `/v1.0/applications(uniqueName='${uniqueName(suffix, d.key)}')`;
-  const scopes = d.exposes
-    ? [
-        {
-          id: scopeId(suffix, d.exposes.value),
-          value: d.exposes.value,
-          type: 'User',
-          isEnabled: true,
-          adminConsentDisplayName: d.exposes.name,
-          adminConsentDescription: d.exposes.detail,
-          userConsentDisplayName: d.exposes.name,
-          userConsentDescription: d.exposes.detail,
-        },
-      ]
-    : [];
+  const { exposes = [] } = d;
+  const scopes = exposes.map(({ value, name, detail }) => ({
+    id: scopeId(suffix, value),
+    value,
+    type: 'User',
+    isEnabled: true,
+    adminConsentDisplayName: name,
+    adminConsentDescription: detail,
+    userConsentDisplayName: name,
+    userConsentDescription: detail,
+  }));
   const api = { requestedAccessTokenVersion: 2, oauth2PermissionScopes: scopes };
   const body = {
     displayName: d.name,
     notes: d.notes,
     signInAudience: 'AzureADMyOrg',
     api,
+    ...(d.groups ? { groupMembershipClaims: 'SecurityGroup' } : {}),
     ...(d.roles
       ? {
           appRoles: d.roles.map((r) => ({
@@ -143,12 +151,11 @@ async function ensureApp(azure: Azure, suffix: string, d: Definition): Promise<A
   await azure.graph('PATCH', at, body, { prefer: 'create-if-missing' });
   const app = await patiently(() => azure.graph<{ id: string; appId: string }>('GET', `${at}?$select=id,appId`));
 
-  if (d.exposes) {
+  if (scopes.length) {
     // These two refer to what the first request created, so they need a request of their own.
-    const preAuthorizedApplications = (d.trusted ?? []).map((appId) => ({
-      appId,
-      delegatedPermissionIds: scopes.map((s) => s.id),
-    }));
+    const preAuthorizedApplications = exposes.flatMap(({ value, trusted = [] }) =>
+      trusted.map((appId) => ({ appId, delegatedPermissionIds: [scopeId(suffix, value)] })),
+    );
     await patiently(() =>
       azure.graph('PATCH', `/v1.0/applications/${app.id}`, {
         identifierUris: [`api://${app.appId}`],
@@ -264,18 +271,13 @@ export async function disallowManaged(azure: Azure): Promise<void> {
   }
 }
 
-export async function ensureApps(
-  azure: Azure,
-  suffix: string,
-  apiManagement: boolean,
-  onProgress: (detail: string) => void,
-): Promise<Apps> {
-  const apps: Partial<Record<AppKey, App>> = {};
-  for (const d of definitions(apiManagement)) {
+export async function ensureApps(azure: Azure, suffix: string, onProgress: (detail: string) => void): Promise<Apps> {
+  const apps: Partial<Apps> = {};
+  for (const d of DEFINITIONS) {
     onProgress(d.name);
     apps[d.key] = await ensureApp(azure, suffix, d);
   }
-  const { studio, system, exchange, copilot, tools } = apps as Apps;
+  const { studio, system, exchange, copilot } = apps as Apps;
 
   onProgress('Agreeing permissions');
   await ensurePrincipal(azure, AI_GATEWAY);
@@ -294,10 +296,8 @@ export async function ensureApps(
   await allow(azure, copilot, MICROSOFT_GRAPH, ['openid', 'profile', 'offline_access']);
   await allow(azure, copilot, AI_GATEWAY, ['Data.All']);
   await allow(azure, copilot, system.appId, ['Tools.Access']);
-  if (tools) {
-    await allow(azure, studio, tools.appId, ['Tools.Call']);
-    await allow(azure, copilot, tools.appId, ['Tools.Call']);
-  }
+  await allow(azure, studio, exchange.appId, ['Tools.Call']);
+  await allow(azure, copilot, exchange.appId, ['Tools.Call']);
   return apps as Apps;
 }
 
@@ -340,7 +340,13 @@ export async function finishApps(azure: Azure, suffix: string, apps: Apps, a: Ad
   const teams = spa?.redirectUris.includes(TEAMS_REDIRECT) ? [] : [TEAMS_REDIRECT];
   await azure.graph('PATCH', copilot, { web: { redirectUris: [...new Set([...known, ...teams, consent])] } });
   await trust(azure, apps.studio, 'studio', a.studioIdentity, 'The Studio signs in as this managed identity.');
-  await trust(azure, apps.exchange, 'gateway', a.gatewayIdentity, 'Azure AI Gateway signs in as this identity.');
+  await trust(
+    azure,
+    apps.exchange,
+    'gateway',
+    a.gatewayIdentity,
+    'Your gateways in Azure sign in as this managed identity.',
+  );
 
   const me = await azure.graph<{ id: string }>('GET', '/v1.0/me?$select=id');
   const role = roleId(suffix, 'Studio.Admin');
@@ -359,10 +365,10 @@ export async function finishApps(azure: Azure, suffix: string, apps: Apps, a: Ad
   }
 }
 
-/** Deletes the app that stands for API Management's tools, and takes it off the lists of the apps that used it. */
-export async function removeToolsApp(azure: Azure, suffix: string): Promise<void> {
-  const app = (key: AppKey) => `/v1.0/applications(uniqueName='${uniqueName(suffix, key)}')`;
-  const tools = await azure.find(azure.graph<{ appId: string }>('GET', `${app('tools')}?$select=appId`));
+/** Deletes the app that used to stand for API Management, and takes it off the lists of the apps that used it. */
+export async function removeFormerApp(azure: Azure, suffix: string): Promise<void> {
+  const app = (key: AppKey | typeof FORMER) => `/v1.0/applications(uniqueName='${uniqueName(suffix, key)}')`;
+  const tools = await azure.find(azure.graph<{ appId: string }>('GET', `${app(FORMER)}?$select=appId`));
   if (!tools) return;
   for (const key of ['studio', 'copilot'] as const) {
     // An app that still asks for something that no longer exists can't be agreed to again.
@@ -373,7 +379,7 @@ export async function removeToolsApp(azure: Azure, suffix: string): Promise<void
     const rest = requiredResourceAccess.filter((r) => r.resourceAppId !== tools.appId);
     await azure.graph('PATCH', app(key), { requiredResourceAccess: rest });
   }
-  await removeApps(azure, suffix, 'tools');
+  await removeApps(azure, suffix, [FORMER]);
 }
 
 /** Whether the signed-in person can do what setup needs in Microsoft Entra. */
@@ -387,9 +393,13 @@ export async function isGlobalAdministrator(azure: Azure): Promise<boolean> {
 }
 
 /** Deletes the app registrations that setup made, for good, so setup can start clean later. */
-export async function removeApps(azure: Azure, suffix: string, only?: AppKey): Promise<number> {
+export async function removeApps(
+  azure: Azure,
+  suffix: string,
+  keys: readonly (AppKey | typeof FORMER)[] = [...KEYS, FORMER],
+): Promise<number> {
   let removed = 0;
-  for (const { key } of definitions(true).filter((d) => !only || d.key === only)) {
+  for (const key of keys) {
     const at = `/v1.0/applications(uniqueName='${uniqueName(suffix, key)}')`;
     const app = await azure.find(azure.graph<{ id: string }>('GET', `${at}?$select=id`));
     if (!app) continue;

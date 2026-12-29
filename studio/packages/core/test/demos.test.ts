@@ -24,7 +24,13 @@ const demos = exported as unknown as Demo[];
 const place = {
   host: 'https://demo.contoso.com',
   scope: 'api://demo/Tools.Access',
-  gateway: { id: '/gateways/gw', name: 'gw', kind: 'ai-gateway' as const, hostname: 'gw.ai.gateway.azure.com' },
+  gateway: {
+    id: '/gateways/gw',
+    name: 'gw',
+    kind: 'ai-gateway' as 'ai-gateway' | 'api-management',
+    tier: '',
+    hostname: 'gw.ai.gateway.azure.com',
+  },
 };
 const me = { id: 'me', name: 'Me', upn: 'me@contoso.com' };
 const stops = (c: ReturnType<typeof connectDemo>) =>
@@ -32,20 +38,26 @@ const stops = (c: ReturnType<typeof connectDemo>) =>
     .filter((x) => x.level === 'stop')
     .map((x) => x.title);
 
-/** Every way that the Studio offers. Only a system behind the customer's own gateway can be private. */
+/** Every way that the Studio offers: a system behind the customer's gateway can be private as well. */
 const WAYS: DemoWay[] = [
-  ...PATHS.map((path) => ({ path })),
+  ...PATHS.map((path) => ({ path, inside: path === 'extended' })),
   { path: 'gateway', inside: true },
   { path: 'registered', inside: true },
+  { path: 'gateway', inside: false, apim: true },
 ];
+/** What setup makes for the second path. */
+const apim = { ...place.gateway, kind: 'api-management' as const, tier: 'Consumption' };
 
 describe('connecting a demo', () => {
   it('needs nothing else before it can be approved, on any path and with every tool on', () => {
     for (const demo of demos) {
       for (const way of WAYS) {
         const { path } = way;
-        const c = connectDemo(demo, way, { ...place, gateway: /direct|managed/.test(path) ? null : place.gateway });
+        const gateway = way.apim ? apim : /direct|managed/.test(path) ? null : place.gateway;
+        const c = connectDemo(demo, way, { ...place, gateway });
         expect([demo.id, path, ...stops(c)]).toEqual([demo.id, path]);
+        // Nothing is promised that this gateway can't do.
+        if (way.apim) expect(c.protection).toMatchObject({ purview: 'off', callsPerMinute: 0 });
         expect(c.tools.every((t) => t.enabled && t.accessFrom === 'server')).toBe(true);
         expect(c.system.reachable).toBe(way.inside ? 'private' : 'internet');
       }
@@ -73,7 +85,7 @@ describe('connecting a demo', () => {
         expect(demoPluginName(demo, way).length).toBeLessThanOrEqual(30);
         expect(demoPluginName(demo, way)).toMatch(/\(demo.*\)$/);
         // On a gateway, the namespace goes in front of the tool.
-        const prefix = `mcp__${demoSlug(demo.id, way)}__${/direct|managed/.test(path) ? '' : 'demo_'}`;
+        const prefix = `mcp__${demoSlug(demo.id, way)}__${/direct|managed|extended/.test(path) ? '' : 'demo_'}`;
         expect([demo.id, path, prefix.length + longest <= 64]).toEqual([demo.id, path, true]);
       }
     }

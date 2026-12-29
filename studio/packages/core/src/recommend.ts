@@ -1,5 +1,15 @@
-import { GATEWAY_FACTS, gatewayKind, PATH_FACTS } from './facts.ts';
-import { type ConnectionInput, type GatewayTarget, isAgent365, type PathId, PATHS, type Rules } from './model.ts';
+import { unfitFor } from './apim.ts';
+import { gatewayKind, PATH_FACTS, registrationOf } from './facts.ts';
+import {
+  type ConnectionInput,
+  type GatewayTarget,
+  isAgent365,
+  isClassic,
+  isSimple,
+  type PathId,
+  PATHS,
+  type Rules,
+} from './model.ts';
 import { changesData, passesViews } from './tools.ts';
 
 export interface PathAdvice {
@@ -20,9 +30,15 @@ interface Verdict {
 
 /**
  * Ranks the paths for one system. Rules are explicit, so the advice can always be explained. Whether the customer's
- * Azure gateways are registered in Agent 365 decides between two of them. Null means that nobody knows.
+ * Azure gateways are registered in Agent 365 decides between two of them. Null means that nobody knows. `older` is one
+ * that Agent 365 can't take in: API Management in one of its first tiers.
  */
-export function recommendPaths(subject: Subject, rules: Rules, registered: boolean | null = null): PathAdvice[] {
+export function recommendPaths(
+  subject: Subject,
+  rules: Rules,
+  registered: boolean | null = null,
+  older: GatewayTarget | null = null,
+): PathAdvice[] {
   const { system, signIn, business, gateway = null } = subject;
   const changes = changesData(subject.tools) || subject.tools.some((t) => t.enabled && t.access !== 'read');
   const sensitive = business.dataClass === 'confidential' || business.dataClass === 'highly-confidential';
@@ -40,8 +56,9 @@ export function recommendPaths(subject: Subject, rules: Rules, registered: boole
 
   /** The gateway that a path would use. What was chosen on another path only counts where this one can have it. */
   const gatewayOn = (path: 'gateway' | 'registered'): GatewayTarget | null => {
-    if (path === 'registered') return GATEWAY_FACTS[gatewayKind(gateway)].registers ? gateway : null;
-    return registered && gateway?.kind !== 'other' ? { kind: 'other', product: 'another' } : gateway;
+    if (path === 'registered') return registrationOf(gateway).registers ? gateway : null;
+    if (!registered || gateway?.kind === 'other' || (gateway && isClassic(gateway))) return gateway;
+    return older ?? { kind: 'other', product: 'another' };
   };
 
   const own = (path: 'gateway' | 'registered'): Verdict => {
@@ -49,8 +66,11 @@ export function recommendPaths(subject: Subject, rules: Rules, registered: boole
     const its = gatewayOn(path);
     const kind = gatewayKind(its);
     const other = its?.kind === 'other';
-    const missing = lacks({ block: true, check: kind === 'ai-gateway', hide: !other });
+    const ai = kind === 'ai-gateway';
+    const missing = lacks({ block: true, check: ai, hide: !other });
     if (other && missing) return no(missing);
+    const unfit = its ? unfitFor(its, subject) : '';
+    if (unfit) return no(unfit);
     if (other && system.kind === 'openapi') {
       return no('Have your gateway offer this REST API as an MCP server, then enter that address here.');
     }
@@ -58,7 +78,7 @@ export function recommendPaths(subject: Subject, rules: Rules, registered: boole
     if (!other && signIn.kind === 'oauth-dynamic') {
       return no("Each person has to sign in at the supplier, and an Azure gateway can't pass that on yet.");
     }
-    if (inside && !other && rules.releasedOnly) {
+    if (inside && ai && rules.releasedOnly) {
       return no(
         "Your organization allows released features only, and the gateway's way into your network is a preview.",
       );
@@ -69,8 +89,7 @@ export function recommendPaths(subject: Subject, rules: Rules, registered: boole
     if (inside) {
       score = 9;
       reasons.push('Your gateway reaches the system through your own network, so the system needs no public address.');
-      if (!other)
-        cautions.push("The gateway's way into your network is a preview, so it has no service level agreement.");
+      if (ai) cautions.push("The gateway's way into your network is a preview, so it has no service level agreement.");
       cautions.push('Your network team must let the gateway reach the system and find its name.');
     }
     if (other) {
@@ -98,13 +117,23 @@ export function recommendPaths(subject: Subject, rules: Rules, registered: boole
       }
       if (signIn.kind === 'none' && !inside) score = 4;
       if ((changes || sensitive) && !inside) score += 2;
-      reasons.push('Only approved tools are published, calls are limited per person, and Purview can check each one.');
+      reasons.push(
+        ai
+          ? 'Only approved tools are published, calls are limited per person, and Purview can check each one.'
+          : its && isSimple(its)
+            ? 'Only approved tools get through, and only for the people you choose.'
+            : 'Only approved tools get through, for the people you choose, and calls are limited per person.',
+      );
     }
     if (path === 'gateway') {
       cautions.push("Agent 365 doesn't know this gateway, so nobody can block its tools in the admin center.");
       if (registered) {
         score -= 4;
-        reasons.unshift('For a gateway of another vendor. Your Azure gateways are registered in Agent 365 already.');
+        reasons.unshift(
+          other
+            ? 'For a gateway of another vendor. Your Azure gateways are registered in Agent 365 already.'
+            : "For API Management in a tier that Agent 365 doesn't take in.",
+        );
       }
     } else if (registered === false && !other) {
       score -= 1;
@@ -144,8 +173,20 @@ export function recommendPaths(subject: Subject, rules: Rules, registered: boole
     registered: () => own('registered'),
     managed: () => {
       if (rules.releasedOnly) return no('Your organization allows released features only, and this is a preview.');
-      if (inside) return no('It needs a public address here. A gateway of your own can reach a private system.');
+      if (inside) return no(`It needs a public address here. Choose “${PATH_FACTS.extended.title}”.`);
       return microsoft(PATH_FACTS.managed.warning);
+    },
+    extended: () => {
+      if (system.reachable === 'internet') return no('This system is on the internet, so it needs no private network.');
+      if (!inside && !known) return no('This system is on the internet, so it needs no private network.');
+      if (rules.releasedOnly) {
+        return no('Your organization allows released features only, and this is a private preview.');
+      }
+      const verdict = microsoft(PATH_FACTS.extended.warning);
+      // Only the people who registered it know where it is.
+      return known && verdict.score > 0
+        ? { ...verdict, score: 7, reasons: ['Choose this if the system is in your own network.', ...verdict.reasons] }
+        : verdict;
     },
   };
 
@@ -165,14 +206,16 @@ export function recommendPaths(subject: Subject, rules: Rules, registered: boole
     }
     const missing = lacks({ block: false, check: false, hide: false });
     if (missing) return no(missing);
-    const own = signIn.kind === 'oauth' || signIn.kind === 'oauth-dynamic';
+    const reasons = inside
+      ? [
+          "Calls start inside your network, because Microsoft's environment is joined to it. Nothing faces the internet.",
+        ]
+      : signIn.kind === 'oauth' || signIn.kind === 'oauth-dynamic'
+        ? ['Each person connects their own supplier account once, and Microsoft keeps it for them.']
+        : ['Microsoft runs the connection, so there is no gateway to look after.'];
     return {
-      score: own ? 4 : 2,
-      reasons: [
-        own
-          ? 'Each person connects their own supplier account once, and Microsoft keeps it for them.'
-          : 'Microsoft runs the connection, so there is no gateway to look after.',
-      ],
+      score: inside ? 6 : signIn.kind === 'oauth' || signIn.kind === 'oauth-dynamic' ? 4 : 2,
+      reasons,
       cautions: [
         'WIQD connects it without asking an administrator. Register it in Agent 365 to have it approved and recorded.',
         warning,

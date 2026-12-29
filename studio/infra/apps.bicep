@@ -29,12 +29,15 @@ param demoClientId string
 param exchangeClientId string
 param gatewayIdentityClientId string
 param copilotClientId string
-param apimAudience string = ''
 param cosmosEndpoint string
 param logWorkspaceId string
 param gatewayId string
 @description('Where the demo systems send their side of each call. Empty until the call log is ready.')
 param tracesEndpoint string = ''
+@description('For a private path with no gateway: the policy that joins the network to Cowork\'s own environment, and that environment.')
+param extensionPolicyId string = ''
+param coworkEnvironmentId string = ''
+param coworkRegion string = ''
 @description('Whether WIQD may create connections in Agent 365, which go through Microsoft\'s gateway.')
 param managed bool = false
 param version string = 'dev'
@@ -120,8 +123,10 @@ resource studio 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'EXCHANGE_CLIENT_ID', value: exchangeClientId }
             { name: 'GATEWAY_IDENTITY_CLIENT_ID', value: gatewayIdentityClientId }
             { name: 'COPILOT_CLIENT_ID', value: copilotClientId }
-            { name: 'APIM_AUDIENCE', value: apimAudience }
             { name: 'DEFAULT_GATEWAY_ID', value: gatewayId }
+            { name: 'EXTENSION_POLICY_ID', value: extensionPolicyId }
+            { name: 'COWORK_ENVIRONMENT_ID', value: coworkEnvironmentId }
+            { name: 'COWORK_REGION', value: coworkRegion }
             { name: 'DEMO_SYSTEMS_URL', value: systemsUrl }
             { name: 'DEMO_SYSTEMS_PRIVATE_URL', value: systemsPrivateUrl }
             { name: 'DEMO_SYSTEMS_SCOPE', value: 'api://${demoClientId}/Tools.Access' }

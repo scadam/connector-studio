@@ -24,3 +24,7 @@ __pycache__/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Microsoft's module for path 5 isn't public. Only the page that explains it belongs in here.
+vendor/*
+!vendor/README.md

@@ -116,27 +116,29 @@ beforeEach(async () => {
 describe('a ready-made demo', () => {
   it('turns an empty Studio into the standard demo, and does nothing twice', async () => {
     const { workspace, tasks } = await create('standard');
-    expect(new Set(tasks.map((t) => t.state))).toEqual(new Set(['done']));
+    expect(tasks.filter((t) => t.state !== 'done')).toEqual([]);
     const first = await everything();
     expect(first.connections.map((c) => [c.displayName, c.path, c.state])).toEqual(
       expect.arrayContaining([
         ['Microsoft Learn', 'direct', 'live'],
         ['monday.com (demo, direct)', 'direct', 'live'],
         ['Contoso HR and CRM', 'registered', 'live'],
+        ['Contoso HR and CRM (via API Management)', 'gateway', 'live'],
+        ['Salesforce (demo, via API Management)', 'gateway', 'live'],
         ['Contoso HR and CRM (private)', 'registered', 'live'],
-        ['Azure prices (via API Management)', 'registered', 'live'],
         ['Microsoft Learn (via Microsoft)', 'managed', 'live'],
+        ['Contoso HR and CRM (private, via Microsoft)', 'extended', 'live'],
       ]),
     );
-    expect(first.connections).toHaveLength(10);
-    expect(first.plugins).toHaveLength(6);
+    expect(first.connections).toHaveLength(13);
+    expect(first.plugins).toHaveLength(8);
     expect(first.plugins.every((p) => p.state === 'deployed')).toBe(true);
-    expect(workspace.connections).toHaveLength(10);
-    expect(workspace.made).toHaveLength(16);
+    expect(workspace.connections).toHaveLength(13);
+    expect(workspace.made).toHaveLength(21);
     const lab = first.plugins.find((p) => p.name === 'Contoso Connection Lab')!;
-    expect(lab.connections).toHaveLength(4);
+    expect(lab.connections).toHaveLength(6);
     // The instructions name each connection as people know it.
-    expect(lab.skills[0]!.body).toContain('If Contoso HR and CRM (private) is available');
+    expect(lab.skills[0]!.body).toContain('on Contoso HR and CRM (private, via Microsoft)'.slice(3));
     expect(lab.skills[0]!.body).not.toMatch(/\{\w/);
 
     const again = await create('standard');
@@ -154,7 +156,7 @@ describe('a ready-made demo', () => {
     const { workspace: invoice, tasks } = await create('stuck-invoice');
     // SAP is there already, on a private network. Only the other two are new.
     expect(tasks.find((t) => t.name === 'SAP S/4HANA (demo, private)')?.detail).toBe('You had it already');
-    expect((await everything()).connections).toHaveLength(12);
+    expect((await everything()).connections).toHaveLength(15);
     expect(invoice.connections).toHaveLength(3);
     expect(invoice.made).toHaveLength(3);
     const all = await everything();
@@ -164,7 +166,7 @@ describe('a ready-made demo', () => {
 
     const standard = all.workspaces.find((w) => w.recipe === 'standard')!;
     const goes = leftoversOf(standard, all);
-    expect(goes.plugins).toHaveLength(6);
+    expect(goes.plugins).toHaveLength(8);
     expect(goes.connections.map((c) => c.displayName)).not.toContain('SAP S/4HANA (demo, private)');
     await takeDown(client(), standard, goes);
     const left = await everything();
@@ -209,13 +211,13 @@ describe('a ready-made demo', () => {
   });
 
   it('adds what setup made possible later, and leaves out what a person took out', async () => {
-    await update({ managed: false });
+    await update({ coworkEnvironmentId: '' });
     const { workspace } = await create('standard');
-    expect(workspace.connections).toHaveLength(8);
+    expect(workspace.connections).toHaveLength(11);
     const get = async (name: string) => (await everything()).plugins.find((p) => p.name === name)!;
     const lab = await get('Contoso Connection Lab');
-    const inside = (await everything()).connections.find((c) => c.displayName === 'Contoso HR and CRM (private)')!;
-    const without = lab.connections.filter((id) => id !== inside.id);
+    const learn = (await everything()).connections.find((c) => c.displayName === 'Microsoft Learn (via Microsoft)')!;
+    const without = lab.connections.filter((id) => id !== learn.id);
     await send('admin', 'PUT', `/plugins/${lab.id}`, { ...lab, connections: without });
     const help = await get('Contoso Employee Help');
     await send('admin', 'POST', `/plugins/${help.id}/withdraw`, {});
@@ -223,10 +225,10 @@ describe('a ready-made demo', () => {
 
     await update();
     const { tasks } = await create('standard');
-    expect((await everything()).connections).toHaveLength(10);
-    const hosted = (await everything()).connections.find((c) => c.path === 'managed' && !c.demo)!;
+    expect((await everything()).connections).toHaveLength(13);
+    const inside = (await everything()).connections.find((c) => c.path === 'extended' && !c.demo)!;
     expect(await get('Contoso Connection Lab')).toMatchObject({
-      connections: [...without, hosted.id],
+      connections: [...without, inside.id],
       version: '1.0.1',
       state: 'deployed',
     });

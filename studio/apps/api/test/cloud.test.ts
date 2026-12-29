@@ -1,4 +1,4 @@
-import { toTool, TOOLS_USER_ROLE } from '@studio/core';
+import { azureGateway, toTool, TOOLS_USER_ROLE } from '@studio/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Auth, User } from '../src/auth.ts';
 import { createCloud } from '../src/cloud.ts';
@@ -141,6 +141,62 @@ describe('access to a published server', () => {
   });
 });
 
+describe('API Management', () => {
+  const at = '/subscriptions/30000000-0000-4000-8000-000000000001/resourceGroups/rg/providers/Microsoft.ApiManagement';
+  const instance = {
+    ...hrCrm,
+    gateway: {
+      ...azureGateway(hrCrm)!,
+      id: `${at}/service/apim`,
+      name: 'apim',
+      kind: 'api-management' as const,
+      tier: 'Premium',
+      hostname: 'apim.azure-api.net',
+    },
+  };
+  const known = createCloud(
+    {
+      ...readConfig({ STUDIO_MODE: 'sample' }),
+      gatewayIdentityClientId: 'mine',
+      defaultGatewayId: `${at}/aigateways/a`,
+    },
+    auth,
+    fetch,
+  );
+  const identity = { userAssignedIdentities: { [`${at}/id-studio-gateway`]: { clientId: 'mine' } } };
+
+  it('is watched for longer, until it lists exactly the approved tools', async () => {
+    vi.useFakeTimers();
+    const start = Date.now();
+    // A large tier needs up to 48 seconds. Its tools have no namespace in front.
+    const offered = () => (Date.now() - start < 48_000 ? ['find', 'book'] : ['find']);
+    gateway((_, id) => Response.json({ jsonrpc: '2.0', id, result: { tools: offered().map((name) => ({ name })) } }));
+    const done = cloud.settled(user, instance, 'open');
+    await vi.runAllTimersAsync();
+    expect(await done).toBe('seen');
+  });
+
+  it("asks for the Studio's identity before it signs in for people, and names it", async () => {
+    const written: string[] = [];
+    let given = false;
+    gateway(
+      () => new Response(null, { status: 500 }),
+      (url, method) => {
+        if (method === 'PUT') written.push(url.pathname.split('/').slice(-2).join('/'));
+        const has = given || url.pathname.includes('/aigateways/');
+        return Response.json(has ? { identity } : {});
+      },
+    );
+    await expect(known.publish(user, instance, { mode: 'live' })).rejects.toThrow(
+      /First give apim the managed identity id-studio-gateway/,
+    );
+    expect(written).toEqual([]);
+    given = true;
+    await known.publish(user, instance, { mode: 'live' });
+    expect(written.at(-1)).toBe('policies/policy');
+  });
+});
+
 describe('a call that the gateway refuses', () => {
   it.each([
     ['a tool nobody approved', 400, { error: { code: -32602, message: 'Unknown tool.' } }, 'not approved'],
@@ -175,6 +231,27 @@ describe('a system that turns the gateway down', () => {
       outcome: 'failed',
       message: expect.stringContaining(reason),
     });
+  });
+});
+
+describe('an API Management instance, once Agent 365 may read the gateways of the tenant', () => {
+  it.each([
+    ['is registered in a v2 tier', 'BasicV2', true],
+    ["isn't in a tier that Agent 365 doesn't take in", 'Consumption', false],
+  ])('%s', async (_, tier, registered) => {
+    const id = `/subscriptions/${'1'.repeat(8)}-1111-1111-1111-${'1'.repeat(12)}/resourceGroups/rg/providers/Microsoft.ApiManagement/service/apim-contoso`;
+    const answers: Record<string, unknown> = {
+      [id]: { id, name: 'apim-contoso', location: 'eastus2', sku: { name: tier }, properties: {} },
+      roleDefinitions: {
+        value: [{ name: 'its-role', properties: { roleName: 'A365 Tools Gateway Policy Operator' } }],
+      },
+      roleAssignments: { value: [{ properties: { roleDefinitionId: '/roles/its-role' } }] },
+    };
+    vi.stubGlobal('fetch', async (to: string | URL) => {
+      const { pathname } = new URL(to);
+      return Response.json(answers[pathname] ?? answers[pathname.split('/').pop()!] ?? { value: [] });
+    });
+    expect(await cloud.servers(user, id)).toMatchObject({ gateway: { tier }, connected: registered });
   });
 });
 

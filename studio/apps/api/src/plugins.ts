@@ -6,6 +6,7 @@ import {
   type Evidence,
   type Job,
   JobStep,
+  NetworkTest,
   openPluginFiles,
   Plugin,
   type PluginBundle,
@@ -16,7 +17,7 @@ import {
 import { z } from 'zod';
 import type { User } from './auth.ts';
 import type { Cloud } from './cloud.ts';
-import { APIM_SCOPE_NAME, type Config } from './config.ts';
+import { apimScope, type Config } from './config.ts';
 import type { Connections } from './connections.ts';
 import { conflict, notFound, Problem } from './problem.ts';
 import type { Store, Stored } from './store.ts';
@@ -36,6 +37,8 @@ export interface Assignment {
     copilotClientId: string;
     tenantId: string;
   };
+  /** Where Microsoft's network test should start, and the system it should reach. */
+  network?: { environmentId: string; region: string; host: string };
   titleId?: string;
 }
 
@@ -51,6 +54,7 @@ export const FinishInput = z.object({
       connectorId: z.string().max(200).optional(),
       /** When the sign-in of a connection that Microsoft runs ends. Empty when it doesn't. */
       until: z.union([z.iso.datetime(), z.literal('')]).optional(),
+      networkTest: NetworkTest.optional(),
       detail: z.string().max(2000).optional(),
       sharedWith: z.number().int().optional(),
       references: z
@@ -216,10 +220,18 @@ export class Plugins {
 
   private async assignment(user: User, job: Stored<'job'>): Promise<Assignment> {
     if (job.kind === 'catalog.sync') return { job };
-    if (job.kind === 'connector.create') {
+    if (job.kind === 'connector.create' || job.kind === 'network.test') {
       const c = await this.connections.get(job.subjectId);
+      const { coworkEnvironmentId: environmentId, coworkRegion: region } = this.config;
+      if (c.path === 'extended' && !environmentId) {
+        throw conflict("Your network doesn't reach into Cowork's environment yet. Run setup to add that.");
+      }
+      const network =
+        c.path === 'extended' ? { environmentId, region, host: new URL(c.system.url).hostname } : undefined;
+      if (job.kind === 'network.test') return { job, ...(network ? { network } : {}) };
       return {
         job,
+        ...(network ? { network } : {}),
         connector: {
           displayName: c.displayName,
           description: c.description,
@@ -235,7 +247,7 @@ export class Plugins {
     const settings = {
       tenantId: this.config.tenantId,
       copilotClientId: this.config.copilotClientId,
-      apimScope: this.config.apimAudience ? `api://${this.config.apimAudience}/${APIM_SCOPE_NAME}` : '',
+      apimScope: apimScope(this.config),
     };
     // Packaging shares nothing, so it doesn't matter who is in the groups.
     const emails = job.kind === 'plugin.deploy' ? await this.sharedWith(user, plugin) : [];
@@ -285,8 +297,9 @@ export class Plugins {
       });
       return;
     }
-    if (job.kind === 'connector.create') {
-      if (input.ok && result.connectorId) {
+    if (job.kind === 'connector.create' || job.kind === 'network.test') {
+      if (result.networkTest) await this.connections.networkTested(user, job.subjectId, result.networkTest);
+      if (job.kind === 'connector.create' && input.ok && result.connectorId) {
         const { connectorId, detail = '', until = '' } = result;
         await this.connections.managedReady(user, job.subjectId, { id: connectorId, until }, detail);
       }

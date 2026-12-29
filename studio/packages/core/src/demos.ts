@@ -104,24 +104,28 @@ export const findDemos = (demos: DemoSummary[], text: string) => {
   return found.length ? found : closeTo(demos, (d) => d.product, text);
 };
 
-/** How somebody wants a demo to be reached. Only the customer's own gateway reaches a private one. */
+/** How somebody wants a demo to be reached. A private system can be behind the customer's gateway as well. */
 export interface DemoWay {
   path: PathId;
   inside?: boolean;
   /** Set for a gateway of another vendor. */
   other?: boolean;
+  /** Set for API Management, instead of the AI Gateway. */
+  apim?: boolean;
 }
 
 /** What sets the plugins and addresses of a demo apart when somebody connects it on more than one path. */
-function wayOf({ path, inside = false, other = false }: DemoWay): { brief: string; tail: string } {
+function wayOf({ path, inside, other, apim }: DemoWay): { brief: string; tail: string } {
   if (path === 'direct') return { brief: 'demo, direct', tail: '-direct' };
   if (path === 'managed') return { brief: 'demo, hosted', tail: '-a365' };
+  if (path === 'extended') return { brief: 'demo, inside', tail: '-inside' };
   if (other) return { brief: 'demo, other', tail: '-other' };
+  if (apim) return { brief: 'demo, APIM', tail: '-apim' };
   return inside ? { brief: 'demo, private', tail: '-vnet' } : { brief: 'demo', tail: '' };
 }
 
 export const demoName = (d: Pick<Demo, 'product'>, way: DemoWay) =>
-  `${d.product} (${['demo', asideOf(way.path, way.inside ?? false, way.other)].filter(Boolean).join(', ')})`;
+  `${d.product} (${['demo', asideOf(way)].filter(Boolean).join(', ')})`;
 
 /** Microsoft 365 allows 30 characters. A long name loses its first word, such as SAP. */
 export function demoPluginName({ product }: Pick<Demo, 'product'>, way: DemoWay): string {
@@ -154,7 +158,7 @@ export const MAKER: PluginInput['publisher'] = {
 export const demoPlugin = (d: Demo, way: DemoWay, connection: string): PluginInput => ({
   name: demoPluginName(d, way),
   summary: `Try ${d.product} with made-up data. Path: ${PATH_FACTS[way.path].title}.`,
-  description: `${d.about} A demo from Connector Studio. Every record in it is made up, and it has no link to ${d.vendor}`,
+  description: `${d.about} A demo from Copilot Connector Studio. Every record in it is made up, and it has no link to ${d.vendor}`,
   version: '1.0.0',
   publisher: MAKER,
   skills: [d.skill],

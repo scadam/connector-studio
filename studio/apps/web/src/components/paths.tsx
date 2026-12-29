@@ -28,9 +28,19 @@ export function PathPicture({ path, inside = false }: { path: PathId; inside?: b
         <Sparkle24Regular />
       </Stop>
       <i className="way" />
-      {gateway}
-      {gateway ? <i className="way" /> : null}
-      {inside ? <Fence>{system}</Fence> : system}
+      {path === 'extended' ? (
+        <Fence>
+          {gateway}
+          <i className="way" />
+          {system}
+        </Fence>
+      ) : (
+        <>
+          {gateway}
+          {gateway ? <i className="way" /> : null}
+          {inside ? <Fence>{system}</Fence> : system}
+        </>
+      )}
     </span>
   );
 }

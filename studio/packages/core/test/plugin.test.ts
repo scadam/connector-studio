@@ -81,6 +81,7 @@ describe('what a package says about a connection', () => {
   it('says when it is made for Cowork', () => {
     const parts = (c: Connection) => checkPlugin(plugin, [c]).find((x) => x.id === 'parts')?.title;
     expect(parts(connection())).toBe('For Chat, Cowork, Autopilot and Code');
+    expect(parts(connection({ path: 'extended' }))).toContain('For Cowork: ');
     const registers = { ...input().signIn, kind: 'oauth-dynamic' as const };
     expect(parts(connection({ path: 'direct', signIn: registers }))).toContain('For Cowork: ');
   });
@@ -216,18 +217,17 @@ it('writes a risk pack that escapes text and admits what is not known', () => {
 
 it('names the tools in a risk pack that nobody approved but that stay reachable', () => {
   const tools = [readTool, { ...writeTool, enabled: false }];
-  const page = (path: 'gateway' | 'managed') => riskPack(connection({ path, tools }), Rules.parse({}), []);
-  expect(page('managed')).toContain('still reachable:</strong> update_record (changes data)');
+  const page = (path: 'gateway' | 'extended') => riskPack(connection({ path, tools }), Rules.parse({}), []);
+  expect(page('extended')).toContain('still reachable:</strong> update_record (changes data)');
   expect(page('gateway')).not.toContain('still reachable');
 });
 
 it('says in a risk pack in which parts of Copilot Purview is documented', () => {
-  const page = (more: Parameters<typeof connection>[0]) => riskPack(connection(more), Rules.parse({}), []);
-  expect(page({})).toContain('<th>Conversation in Cowork</th><th>Conversation in Chat</th>');
-  expect(page({})).toContain('how Purview covers conversations in Autopilot and Code');
+  const page = (path: 'gateway' | 'extended') => riskPack(connection({ path }), Rules.parse({}), []);
+  expect(page('gateway')).toContain('<th>Conversation in Cowork</th><th>Conversation in Chat</th>');
+  expect(page('gateway')).toContain('how Purview covers conversations in Autopilot and Code');
   // Made for Cowork, so the other parts don't matter.
-  const registers = { ...input().signIn, kind: 'oauth-dynamic' as const };
-  expect(page({ path: 'direct', signIn: registers })).not.toContain('Autopilot');
+  expect(page('extended')).not.toContain('Autopilot');
 });
 
 it("doesn't claim checks and records in a risk pack when they are switched off", () => {

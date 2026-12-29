@@ -1,5 +1,15 @@
 import { ManagedIdentityCredential } from '@azure/identity';
-import { type CallRoute, type Cause, type Exchange, type Fetch, type Header, type Step, STOPPED } from '@studio/core';
+import {
+  type CallRoute,
+  type Cause,
+  CONNECTION_HEADER,
+  type Exchange,
+  type Fetch,
+  type Header,
+  PROGRAM_HEADER,
+  type Step,
+  STOPPED,
+} from '@studio/core';
 import type { Config } from '../config.ts';
 import { Problem } from '../problem.ts';
 
@@ -83,6 +93,36 @@ union
     (Calls | summarize Count = count() by Route, At = bin(At, 1h), Http, Error, Before, After)
 | order by At desc`;
 
+/**
+ * Calls through API Management, which keeps its own log. So they come from the systems that send their traces here. The
+ * gateway names its own address and the program in two headers. A call that it refused never got that far.
+ */
+const PASSED = `let Calls = materialize(OTelSpans
+| where TimeGenerated > ago(HOURSh) and Kind == "Server" and tostring(Attributes["mcp.method.name"]) == "tools/call"
+| extend Server = extract("/([a-z0-9-]+)", 1, tostring(Attributes["http.request.header.${CONNECTION_HEADER}"]))
+| where isnotempty(Server)
+| project Id = SpanId, Trace = TraceId, Request = SpanId, At = TimeGenerated, Ms = DurationMs, Route = strcat("/toolservers/", Server, "/"),
+    Http = toint(Attributes["http.response.status_code"]), Tool = tostring(Attributes["gen_ai.tool.name"]), Person = tostring(Attributes["enduser.id"]),
+    App = extract("[0-9a-f-]{36}", 0, tostring(Attributes["http.request.header.${PROGRAM_HEADER}"]))
+| extend SystemAt = At, SystemMs = Ms);
+union (Calls | top 200 by At desc), (Calls | summarize Count = count() by Route, At = bin(At, 1h), Http)
+| order by At desc`;
+
+/**
+ * Tool calls that reached a system without passing the customer's gateway. The system reports them itself, so this
+ * covers any system that sends its OpenTelemetry traces to the same log.
+ */
+const ARRIVALS = `let Gateway = OTelSpans | where TimeGenerated > ago(HOURSh) and ServiceName == "apim-gateway" | distinct TraceId;
+OTelSpans
+| where TimeGenerated > ago(HOURSh) and Kind == "Server" and ServiceName != "apim-gateway"
+| where tostring(Attributes["server.address"]) == "HOST" and tostring(Attributes["url.path"]) == "PATH"
+| where tostring(Attributes["mcp.method.name"]) == "tools/call"
+| where isempty(tostring(Attributes["http.request.header.${CONNECTION_HEADER}"]))
+| join kind=leftanti Gateway on TraceId
+| top 25 by TimeGenerated desc
+| project Id = SpanId, Trace = TraceId, At = TimeGenerated, Ms = DurationMs, Http = toint(Attributes["http.response.status_code"]),
+    Tool = tostring(Attributes["gen_ai.tool.name"]), Person = tostring(Attributes["enduser.id"]), App = tostring(Attributes["oauth.client_id"])`;
+
 const text = (row: Record<string, unknown>, name: string) => String(row[name] ?? '');
 const serverOf = (row: Record<string, unknown>) => /\/toolservers\/([^/]+)/i.exec(text(row, 'Route'))?.[1] ?? '';
 const unapproved = (row: Record<string, unknown>) => /UnknownTool/i.test(text(row, 'Error'));
@@ -155,7 +195,11 @@ export function readCall(row: Record<string, unknown>): ToolCall {
     cause,
     reason,
     ms,
-    stages: [{ id: 'gateway', from: 0, ms: Math.min(ms, later[0]?.from ?? ms), verdict: '' }, ...later],
+    // Where only the system says something about a call, nobody knows how long the gateway took.
+    stages:
+      later[0]?.from === 0
+        ? later
+        : [{ id: 'gateway', from: 0, ms: Math.min(ms, later[0]?.from ?? ms), verdict: '' }, ...later],
   };
 }
 
@@ -250,24 +294,31 @@ export function readRoute(rows: Record<string, unknown>[], wanted = ''): CallRou
     const arrived = spans.filter((s) => s.kind === 'Server' && s.read('server.address'));
     const call = arrived.find((s) => s.id === wanted) ?? arrived.at(-1);
     if (!call) return { found: false, exchanges: [] };
-    return {
-      found: true,
-      exchanges: [
-        {
-          id: call.id,
-          point: 'system',
-          method: call.read('http.request.method'),
-          url: urlOf(call, call.read('url.path')),
-          status: Number(call.read('http.response.status_code')) || 0,
-          at: 0,
-          ms: call.ms,
-          purpose: call.read('mcp.method.name'),
-          verdict: '',
-          ...receivedBy(call),
-          steps: [],
-        },
-      ],
+    const system: Exchange = {
+      id: call.id,
+      point: 'system',
+      method: call.read('http.request.method'),
+      url: urlOf(call, call.read('url.path')),
+      status: Number(call.read('http.response.status_code')) || 0,
+      at: 0,
+      ms: call.ms,
+      purpose: call.read('mcp.method.name'),
+      verdict: '',
+      ...receivedBy(call),
+      steps: [],
     };
+    const header = (name: string) => call.read(`http.request.header.${name}`);
+    if (!header(CONNECTION_HEADER)) return { found: true, exchanges: [system] };
+    // API Management let it through. What it said about the call on the way is all that anybody here knows of that.
+    const front = {
+      ...system,
+      id: `${call.id}-in`,
+      point: 'in' as const,
+      url: `https://${header(CONNECTION_HEADER)}`,
+      caller: callerOf(call, 'enduser.id', `http.request.header.${PROGRAM_HEADER}`, ''),
+      capture: null,
+    };
+    return { found: true, exchanges: [front, system] };
   }
 
   const above = (s: Span): Span[] => {
@@ -346,9 +397,45 @@ export class Telemetry {
     this.credential = new ManagedIdentityCredential({ clientId: config.identityClientId });
   }
 
-  /** Tool calls that passed through the gateway. Holds who, what and when, never the values that were sent. */
+  /** Tool calls that passed through a gateway. Holds who, what and when, never the values that were sent. */
   async calls(hours: number): Promise<CallLog> {
-    return readCalls(await this.ask(CALLS.replace('HOURS', String(Math.trunc(hours)))));
+    const span = String(Math.trunc(hours));
+    const logs = await Promise.all([CALLS, PASSED].map((query) => this.ask(query.replace('HOURS', span))));
+    const [own, passed] = logs.map(readCalls) as [CallLog, CallLog];
+    return {
+      latest: [...own.latest, ...passed.latest].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 200),
+      totals: [...own.totals, ...passed.totals],
+    };
+  }
+
+  /** Tool calls that reached a system without passing the gateway, as the system itself reported them. */
+  async arrivals(system: string, hours: number): Promise<ToolCall[]> {
+    if (!URL.canParse(system)) return [];
+    const { hostname, pathname } = new URL(system);
+    // Both go into a query, so only plain characters may pass.
+    if (!/^[a-z0-9.-]+$/i.test(hostname) || !/^[a-z0-9/._~-]*$/i.test(pathname)) return [];
+    const query = ARRIVALS.replaceAll('HOURS', String(Math.trunc(hours)))
+      .replace('HOST', hostname)
+      .replace('PATH', pathname);
+    return (await this.ask(query)).map((row) => {
+      const failed = Number(row.Http ?? 200) >= 400;
+      const ms = Math.max(1, Math.round(Number(row.Ms ?? 0)));
+      return {
+        id: text(row, 'Id'),
+        trace: text(row, 'Trace'),
+        request: text(row, 'Id'),
+        at: text(row, 'At'),
+        server: '',
+        tool: text(row, 'Tool'),
+        person: { id: text(row, 'Person'), name: '' },
+        app: { id: text(row, 'App'), name: '' },
+        outcome: failed ? 'failed' : 'ok',
+        cause: '',
+        reason: failed ? 'The system reported a problem.' : '',
+        ms,
+        stages: [{ id: 'system', from: 0, ms, verdict: '' }],
+      };
+    });
   }
 
   /** One call, request by request. */

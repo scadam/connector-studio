@@ -9,24 +9,29 @@ import {
   count,
   fillIn,
   fillInAll,
-  GATEWAY_FACTS,
   gatewayKind,
   isAgent365,
   isApi,
+  isClassic,
   isOwnGateway,
   isPublished,
+  isRegistered,
+  isSimple,
   nameInAgent365,
   type OpenApiDiscovery,
   ownSpec,
   PATH_FACTS,
   type PathId,
+  protectionOn,
   recommendPaths,
+  registrationOf,
   Rules,
   selfApproval,
   slugify,
   SPREADING,
   suitTools,
   type SystemEntry,
+  unfitFor,
   type Visit,
 } from '@studio/core';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -38,6 +43,7 @@ import { api, type Etag, type Gateway } from '../lib/api.ts';
 import { newest, onlyLooks } from '../lib/format.ts';
 import { messageOf, setQuery, useAction, useQuery } from '../lib/query.ts';
 import { useStudio } from '../lib/studio.ts';
+import { hold } from '../lib/version.ts';
 import { signInAt } from '../lib/visit.ts';
 import { AccessStep, PathStep, ReviewStep, SystemStep, ToolsStep } from './connect-steps.tsx';
 
@@ -98,17 +104,25 @@ const namespaceFor = (name: string) =>
   ).padEnd(2, 'x');
 
 /** Whether an Azure gateway belongs on this path, which depends on Agent 365 knowing it. Nobody may be able to tell. */
-const fitsPath = (path: PathId, registered: boolean | null | undefined) =>
-  typeof registered !== 'boolean' || registered === (path === 'registered');
+const fitsPath = (path: PathId, g: Gateway) =>
+  isClassic(g) ? path === 'gateway' : typeof g.registered !== 'boolean' || g.registered === (path === 'registered');
 
-const targetFor = (g: Gateway, name: string): Draft['gateway'] => ({
+const targetFor = (g: Gateway, name: string): NonNullable<Draft['gateway']> => ({
   id: g.id,
   name: g.name,
   kind: g.kind,
+  tier: g.tier,
   hostname: g.hostname,
   server: slugify(name || 'connection'),
   namespace: namespaceFor(name),
 });
+
+/** A gateway of another kind can do more, or less. So the protection starts again with everything that it can do. */
+const through = (d: Draft, gateway: NonNullable<Draft['gateway']>): Partial<Draft> => {
+  const like = (g: Draft['gateway']) => g && `${gatewayKind(g)} ${isSimple(g)}`;
+  const same = like(d.gateway) === like(gateway);
+  return { gateway, ...(same ? {} : { protection: { ...d.protection, ...protectionOn(gateway) } }) };
+};
 
 /** Five short steps that turn an address into a governed connection. */
 export function Connect() {
@@ -170,6 +184,8 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
   const [fixing, setFixing] = useState('');
   const dirty = useRef(false);
 
+  useEffect(hold, []);
+
   const rules = useQuery('rules', api.rules).data ?? Rules.parse({});
   const gateways = useQuery('gateways', api.gateways);
   const connections = useQuery('connections', api.connections).data;
@@ -192,7 +208,16 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
     const known = (gateways.data ?? []).filter((g) => g.governable).map((g) => g.registered);
     return known.includes(true) ? true : known.includes(false) ? false : null;
   }, [gateways.data]);
-  const advice = useMemo(() => recommendPaths(complete, rules, registered), [complete, rules, registered]);
+  /** API Management in a tier that Agent 365 can't take in. It is what the second path is for, if it can carry this system. */
+  const classic = useMemo(() => (gateways.data ?? []).filter((g) => g.hostname && isClassic(g)), [gateways.data]);
+  const older = useMemo(() => {
+    const g = classic.find((x) => !unfitFor(x, complete));
+    return g ? targetFor(g, complete.displayName) : null;
+  }, [classic, complete]);
+  const advice = useMemo(
+    () => recommendPaths(complete, rules, registered, older),
+    [complete, rules, registered, older],
+  );
   const checks = useMemo(() => checkConnection(complete, rules, others), [complete, rules, others]);
 
   // Follow the advice until the person picks a path themselves.
@@ -203,25 +228,26 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
     }
   }, [best, touchedPath, draft.path]);
 
-  // A gateway path needs a gateway, so start with the one that setup created.
+  // A gateway path needs a gateway, so start with the one that setup created. Where Microsoft's gateway reaches into the
+  // network by itself, the Studio still reads the tools through one.
   const { path, gateway } = draft;
+  const joined = path === 'extended' && !isRegistered(draft);
   const usable = useMemo(
     () =>
       (gateways.data ?? []).filter(
-        (g) =>
-          g.governable &&
-          g.hostname &&
-          (g.kind === 'ai-gateway' || draft.signIn.kind === 'none') &&
-          fitsPath(path, g.registered),
+        (g) => g.hostname && !unfitFor(g, draft) && (joined ? g.kind === 'ai-gateway' : fitsPath(path, g)),
       ),
-    [gateways.data, draft.signIn.kind, path],
+    [gateways.data, draft, joined, path],
   );
+  /** Why the gateway that belongs on this path can't carry this system. */
+  const barred = (path === 'gateway' && classic.map((g) => unfitFor(g, draft)).find(Boolean)) || '';
   const loaded = gateways.data !== undefined;
   useEffect(() => {
     if (!loaded) return;
     // A gateway of another vendor stays, for as long as the path can have it.
     const named = gateway?.kind === 'other' && isOwnGateway(path);
-    if (named && (path === 'gateway' || GATEWAY_FACTS[gatewayKind(gateway)].registers)) return;
+    if (named && (path === 'gateway' || registrationOf(gateway).registers)) return;
+    const needed = joined || isOwnGateway(path);
     const valid = usable.find((g) => g.id === azureGateway({ gateway })?.id);
     const pick =
       valid ??
@@ -229,10 +255,10 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
       usable.find((g) => g.kind === 'ai-gateway') ??
       usable[0];
     const before = saved && valid ? azureGateway(saved) : null;
-    const target =
-      isOwnGateway(path) && pick ? (before?.id === pick.id ? before : targetFor(pick, draft.displayName)) : null;
-    if (JSON.stringify(target) !== JSON.stringify(gateway)) setDraft((d) => ({ ...d, gateway: target }));
-  }, [loaded, usable, path, gateway, draft.displayName, saved, config.defaultGatewayId]);
+    const target = needed && pick ? (before?.id === pick.id ? before : targetFor(pick, draft.displayName)) : null;
+    if (JSON.stringify(target) === JSON.stringify(gateway)) return;
+    setDraft((d) => ({ ...d, ...(target ? through(d, target) : { gateway: null }) }));
+  }, [loaded, joined, usable, path, gateway, draft.displayName, saved, config.defaultGatewayId]);
 
   const check = useCallback(
     async (token = '', visit?: Visit) => {
@@ -406,24 +432,26 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
     (c) =>
       c.state === 'live'
         ? `${c.displayName} is live.${newest(c).endsWith(SPREADING) ? ` ${SPREADING}` : ''}`
-        : 'Approved. WIQD is creating it in Agent 365.',
+        : `Approved. WIQD is creating it in ${c.path === 'extended' ? "Cowork's environment" : 'Agent 365'}.`,
   );
 
   const [inspect, inspecting] = useAction(
     async (secret: string) => {
       const c = await save();
       setAsking(null);
-      await api.inspect(c.id, secret);
+      // Where no gateway of the customer's is on the path, reading opens an address on one by itself, and closes it again.
+      const inside = c.path === 'extended' && !isRegistered(c);
+      if (!inside) await api.inspect(c.id, secret);
       // New access takes a moment to reach the gateway, so keep trying for a while.
       for (let attempt = 0; ; attempt++) {
         try {
-          const scanned = await api.scan(c.id);
+          const scanned = await api.scan(c.id, inside ? { secret } : {});
           setSaved(scanned);
           setDraft((d) => ({ ...d, tools: scanned.tools }));
           setQuery(`connection-${c.id}`, scanned);
           return scanned.tools.length;
         } catch (error) {
-          if (attempt >= 18) throw error;
+          if (inside || attempt >= 18) throw error;
           await new Promise((r) => setTimeout(r, 8000));
         }
       }
@@ -451,7 +479,8 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
     onStep(next.id);
   };
   const canPublish = me.rights.includes('approve') && selfApproval(draft, rules);
-  const needsSecret = isPublished(draft) && asksOf(draft.signIn).length > 0;
+  const secretive = asksOf(draft.signIn).length > 0;
+  const needsSecret = isPublished(draft) && secretive;
   const stops = checks.filter((c) => c.level === 'stop').length;
   const shared = {
     draft: complete,
@@ -506,6 +535,8 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
             <PathStep
               {...shared}
               gateways={usable}
+              barred={barred}
+              older={older}
               registered={registered}
               loadingGateways={gateways.loading && !gateways.data}
               onPath={(next) => {
@@ -513,9 +544,9 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
                 change((d) => ({ path: next, tools: suitTools(d.tools, { ...d, path: next }) }));
               }}
               onGateway={(g) =>
-                change({
-                  gateway: typeof g === 'string' ? { kind: 'other', product: g } : targetFor(g, draft.displayName),
-                })
+                change((d) =>
+                  through(d, typeof g === 'string' ? { kind: 'other', product: g } : targetFor(g, d.displayName)),
+                )
               }
             />
           ) : null}
@@ -526,7 +557,7 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
               part="tools"
               reading={inspecting}
               onSignIn={check}
-              onInspect={() => (needsSecret ? setAsking('inspect') : void inspect(''))}
+              onInspect={() => (needsSecret || (joined && secretive) ? setAsking('inspect') : void inspect(''))}
             />
           ) : null}
           {step === 'review' ? (

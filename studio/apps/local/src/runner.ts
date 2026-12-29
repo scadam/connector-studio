@@ -1,8 +1,10 @@
 import { hostname } from 'node:os';
-import type { Job, JobStep, PluginBundle } from '@studio/core';
+import type { Job, JobStep, NetworkTest, PluginBundle } from '@studio/core';
 import type { Azure } from './azure.ts';
+import { START } from './home.ts';
 import { StudioApi, StudioError } from './hosted.ts';
-import { messageOf, pause } from './shell.ts';
+import { type NetworkTarget, testNetwork } from './network.ts';
+import { messageOf, pause, SetupError } from './shell.ts';
 import { findWiqd, wiqd } from './tools.ts';
 import { createManaged, handlePlugin, type ManagedConnector, type Outcome, Steps, withdraw } from './wiqd.ts';
 
@@ -10,6 +12,8 @@ interface Assignment {
   job: Job;
   bundle?: PluginBundle;
   connector?: ManagedConnector;
+  /** Set when the work is about a connection that runs inside the customer's network. */
+  network?: NetworkTarget;
   titleId?: string;
 }
 
@@ -44,8 +48,16 @@ const TITLES: Record<Job['kind'], [string, string][]> = {
     ['create', 'Create it in Agent 365'],
     ['return', 'Finish sign-in'],
   ],
+  'network.test': [['network', 'Test the way in']],
   'catalog.sync': [['list', 'Read the catalog']],
 };
+/** Inside a private network, WIQD creates nothing until Cowork's environment has reached the system. */
+const INSIDE: [string, string][] = [
+  ['network', 'Test the way in'],
+  ['prepare', 'Check the details'],
+  ['create', "Create it in Cowork's environment"],
+  ['return', 'Finish sign-in'],
+];
 
 /**
  * Does the Studio's WIQD work on this PC, under the person's own sign-in. The hosted Studio only asks for work: it never
@@ -79,7 +91,8 @@ export class Runner {
       let wait = 5000;
       try {
         const version = (await findWiqd())?.version ?? '';
-        const work = await api.call<Assignment | null>('POST', '/jobs/claim', { machine: hostname(), wiqd: version });
+        const pc = { machine: hostname(), wiqd: version, start: START };
+        const work = await api.call<Assignment | null>('POST', '/jobs/claim', pc);
         if (round !== this.round) return;
         if (work) {
           await this.handle(api, work);
@@ -96,16 +109,24 @@ export class Runner {
     }
   }
 
-  private async handle(api: StudioApi, { job, bundle, connector, titleId }: Assignment): Promise<void> {
+  private async handle(api: StudioApi, { job, bundle, connector, network, titleId }: Assignment): Promise<void> {
     const machine = hostname();
-    const steps = new Steps(TITLES[job.kind], async (list) => {
+    const titles = job.kind === 'connector.create' && network ? INSIDE : TITLES[job.kind];
+    const steps = new Steps(titles, async (list) => {
       this.view = { ...this.view, steps: list };
       await api.call('POST', `/jobs/${job.id}/progress`, { machine, steps: list });
     });
     this.view = { ...this.view, state: 'working', detail: job.subjectName, steps: steps.list };
     let result: Outcome | { catalog: unknown[] } = {};
     let error = '';
+    let networkTest: NetworkTest | undefined;
     try {
+      if (network) {
+        await steps.run('network', "Microsoft's network test", async () => {
+          networkTest = await testNetwork(this.azure, network);
+          if (networkTest.problem) throw new SetupError(networkTest.problem);
+        });
+      }
       if ((job.kind === 'plugin.package' || job.kind === 'plugin.deploy') && bundle) {
         result = await handlePlugin(this.azure, job.kind, bundle, steps);
       } else if (job.kind === 'plugin.withdraw' && titleId) {
@@ -123,7 +144,7 @@ export class Runner {
       ok: !error,
       error,
       steps: steps.list,
-      result,
+      result: { ...result, ...(networkTest ? { networkTest } : {}) },
     });
     const entry = { name: job.subjectName, kind: job.kind, ok: !error, at: new Date().toISOString(), error };
     this.view = { state: 'ready', detail: '', steps: [], recent: [entry, ...this.view.recent].slice(0, 5) };

@@ -30,8 +30,8 @@ import {
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { z, ZodError } from 'zod';
 import type { Auth, Right, User } from './auth.ts';
-import type { Cloud } from './cloud.ts';
-import { APIM_SCOPE_NAME, type Config } from './config.ts';
+import { apimOptions, type Cloud } from './cloud.ts';
+import type { Config } from './config.ts';
 import { Connections } from './connections.ts';
 import { demoBehind, Demos } from './demos.ts';
 import { FinishInput, Plugins } from './plugins.ts';
@@ -60,7 +60,7 @@ const Id = z.object({ id: z.uuid() });
 const Comment = z.object({ comment: z.string().max(1000).default('') });
 const Secret = z.object({ secret: z.string().max(4000).default('') }).prefault({});
 /** What a person may have to add before a system shows its tools. */
-const Look = z.object({ visit: Visit.optional() });
+const Look = z.object({ secret: z.string().max(4000).default(''), visit: Visit.optional() });
 const Hours = z.object({ hours: z.coerce.number().int().min(1).max(720).default(24) });
 const Query = z.object({ q: z.string().max(200).default('') });
 /** Where people reach this Studio. A supplier sends them back there after a sign-in. */
@@ -154,6 +154,8 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
 
   await app.register(
     async (api) => {
+      // A page that was opened before an update sees by this that it is out of date.
+      api.addHook('onRequest', async (_, reply) => void reply.header('x-studio-version', config.version));
       api.addHook('onRequest', async (request) => {
         request.user = await auth.verify(request.headers.authorization);
       });
@@ -172,6 +174,8 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
         exchangeClientId: config.exchangeClientId,
         copilotClientId: config.copilotClientId,
         defaultGatewayId: config.defaultGatewayId,
+        /** Whether this tenant's network reaches into Cowork's own environment. */
+        extended: Boolean(config.coworkEnvironmentId),
         /** Whether WIQD may create connections that go through Microsoft's gateway. */
         managed: config.managed,
         /** Where demo systems run, if anywhere, and the permission that reading their records takes. */
@@ -191,7 +195,17 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
         if (Date.now() - looked > LOOK_AGAIN && all.some((c) => isPublished(c) && c.gateway)) {
           void look(user).catch(() => undefined);
         }
-        return { connections: all, plugins: allPlugins, workspaces: spaces, jobs, recent, helper: latest(helpers) };
+        const { start: _, ...helper } = latest(helpers) ?? { id: '' };
+        const mine = latest(helpers.filter((h) => h.person === user.id && h.start));
+        return {
+          connections: all,
+          plugins: allPlugins,
+          workspaces: spaces,
+          jobs,
+          recent,
+          helper: helper.id ? helper : null,
+          pc: mine && { machine: mine.machine, start: mine.start },
+        };
       });
 
       // Finding systems
@@ -324,11 +338,11 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
       });
       api.post('/connections/:id/scan', build, async (r) => {
         const { id } = Id.parse(r.params);
-        const { visit } = Look.parse(r.body ?? {});
+        const { secret, visit } = Look.parse(r.body ?? {});
         const token = visit
           ? await cloud.finishVisit((await connections.get(id)).system.url, originOf(r), visit)
           : systemToken(r);
-        return connections.scan(r.user, id, { token });
+        return connections.scan(r.user, id, { token, secret });
       });
       for (const decision of ['accept', 'refuse'] as const) {
         api.post(`/connections/:id/${decision}`, approve, async (r) =>
@@ -357,16 +371,8 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
         const gateway = azureGateway(c);
         if (!gateway || !isPublished(c)) return { resources: [] };
         if (gateway.kind === 'api-management') {
-          const options = {
-            serviceId: gateway.id,
-            tenantId: config.tenantId,
-            audience: config.apimAudience,
-            scope: APIM_SCOPE_NAME,
-            spec: '{}',
-          };
-          return {
-            resources: compileApim(c, options).map((r) => ({ title: r.title, path: r.path, body: redact(r.body) })),
-          };
+          const resources = compileApim(c, apimOptions(config, c, gateway, c.deployed?.by.id ?? c.createdBy.id, '{}'));
+          return { resources: resources.map((r) => ({ title: r.title, path: r.path, body: redact(r.body) })) };
         }
         const exchange = { applicationId: config.exchangeClientId, identityClientId: config.gatewayIdentityClientId };
         const body = compileToolServer(c, { mode: 'live', exchange, secret: 'hidden', spec: 'hidden' });
@@ -433,14 +439,19 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
       });
 
       // WIQD work
-      const Runner = z.object({ machine: z.string().min(1).max(100), wiqd: z.string().max(40).default('') });
+      const Runner = z.object({
+        machine: z.string().min(1).max(100),
+        wiqd: z.string().max(40).default(''),
+        start: z.string().max(400).default(''),
+      });
       const runnerName = (user: User, machine: string) => `${user.upn || user.id} on ${machine}`;
       api.get('/jobs', async () => store.list('job', { newestBy: 'requestedAt', limit: 30 }));
       api.post('/jobs/claim', build, async (request, reply) => {
-        const { machine, wiqd } = Runner.parse(request.body);
-        const id = `${request.user.id}-${machine}`.toLowerCase().replace(/[^a-z0-9-]/g, '-');
-        await store.put('helper', { id, name: request.user.name, machine, wiqd, seenAt: new Date().toISOString() });
-        const assignment = await plugins.claim(request.user, runnerName(request.user, machine));
+        const pc = Runner.parse(request.body);
+        const { user } = request;
+        const id = `${user.id}-${pc.machine}`.toLowerCase().replace(/[^a-z0-9-]/g, '-');
+        await store.put('helper', { ...pc, id, person: user.id, name: user.name, seenAt: new Date().toISOString() });
+        const assignment = await plugins.claim(user, runnerName(user, pc.machine));
         return assignment ?? reply.status(204).send();
       });
       api.post('/jobs/:id/progress', build, async (request, reply) => {
@@ -489,6 +500,16 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
       });
       api.get('/connections/:id/facts', async (request) =>
         cloud.facts(request.user, await connections.get(Id.parse(request.params).id)),
+      );
+      /** Calls that the system itself reported, for a path that no gateway of the customer's sees. */
+      api.get('/connections/:id/arrivals', async ({ user, params }) => {
+        const calls = await cloud.arrivals(user, await connections.get(Id.parse(params).id));
+        return calls.map((c) =>
+          governs(user) || c.person.id === user.id ? c : { ...c, person: { id: '', name: '' } },
+        );
+      });
+      api.post('/connections/:id/network-test', { ...build, config: slow }, async (request, reply) =>
+        reply.status(202).send(await connections.startNetworkTest(request.user, Id.parse(request.params).id)),
       );
       api.get('/labels', async ({ user }) => cloud.labels(user));
       api.post('/audit', { config: slow }, async (request) => {

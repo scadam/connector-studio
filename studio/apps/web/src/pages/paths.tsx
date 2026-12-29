@@ -51,6 +51,7 @@ const KINDS: Record<OwnPath, GatewayKind[]> = {
 const BETWEEN: Partial<Record<PathId, string>> = {
   direct: 'No gateway',
   managed: 'Agent 365',
+  extended: 'In your network',
 };
 
 /** What each path lets an organization do, and the customer's own gateways next to it. */
@@ -87,7 +88,7 @@ export function Paths() {
   );
 }
 
-/** Fifteen questions, four paths, and the answer that somebody chose. The address keeps the choice, so it can be shared. */
+/** Fifteen questions, five paths, and the answer that somebody chose. The address keeps the choice, so it can be shared. */
 function ControlTable() {
   const [params, setParams] = useSearchParams();
   const table = useRef<HTMLElement>(null);
@@ -118,6 +119,7 @@ function ControlTable() {
       gateway: controlsOn('gateway', second),
       registered: controlsOn('registered', third),
       managed: controlsOn('managed'),
+      extended: controlsOn('extended'),
     }),
     [second, third],
   );

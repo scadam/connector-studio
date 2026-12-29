@@ -204,6 +204,7 @@ const titleIn = (c: Connection | undefined, name: string) =>
 const DOT: Record<Status, string> = {
   released: 'ok',
   preview: 'part',
+  'private-preview': 'part',
   'not-available': 'no',
   'not-documented': 'unknown',
 };

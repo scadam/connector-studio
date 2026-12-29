@@ -26,6 +26,8 @@ const SERVICES = [
   'Microsoft.Network',
   'Microsoft.OperationalInsights',
 ];
+/** Holds the policy that joins a network to Cowork's environment. */
+const NETWORK_POLICIES = 'Microsoft.PowerPlatform';
 
 export const groupId = (c: Pick<Choice, 'subscriptionId' | 'resourceGroup'>) =>
   `/subscriptions/${c.subscriptionId}/resourceGroups/${c.resourceGroup}`;
@@ -45,7 +47,7 @@ const isStudio = (g: Group) => g.tags?.app === TAG && !g.managedBy;
 const isGoing = (g: Group) => g.properties?.provisioningState === 'Deleting';
 
 /** What setup can switch on, by the names that it writes on the resource group. */
-const OPTIONS = ['private', 'apim', 'managed', 'studio'];
+const OPTIONS = ['private', 'extended', 'apim', 'managed', 'studio'];
 const optionsOf = (g: Group) => g.tags?.options?.split(' ').filter(Boolean) ?? [];
 
 /** Whether another copy of the code made this Studio, with options that this one doesn't have and would break. */
@@ -91,17 +93,18 @@ export async function ensureGroup(
 /** Switches on the Azure services that this subscription hasn't used before. */
 export async function registerServices(
   azure: Azure,
-  { subscriptionId }: Pick<Choice, 'subscriptionId'>,
+  { subscriptionId, extended }: Pick<Choice, 'subscriptionId' | 'extended'>,
   onProgress: (detail: string) => void,
 ): Promise<void> {
   const at = `/subscriptions/${subscriptionId}/providers`;
+  const wanted = extended ? [...SERVICES, NETWORK_POLICIES] : SERVICES;
   type Provider = { namespace: string; registrationState: string };
   const missing = async () => {
     const all = await azure.all<Provider>(at, GROUPS);
     const ready = new Set(
       all.filter((p) => p.registrationState === 'Registered').map((p) => p.namespace.toLowerCase()),
     );
-    return SERVICES.filter((s) => !ready.has(s.toLowerCase()));
+    return wanted.filter((s) => !ready.has(s.toLowerCase()));
   };
   let waiting = await missing();
   for (const service of waiting) await azure.arm('POST', `${at}/${service}/register`, {}, { api: GROUPS });
@@ -124,7 +127,7 @@ export interface Operation {
 export async function deploy<T>(
   azure: Azure,
   choice: Choice,
-  file: 'base' | 'apps',
+  file: 'base' | 'apps' | 'extension',
   parameters: Record<string, unknown>,
   onProgress: (operations: Operation[]) => void,
 ): Promise<T> {
@@ -409,6 +412,8 @@ export interface Existing {
   options: string[];
   /** True when setup, and not someone before it, let WIQD create connections in Agent 365. */
   allowedWiqd: boolean;
+  /** How the network was joined to Cowork's environment, when it was. */
+  extension: Extension | null;
 }
 
 /** Studios that were set up before, from this PC or any other. Their resource groups say what they are. */
@@ -427,11 +432,27 @@ export async function findStudios(azure: Azure, subscriptionIds: string[]): Prom
         url: g.tags?.url ?? '',
         options: optionsOf(g),
         allowedWiqd: g.tags?.wiqd === 'allowed',
+        extension: readExtension(g.tags),
       }));
     }),
   );
   return found.flat();
 }
+
+/** The network that reaches into Cowork's own environment: its policy, that environment, and the region it runs in. */
+export interface Extension {
+  policyId: string;
+  environmentId: string;
+  region: string;
+}
+
+function readExtension(tags: Record<string, string> = {}): Extension | null {
+  const [environmentId, region] = tags.cowork?.split(' ') ?? [];
+  return tags.policy && environmentId && region ? { policyId: tags.policy, environmentId, region } : null;
+}
+
+export const noteExtension = (azure: Azure, choice: Choice, x: Extension): Promise<void> =>
+  note(azure, choice, { policy: x.policyId, cowork: `${x.environmentId} ${x.region}` });
 
 /** Writes facts about the Studio on its resource group, where any PC can find them. */
 export async function note(azure: Azure, choice: Choice, tags: Record<string, string>): Promise<void> {
@@ -465,7 +486,7 @@ export async function removeGroup(
     }
   }
   onAccepted();
-  // Azure can take a while to let go of a subnet that an app used, and until then it keeps the group.
+  // Microsoft can take a while to let go of a subnet that Cowork's environment used, and until then Azure keeps it.
   let refusals = 0;
   for (let found = await read(); found; found = await read()) {
     if (!isGoing(found)) {
@@ -485,21 +506,17 @@ export async function removeGroup(
   await releaseApiManagement(azure, choice, onProgress);
 }
 
-const apiManagementName = (c: Choice) => `apim-studio-${suffixFor(c.subscriptionId, c.resourceGroup)}`;
-export const apiManagementId = (c: Choice) =>
-  `${groupId(c)}/providers/Microsoft.ApiManagement/service/${apiManagementName(c)}`;
+/** The first versions of setup made a larger instance, for about $150 a month. */
+const formerName = (c: Choice) => `apim-studio-${suffixFor(c.subscriptionId, c.resourceGroup)}`;
+export const formerId = (c: Choice) => `${groupId(c)}/providers/Microsoft.ApiManagement/service/${formerName(c)}`;
 
-export const findApiManagement = (azure: Azure, choice: Choice) =>
-  azure.find(azure.arm<{ id: string }>('GET', apiManagementId(choice), undefined, { api: API_MANAGEMENT }));
+export const findFormer = (azure: Azure, choice: Choice) =>
+  azure.find(azure.arm<{ id: string }>('GET', formerId(choice), undefined, { api: API_MANAGEMENT }));
 
-export async function removeApiManagement(
-  azure: Azure,
-  choice: Choice,
-  onProgress: (detail: string) => void,
-): Promise<void> {
-  if (await findApiManagement(azure, choice)) {
-    await azure.arm('DELETE', apiManagementId(choice), undefined, { api: API_MANAGEMENT });
-    while (await findApiManagement(azure, choice)) {
+export async function removeFormer(azure: Azure, choice: Choice, onProgress: (detail: string) => void): Promise<void> {
+  if (await findFormer(azure, choice)) {
+    await azure.arm('DELETE', formerId(choice), undefined, { api: API_MANAGEMENT });
+    while (await findFormer(azure, choice)) {
       onProgress('Azure is deleting it');
       await pause(10_000);
     }
@@ -514,13 +531,11 @@ export async function releaseApiManagement(
   onProgress: (detail: string) => void,
 ): Promise<void> {
   const at = `/subscriptions/${choice.subscriptionId}/providers/Microsoft.ApiManagement/deletedservices`;
-  const name = apiManagementName(choice);
+  const names = [`apim-classic-${suffixFor(choice.subscriptionId, choice.resourceGroup)}`, formerName(choice)];
   const kept = async () =>
-    (await azure.all<{ id: string; name: string }>(at, API_MANAGEMENT)).find((s) => s.name === name);
-  const found = await kept();
-  if (!found) return;
-  await azure.arm('DELETE', found.id, undefined, { api: API_MANAGEMENT });
-  while (await kept()) {
+    (await azure.all<{ id: string; name: string }>(at, API_MANAGEMENT)).filter((s) => names.includes(s.name));
+  for (const { id } of await kept()) await azure.arm('DELETE', id, undefined, { api: API_MANAGEMENT });
+  while ((await kept()).length) {
     onProgress('Azure is letting go of its name');
     await pause(10_000);
   }

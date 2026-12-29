@@ -1,3 +1,4 @@
+import { PATH_FACTS } from './facts.ts';
 import { type Fetch, McpClient, McpHttpError, McpRpcError, type ServerInfo } from './mcp.ts';
 import { isAgent365, type SignIn, type SignInKind, type System, type Tool } from './model.ts';
 import { toTool } from './fingerprint.ts';
@@ -202,7 +203,7 @@ export async function discoverMcp(url: string, fetch: Fetch, options: DiscoverOp
   }
 }
 
-const WAYS_IN = 'only a gateway of your own can reach it.';
+const WAYS_IN = `only a gateway of yours or “${PATH_FACTS.extended.title}” can reach it.`;
 
 const isProtocolError = (error: unknown) =>
   error instanceof Error && /Model Context Protocol|without an answer|more data than/.test(error.message);

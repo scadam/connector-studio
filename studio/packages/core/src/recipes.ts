@@ -9,10 +9,10 @@ import type { PathId, Skill } from './model.ts';
 export interface Part {
   /** A demo system such as "workday", or one of the examples. */
   system: string;
-  /** "registered" stands for the customer's own gateway, whether Agent 365 knows it already or not. */
+  /** "registered" stands for the AI Gateway, whether Agent 365 knows it already or not. */
   path: PathId;
   inside?: boolean;
-  /** Set where the API Management example is meant, instead of the AI Gateway. */
+  /** Set for API Management, instead of the AI Gateway. */
   apim?: boolean;
   /** Set where the path is the point. Everywhere else, a connection on another path does as well. */
   exact?: boolean;
@@ -21,7 +21,7 @@ export interface Part {
 /** What tells one part from another in the same demo. Where the path is the point, that is "contoso/private". */
 export function partKey({ system, path, inside, apim, exact }: Part): string {
   if (!exact) return system;
-  const way = path === 'managed' ? path : apim ? 'apim' : inside ? 'private' : '';
+  const way = path === 'managed' || path === 'extended' ? path : apim ? 'apim' : inside ? 'private' : '';
   return way ? `${system}/${way}` : system;
 }
 
@@ -66,7 +66,7 @@ const story = (
     plugins: [
       {
         ...plugin,
-        description: `${r.about} A demo from Connector Studio. Every record in it is made up, and it has no link to the makers of these systems.`,
+        description: `${r.about} A demo from Copilot Connector Studio. Every record in it is made up, and it has no link to the makers of these systems.`,
         needs: r.parts.map(partKey),
         likes: [],
         skills: [skill],
@@ -84,14 +84,17 @@ const STANDARD: Recipe = {
   parts: [
     { system: 'learn', path: 'direct', exact: true },
     { system: 'monday', path: 'direct', exact: true },
+    { system: 'contoso', path: 'gateway', apim: true, exact: true },
+    { system: 'salesforce', path: 'gateway', apim: true, exact: true },
     { system: 'contoso', path: 'registered', exact: true },
     { system: 'prices', path: 'registered', exact: true },
     { system: 'workday', path: 'registered', exact: true },
     { system: 'contoso', path: 'registered', inside: true, exact: true },
     { system: 's4hana', path: 'registered', inside: true, exact: true },
-    { system: 'prices', path: 'registered', apim: true, exact: true },
     { system: 'learn', path: 'managed', exact: true },
     { system: 'servicenow', path: 'managed', exact: true },
+    { system: 'contoso', path: 'extended', exact: true },
+    { system: 'successfactors', path: 'extended', exact: true },
   ],
   asks: [
     { text: 'Compare the connections. Who did each system see, and where did the call come from?', uses: ['contoso'] },
@@ -106,7 +109,7 @@ const STANDARD: Recipe = {
       name: 'Contoso Employee Help',
       summary: 'Leave, cases, customers and Microsoft answers in one place.',
       description:
-        'A sample plugin from Connector Studio. It looks up leave, raises cases, summarizes customer accounts and answers questions from Microsoft documentation. The business data is made up.',
+        'A sample plugin from Copilot Connector Studio. It looks up leave, raises cases, summarizes customer accounts and answers questions from Microsoft documentation. The business data is made up.',
       needs: ['learn', 'contoso'],
       likes: [],
       own: false,
@@ -158,9 +161,9 @@ If the documentation doesn't cover the question, say so and suggest what to sear
       name: 'Contoso Connection Lab',
       summary: 'Compare every way to connect, side by side.',
       description:
-        'A sample plugin from Connector Studio. It runs one harmless call on each path, and shows who each system saw and how the call arrived.',
+        'A sample plugin from Copilot Connector Studio. It runs one harmless call on each path, and shows who each system saw and how the call arrived.',
       needs: ['learn', 'contoso'],
-      likes: ['contoso/private', 'learn/managed'],
+      likes: ['contoso/apim', 'contoso/private', 'contoso/extended', 'learn/managed'],
       own: false,
       skills: [
         {
@@ -171,10 +174,12 @@ If the documentation doesn't cover the question, say so and suggest what to sear
 
 ## Run it
 
-1. Call \`get_connection_evidence\` on {contoso}. This call goes through the organization's own Azure gateway.
-2. If {contoso/private} is available, call \`get_connection_evidence\` there too. It goes through the same gateway to a system with no public address.
-3. Search {learn} for "Copilot Cowork" with the direct connection.
-4. If {learn/managed} is available, run the same search with it. Microsoft runs that connection.
+1. Call \`get_connection_evidence\` on {contoso}. This call goes through the organization's own Azure AI Gateway.
+2. If {contoso/apim} is available, call \`get_connection_evidence\` there too. It goes through another gateway of the organization, Azure API Management, which Agent 365 doesn't know.
+3. If {contoso/private} is available, call \`get_connection_evidence\` there as well. It goes through the AI Gateway to a system with no public address.
+4. If {contoso/extended} is available, call \`get_connection_evidence\` there too. It reaches that private system from Cowork's environment, which is joined to the organization's network, so nothing faces the internet. If the first try fails, wait a minute and try once more, because Microsoft may still be starting it.
+5. Search {learn} for "Copilot Cowork" with the direct connection.
+6. If {learn/managed} is available, run the same search with it. Microsoft runs that connection.
 
 Run them all, even if one fails.
 

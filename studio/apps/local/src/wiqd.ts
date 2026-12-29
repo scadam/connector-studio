@@ -394,7 +394,8 @@ export async function underFreeName<T>(full: string, create: (name: string) => P
 }
 
 /**
- * Creates a connection that Microsoft runs, and tells the tenant's Copilot app where people will return to.
+ * Creates a connection that Microsoft runs, and tells the tenant's Copilot app where people will return to. WIQD creates
+ * it in Cowork's own environment. Once that is joined to a network, a system without a public address works too.
  */
 export async function createManaged(azure: Azure, c: ManagedConnector, steps: Steps): Promise<Outcome> {
   const folder = mkdtempSync(join(tmpdir(), 'connector-studio-managed-'));

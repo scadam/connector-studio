@@ -1,5 +1,5 @@
 import { AutopilotFace20Regular, Chat20Regular, Code20Regular, Cowork20Regular } from '@fluentui/react-icons';
-import { COPILOT_PARTS, type CopilotPart, SOURCES } from '@studio/core';
+import { COPILOT_PARTS, type CopilotPart, PATH_FACTS, SOURCES } from '@studio/core';
 import { Dialog, StatusPill, Tile } from './ui.tsx';
 
 const ICON = {
@@ -54,7 +54,8 @@ export function WherePluginsWork({ onClose }: { onClose: () => void }) {
         ))}
       </ul>
       <p className="small muted">
-        Try a plugin in every part that your people use, because they don't all work the same.
+        Try a plugin in every part that your people use, because they don't all work the same. The path “
+        {PATH_FACTS.extended.title}” is made for Cowork: it is Cowork's own environment that joins your network.
       </p>
     </Dialog>
   );

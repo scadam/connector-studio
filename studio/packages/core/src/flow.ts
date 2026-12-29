@@ -21,7 +21,7 @@ export interface FlowNode {
   /** Said below the name instead of the zone, where that says more. */
   place?: string;
   zone: Zone;
-  icon: 'person' | 'copilot' | 'gateway' | 'agent365' | 'shield' | 'server' | 'api';
+  icon: 'person' | 'copilot' | 'gateway' | 'agent365' | 'environment' | 'shield' | 'server' | 'api';
 }
 
 export interface FlowLink {
@@ -59,6 +59,9 @@ export function onlyCowork(c: Pick<ConnectionInput, 'path' | 'signIn' | 'system'
   if (isRegistered(c)) {
     return "Microsoft doesn't list Copilot among the programs that may use a registered system yet. In Cowork it worked.";
   }
+  if (c.path === 'extended') {
+    return "It is Cowork's own environment that joins your network, so the other parts may not reach it.";
+  }
   if (c.path === 'direct' && c.signIn.kind === 'oauth-dynamic') {
     return 'The system wants every app to register itself, and Microsoft documents that for Cowork only.';
   }
@@ -91,6 +94,7 @@ export function describeFlow(c: Subject): Flow {
     identity.who === 'person' ? 'as the person' : identity.who === 'shared' ? 'as a service account' : 'no sign-in';
 
   const between: { node: FlowNode; label: string }[] = [];
+  let last = `Tool call, ${asWhom}`;
   if (isOwnGateway(c.path)) {
     const azure = isPublished(c);
     const checked = azure && c.gateway?.kind !== 'api-management' && c.protection.purview !== 'off';
@@ -114,7 +118,7 @@ export function describeFlow(c: Subject): Flow {
       }[c.protection.purview];
       between.push({ node: shield('Purview and Defender', detail), label: 'Allow or stop' });
     }
-  } else if (isManaged(c.path)) {
+  } else if (isManaged(c.path) && (registered || c.path === 'managed')) {
     between.push({
       node: {
         id: 'agent365',
@@ -128,9 +132,22 @@ export function describeFlow(c: Subject): Flow {
     });
     if (registered) between.push({ node: shield('Defender', 'Checks both ways'), label: 'Allow or stop' });
   }
+  if (c.path === 'extended') {
+    between.push({
+      node: {
+        id: 'environment',
+        label: registered ? 'Its place in your network' : "Cowork's environment",
+        detail: registered ? 'A subnet that you lend to Microsoft' : 'Managed by Microsoft',
+        zone: 'network',
+        icon: 'environment',
+      },
+      label: 'Tool call, as the person',
+    });
+    last = `From a private address, ${asWhom}`;
+  }
 
   const nodes = [person, copilot, ...between.map((b) => b.node), system];
-  const labels = ['Asks in plain language', ...between.map((b) => b.label), `Tool call, ${asWhom}`];
+  const labels = ['Asks in plain language', ...between.map((b) => b.label), last];
   return {
     nodes,
     links: labels.map((label, i) => ({ from: nodes[i]!.id, to: nodes[i + 1]!.id, label })),
@@ -163,6 +180,9 @@ export const endpointOf = (c: Pick<Connection, 'path' | 'gateway' | 'system' | '
  * the call goes to Microsoft.
  */
 export const calledByCopilot = (c: Pick<Connection, 'path' | 'gateway' | 'system' | 'deployed'>): string => {
-  if (isManaged(c.path) && !isRegistered(c) && c.deployed) return 'Agent 365, which calls the system';
+  const made = isManaged(c.path) && !isRegistered(c) && c.deployed;
+  if (made) {
+    return c.path === 'managed' ? 'Agent 365, which calls the system' : "Cowork's environment, inside your network";
+  }
   return endpointOf(c) || 'Not published yet';
 };

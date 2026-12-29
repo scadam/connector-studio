@@ -1,5 +1,5 @@
 import { type Cause, type Connection, STOPPED } from '@studio/core';
-import type { CallTotal } from './api.ts';
+import type { CallTotal, Gateway } from './api.ts';
 
 const DAY = 86_400_000;
 
@@ -66,6 +66,10 @@ export function tally(totals: CallTotal[]): { all: number; stopped: number; why:
 
 /** Nobody can look up Defender's rules, but a call that was stopped for its content proves that one is at work. */
 export const ruleWorks = (totals: CallTotal[]) => totals.some((t) => t.cause === 'content');
+
+/** "Azure AI Gateway", or API Management with its size as Azure calls it. */
+export const gatewayLabel = ({ kind, tier }: Pick<Gateway, 'kind' | 'tier'>): string =>
+  kind === 'ai-gateway' ? 'Azure AI Gateway' : `API Management ${tier.replace(/v2$/i, ' v2')}`.trim();
 
 export const REGIONS: Record<string, string> = {
   australiaeast: 'Australia East',

@@ -152,7 +152,10 @@ export const AzureGateway = z.object({
   id: text(600),
   name: text(120),
   kind: z.enum(['ai-gateway', 'api-management']),
-  hostname: text(255),
+  /** What Azure calls its size, such as Consumption. It decides what API Management can do. */
+  tier: text(40).default(''),
+  /** It ends up in a policy of the gateway, so it can't be just any text. */
+  hostname: z.string().regex(/^[A-Za-z0-9.-]{0,255}$/, 'A host name uses letters, numbers, dots and hyphens.'),
   server: Slug,
   namespace: z
     .string()
@@ -241,6 +244,24 @@ export const Scan = z.object({
 });
 export type Scan = z.infer<typeof Scan>;
 
+/** What Microsoft's own network test found. It runs in Cowork's environment, from inside the customer's network. */
+export const NetworkTest = z.object({
+  at: z.iso.datetime(),
+  /** Azure region whose delegated subnet the test ran in. */
+  region: text(40),
+  /** Address that Cowork's environment had in the customer's network. */
+  from: text(45).default(''),
+  nameServers: z.array(text(45)).max(10).default([]),
+  /** Addresses that the system's name led to. */
+  found: z.array(text(45)).max(10).default([]),
+  connected: z.boolean().default(false),
+  tls: text(20).default(''),
+  issuer: text(300).default(''),
+  /** Why it got no further. Empty when everything worked. */
+  problem: text(400).default(''),
+});
+export type NetworkTest = z.infer<typeof NetworkTest>;
+
 export const Connection = ConnectionInput.extend({
   id: z.uuid(),
   slug: Slug,
@@ -262,6 +283,8 @@ export const Connection = ConnectionInput.extend({
     .nullable()
     .default(null),
   lastScan: Scan.nullable().default(null),
+  /** The newest network test. Only a connection that WIQD made inside a network has one. */
+  networkTest: NetworkTest.nullable().default(null),
   /** New definitions of tools that changed after approval, waiting for a reviewer. */
   pending: z.array(Tool).max(500).default([]),
   evidence: z.array(Evidence).max(60).default([]),
@@ -350,6 +373,7 @@ export const JOB_KINDS = [
   'plugin.deploy',
   'plugin.withdraw',
   'connector.create',
+  'network.test',
   'catalog.sync',
 ] as const;
 export type JobKind = (typeof JOB_KINDS)[number];

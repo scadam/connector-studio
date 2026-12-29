@@ -6,10 +6,10 @@ import type { AzureGateway, ConnectionInput } from './model.ts';
  */
 
 /**
- * By who stands in between: nobody, a gateway of the customer's, the same one registered in Agent 365, and Microsoft's
- * own gateway. Every list keeps this order.
+ * By who stands in between: nobody, a gateway of the customer's, the same one registered in Agent 365, Microsoft's own
+ * gateway, and that one inside the customer's network. Every list keeps this order.
  */
-export const PATHS = ['direct', 'gateway', 'registered', 'managed'] as const;
+export const PATHS = ['direct', 'gateway', 'registered', 'managed', 'extended'] as const;
 export type PathId = (typeof PATHS)[number];
 
 /** The number that people know a path by. */
@@ -18,8 +18,8 @@ export const numberOf = (path: PathId) => PATHS.indexOf(path) + 1;
 /** Paths through a gateway that the customer runs. */
 export const isOwnGateway = (path: PathId) => path === 'gateway' || path === 'registered';
 
-/** The path through the Agent 365 Tooling Gateway, which Microsoft runs. */
-export const isManaged = (path: PathId) => path === 'managed';
+/** Paths through the Agent 365 Tooling Gateway, which Microsoft runs. */
+export const isManaged = (path: PathId) => path === 'managed' || path === 'extended';
 
 /** What decides who stands between Copilot and a system. */
 export type Way = Pick<ConnectionInput, 'path' | 'gateway'>;
@@ -28,12 +28,24 @@ export type Way = Pick<ConnectionInput, 'path' | 'gateway'>;
 export const azureGateway = ({ gateway }: Pick<ConnectionInput, 'gateway'>): AzureGateway | null =>
   gateway && gateway.kind !== 'other' ? gateway : null;
 
+type Tiered = { kind: string; tier?: string };
+
+/** API Management in one of its first tiers. Agent 365 takes in only the later ones, whose names end in "v2". */
+export const isClassic = ({ kind, tier = '' }: Tiered): boolean =>
+  kind === 'api-management' && tier !== '' && !/v2$/i.test(tier);
+
+/**
+ * The tier of API Management that costs nothing at first. It passes requests on without knowing what MCP is. So it can't
+ * turn a REST API into tools, and it can't count the calls of each person.
+ */
+export const isSimple = ({ kind, tier }: Tiered): boolean => kind === 'api-management' && tier === 'Consumption';
+
 /** Whether the Studio itself publishes the connection, on an Azure gateway. Then only its approved tools exist. */
 export const isPublished = ({ path, gateway }: Way): boolean => isOwnGateway(path) && gateway?.kind !== 'other';
 
 /** Whether the system has no public address. */
 export const isInside = ({ path, system }: Pick<ConnectionInput, 'path' | 'system'>): boolean =>
-  isOwnGateway(path) && system.reachable === 'private';
+  path === 'extended' || (isOwnGateway(path) && system.reachable === 'private');
 
 /** Where Microsoft runs the Agent 365 Tooling Gateway. */
 export const AGENT365_HOST = 'agent365.svc.cloud.microsoft';

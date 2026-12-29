@@ -7,11 +7,13 @@ import {
   Eye20Regular,
 } from '@fluentui/react-icons';
 import {
+  azureGateway,
   type Connection,
   count,
   type Demo,
   demoPlugin,
   type DemoSummary,
+  type DemoWay,
   findDemos,
   firstLook,
   isInside,
@@ -21,11 +23,13 @@ import {
   type PathId,
   PATHS,
   Rules,
+  sameGroup,
 } from '@studio/core';
 import { type KeyboardEvent, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { AreaIcon } from '../components/area.tsx';
 import { PathPicture } from '../components/paths.tsx';
+import { isOpen, StartTip } from '../components/start-tip.tsx';
 import { toast } from '../components/toast.tsx';
 import {
   Button,
@@ -43,6 +47,7 @@ import {
 import { api, type Etag } from '../lib/api.ts';
 import { messageOf, reload, useQuery } from '../lib/query.ts';
 import { useStudio } from '../lib/studio.ts';
+import { hold } from '../lib/version.ts';
 import { useWorkspace } from '../lib/workspace.ts';
 
 const SEGMENT = { enterprise: 'Mostly large companies', smb: 'Mostly small companies', both: 'Companies of any size' };
@@ -180,6 +185,9 @@ function DemoDetails({ demo, ways }: { demo: DemoSummary; ways: Etag<Connection>
 
 // ---- Creating one ---------------------------------------------------------------------------------------------------
 
+/** What a step says while it needs somebody's PC. */
+const FOR_WINDOW = 'Waiting for the Start-Studio window on your PC';
+
 type StepState = 'waiting' | 'running' | 'done' | 'failed';
 interface Step {
   title: string;
@@ -194,25 +202,43 @@ export function CreateDemo({ demo, taken, onClose }: { demo: Demo; taken: Connec
   const rules = useQuery('rules', api.rules).data ?? Rules.parse({});
   const gateways = useQuery('gateways', api.gateways, 60_000).data ?? [];
   const own = gateways.find((g) => g.id === config.defaultGatewayId) ?? gateways.find((g) => g.kind === 'ai-gateway');
+  const known = own?.registered === true;
+  /** The API Management instance of the setup, which Agent 365 doesn't know. */
+  const second = gateways.find((g) => g.kind === 'api-management' && sameGroup(g.id, config.defaultGatewayId));
   const { now } = useWorkspace();
+  const pc = useQuery('overview', api.overview, 15_000).data?.helper;
   /** Whether the demo behind a gateway gets no public address either. */
   const [hidden, setHidden] = useState(false);
-  const insideOn = (p: PathId) => isOwnGateway(p) && hidden;
+  const has = (w: DemoWay) =>
+    taken.some(
+      (c) =>
+        c.path === w.path &&
+        isInside(c) === w.inside &&
+        (azureGateway(c)?.kind === 'api-management') === (w.apim === true),
+    );
+  /** How this demo takes a path. The second one needs a gateway that Agent 365 doesn't know. */
+  const wayOn = (p: PathId): DemoWay => {
+    const inside = p === 'extended' || (hidden && (p === 'registered' || (p === 'gateway' && !known)));
+    const apim = p === 'gateway' && !inside && second !== undefined && (known || has({ path: p, inside }));
+    return { path: p, inside, apim };
+  };
   /** Why a path can't be chosen. Empty when it can. */
   const why = (p: PathId): string => {
-    if (p === 'gateway' && own?.registered) return 'Your Azure gateway is registered, so choose path 3';
+    const w = wayOn(p);
+    if (p === 'gateway' && known && !w.apim) return 'It needs API Management. Setup can add it.';
     if (p === 'registered' && own?.registered === false) return "Your Azure gateway isn't registered yet";
-    if (taken.some((c) => c.path === p && isInside(c) === insideOn(p))) return 'You have this one';
-    if (!(insideOn(p) ? config.demos.private : config.demos.public)) return 'Not set up yet';
-    if (rules.releasedOnly && (isManaged(p) || insideOn(p))) return 'Your rules allow no previews';
+    if (has(w)) return 'You have this one';
+    if (!(w.inside ? config.demos.private : config.demos.public)) return 'Not set up yet';
+    if (p === 'extended' && !config.extended) return 'Your network is not joined yet';
+    if (rules.releasedOnly && (isManaged(p) || w.inside)) return 'Your rules allow no previews';
     return '';
   };
   const [chosen, setChosen] = useState<PathId | null>(null);
   const path =
     chosen && !why(chosen)
       ? chosen
-      : ((['registered', 'gateway', 'direct', 'managed'] as const).find((p) => !why(p)) ?? 'registered');
-  const way = { path, inside: insideOn(path) };
+      : ((['registered', 'gateway', 'direct', 'managed', 'extended'] as const).find((p) => !why(p)) ?? 'registered');
+  const way = wayOn(path);
   const [bundle, setBundle] = useState(true);
   const [steps, setSteps] = useState<Step[] | null>(null);
   const [finished, setFinished] = useState(false);
@@ -259,7 +285,7 @@ export function CreateDemo({ demo, taken, onClose }: { demo: Demo; taken: Connec
         if (!isManaged(path) && path !== 'direct') say('This takes up to a minute');
         await api.publish(made.current.connection);
         if (!isManaged(path)) return path === 'direct' ? 'Copilot may use its address' : 'Your gateway answers';
-        say('Waiting for the helper, the Start-Studio window on your PC');
+        say(FOR_WINDOW);
         for (;;) {
           await new Promise((r) => setTimeout(r, 2500));
           const [c, jobs] = await Promise.all([api.connection(made.current.connection), api.jobs()]);
@@ -310,6 +336,8 @@ export function CreateDemo({ demo, taken, onClose }: { demo: Demo; taken: Connec
       list[i] = { ...list[i]!, state, detail };
       setSteps([...list]);
     };
+    // It goes on when somebody closes the box, for as long as this page stays.
+    const release = hold();
     for (let i = from; i < plan.length; i++) {
       set(i, 'running');
       try {
@@ -318,9 +346,11 @@ export function CreateDemo({ demo, taken, onClose }: { demo: Demo; taken: Connec
         set(i, 'failed', messageOf(error));
         if (!open.current) toast('stop', `${demo.product}: ${messageOf(error)}`);
         reload('connections', 'overview');
+        release();
         return;
       }
     }
+    release();
     setFinished(true);
     if (!open.current) toast('ok', `The demo of ${demo.product} is ready.`);
     reload('connections', 'overview', 'plugins');
@@ -401,7 +431,11 @@ export function CreateDemo({ demo, taken, onClose }: { demo: Demo; taken: Connec
               )}
               <span className="grow">
                 <b>{s.title}</b>
-                {s.detail ? <small className="muted">{s.detail}</small> : null}
+                {s.detail ? (
+                  <small className="muted">
+                    {s.detail} {s.detail === FOR_WINDOW && !isOpen(pc) ? <StartTip /> : null}
+                  </small>
+                ) : null}
               </span>
             </li>
           ))}
@@ -450,9 +484,14 @@ export function CreateDemo({ demo, taken, onClose }: { demo: Demo; taken: Connec
             <PathTile path={p} size="s" />
             <span className="grow">
               <b>{PATH_FACTS[p].title}</b>
-              <small className="muted">{why(p) || (PATH_FACTS[p].made ?? PATH_FACTS[p].brief)}</small>
+              <small className="muted">
+                {why(p) ||
+                  (wayOn(p).apim
+                    ? "Azure API Management, which Agent 365 doesn't know."
+                    : (PATH_FACTS[p].made ?? PATH_FACTS[p].brief))}
+              </small>
             </span>
-            <PathPicture path={p} inside={insideOn(p)} />
+            <PathPicture path={p} inside={wayOn(p).inside === true} />
             <span className="demo-status">
               {PATH_FACTS[p].status === 'released' ? null : <StatusPill status={PATH_FACTS[p].status} />}
             </span>
@@ -460,7 +499,7 @@ export function CreateDemo({ demo, taken, onClose }: { demo: Demo; taken: Connec
         ))}
       </div>
       {why(path) ? null : isOwnGateway(path) ? (
-        config.demos.private ? (
+        config.demos.private && !way.apim ? (
           <label className="row small">
             <Switch label="Keep the demo off the internet" on={hidden} onChange={setHidden} />
             Keep the demo off the internet. Then it has no public address, and only your gateway gets in.
@@ -472,8 +511,9 @@ export function CreateDemo({ demo, taken, onClose }: { demo: Demo; taken: Connec
             ? 'Copilot may change records here, because none are real. For a real system, your rules allow that only where a single tool can be blocked. '
             : ''}
           {isManaged(path)
-            ? "Keep the Start-Studio window open on your PC. It creates this one with WIQD, Microsoft's own tool for plugins."
+            ? "The Start-Studio window on your PC creates this one, with WIQD, Microsoft's own tool for plugins. "
             : ''}
+          {isManaged(path) && !isOpen(pc) ? <StartTip>It is closed. How to open it</StartTip> : null}
         </Note>
       )}
     </Dialog>

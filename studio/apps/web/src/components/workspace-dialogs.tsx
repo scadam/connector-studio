@@ -13,6 +13,7 @@ import {
   isInside,
   isOwnGateway,
   leftoversOf,
+  nameParts,
   numberOf,
   type Order,
   partName,
@@ -40,11 +41,8 @@ import { messageOf, reload, useAction, useQuery } from '../lib/query.ts';
 import { useStudio } from '../lib/studio.ts';
 import { useNames, useShared } from '../lib/workspace.ts';
 import { AreaIcon } from './area.tsx';
+import { isOpen, StartTip } from './start-tip.tsx';
 import { Button, Dialog, Field, Loading, Name, Note, Paged, PathTile, Pill, Switch, Tabs } from './ui.tsx';
-
-/** Whether the PC that runs WIQD asked for work in the last two minutes. */
-const isHelping = (helper: { seenAt: string } | null | undefined) =>
-  Boolean(helper) && Date.now() - Date.parse(helper!.seenAt) < 120_000;
 
 // ---- From a plan to a workspace -------------------------------------------------------------------------------------
 
@@ -64,16 +62,17 @@ export function BuildDialog({ order, onClose }: { order: Order; onClose: () => v
 function Plan({ order, onClose }: { order: Order; onClose: () => void }) {
   const shared = useShared();
   const building = useBuilding();
-  const helper = useQuery('overview', api.overview, 15_000).data?.helper;
+  const pc = useQuery('overview', api.overview, 15_000).data?.helper;
   const [parts, setParts] = useState(order.parts);
   if (!shared) return null;
   const possible = parts.filter((p) => p.have || !p.why);
   const fresh = possible.filter((p) => !p.have).length;
   const plugins = order.plugins.length + (order.each ? possible.filter((p) => !exampleOf(p.system)).length : 0);
   const busy = building?.state === 'running';
+  const most = parts.length > 12;
   return (
     <Dialog
-      wide
+      {...(most ? { wider: true } : { wide: true })}
       title={`${order.id ? 'Complete' : 'Create'} “${order.name}”`}
       onClose={onClose}
       foot={
@@ -97,7 +96,7 @@ function Plan({ order, onClose }: { order: Order; onClose: () => void }) {
       }
     >
       {order.about ? <p>{order.about}</p> : null}
-      <ul className={`plan ${parts.length > 5 ? 'many' : ''}`} aria-label="Systems">
+      <ul className={`plan ${most ? 'most' : parts.length > 5 ? 'many' : ''}`} aria-label="Systems">
         {parts.map((p, i) => (
           <PlanRow
             key={p.key}
@@ -115,16 +114,17 @@ function Plan({ order, onClose }: { order: Order; onClose: () => void }) {
               ? `${plugins} plugins for Copilot, shared with you alone.`
               : `One plugin for Copilot, “${order.plugins[0]?.name}”, shared with you alone.`}{' '}
             <span className="muted">
-              {isHelping(helper) ? `WIQD on ${helper!.machine} brings it there, in a few minutes.` : ''}
+              {isOpen(pc) ? `WIQD on ${pc!.machine} brings it there, in a few minutes.` : ''}
             </span>
           </span>
         </p>
       ) : null}
       {busy ? (
         <Note>“{building.order.name}” is being created. This one can follow after that.</Note>
-      ) : plugins && !isHelping(helper) ? (
+      ) : plugins && !isOpen(pc) ? (
         <Note tone="warn">
-          WIQD isn't running. Open the Start-Studio window on your PC. Until then, what needs WIQD waits in line.
+          The Start-Studio window on your PC is closed. Until somebody opens it, whatever needs WIQD waits in line.{' '}
+          <StartTip />
         </Note>
       ) : null}
     </Dialog>
@@ -138,19 +138,24 @@ function PlanRow({
 }: {
   part: PlanPart;
   shared: Shared;
-  onWay: (way: Pick<PlanPart, 'path' | 'inside'>) => void;
+  onWay: (way: Pick<PlanPart, 'path' | 'inside' | 'apim'>) => void;
 }) {
   const ways = p.have || p.exact || p.why ? [] : waysTo(p.system, shared);
-  const at = ways.findIndex((w) => w.path === p.path && Boolean(w.inside) === Boolean(p.inside));
+  const keyOf = ({ path, inside, apim }: Pick<PlanPart, 'path' | 'inside' | 'apim'>) =>
+    `${path}${inside ? ' inside' : ''}${apim ? ' apim' : ''}`;
+  const at = ways.findIndex((w) => keyOf(w) === keyOf(p));
+  const { system, note } = nameParts(p.have?.displayName ?? partName(p, p.name));
   return (
     <li className={p.why && !p.have ? 'off' : ''}>
       <PathTile path={p.have?.path ?? pathOf(p, shared)} size="s" />
       <span className="grow">
-        <b className="clip">{p.have ? <Name of={p.have.displayName} /> : <Name of={partName(p, p.name)} />}</b>
+        <b className="clip">{system}</b>
         {p.why && !p.have ? (
           <small className="muted clip-2" title={p.why}>
             {p.why}
           </small>
+        ) : note ? (
+          <small className="muted clip">{note}</small>
         ) : null}
       </span>
       {ways.length > 1 ? (
@@ -159,16 +164,17 @@ function PlanRow({
           aria-label={`Path to ${p.name}`}
           value={Math.max(at, 0)}
           onChange={(e) => {
-            const { path, inside = false } = ways[Number(e.target.value)]!;
-            onWay({ path, inside });
+            const { path, inside = false, apim = false } = ways[Number(e.target.value)]!;
+            onWay({ path, inside, apim });
           }}
         >
           {ways.map((w, i) => {
             const path = pathOf(w, shared);
             return (
-              <option key={`${w.path} ${w.inside}`} value={i}>
+              <option key={keyOf(w)} value={i}>
                 {numberOf(path)}. {PATH_FACTS[path].short}
                 {isOwnGateway(path) && w.inside ? ', private' : ''}
+                {path === 'gateway' && w.apim ? ', API Management' : ''}
               </option>
             );
           })}

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { AI_GATEWAY_API, APIM_API, type Subnet } from '@studio/core';
+import { AI_GATEWAY_API, APIM_API, APIM_MAKER, type Extension, markOf, type Subnet } from '@studio/core';
 import { Problem } from '../problem.ts';
 import type { ApimTrace } from './apim-trace.ts';
 
@@ -47,11 +47,14 @@ interface ArmResource {
   location?: string;
   etag?: string;
   sku?: { name?: string };
+  identity?: { userAssignedIdentities?: Record<string, { clientId?: string }> };
   properties?: Record<string, unknown>;
 }
 
 const RESOURCE_ID =
   /^\/subscriptions\/[0-9a-f-]{36}\/resourceGroups\/[\w.()-]{1,90}\/providers\/Microsoft\.ApiManagement\/(aigateways|service)\/[A-Za-z0-9-]{1,50}$/i;
+const POLICY_ID =
+  /^\/subscriptions\/[0-9a-f-]{36}\/resourceGroups\/[\w.()-]{1,90}\/providers\/Microsoft\.PowerPlatform\/enterprisePolicies\/[\w-]{1,80}$/i;
 
 /** Accepts only the ID of a gateway, so a request can't steer the Studio to another kind of resource. */
 export function gatewayId(value: string): string {
@@ -170,6 +173,14 @@ export class Arm {
     return ai ? aiGateway(body, subscription) : apimService(body, subscription);
   }
 
+  /** The managed identities that a gateway has, with their names, by client ID. */
+  async identities(id: string): Promise<Map<string, string>> {
+    const api = /\/aigateways\//i.test(id) ? AI_GATEWAY_API : '2024-05-01';
+    const { body } = await this.request<ArmResource>('GET', gatewayId(id), api);
+    const all = Object.entries(body.identity?.userAssignedIdentities ?? {});
+    return new Map(all.map(([at, { clientId = '' }]) => [clientId, at.split('/').pop() ?? '']));
+  }
+
   /** The virtual network that an AI Gateway calls systems through. Null when it has none. */
   async network(id: string): Promise<{ name: string; range: string; entry: Subnet; subnets: Subnet[] } | null> {
     const { body } = await this.request<ArmResource>('GET', gatewayId(id), AI_GATEWAY_API);
@@ -183,19 +194,55 @@ export class Arm {
   private async virtualNetwork(id: string) {
     type Network = {
       name: string;
+      location: string;
       properties?: {
         addressSpace?: { addressPrefixes?: string[] };
         subnets?: { name: string; properties?: { addressPrefix?: string; addressPrefixes?: string[] } }[];
+        virtualNetworkPeerings?: { properties?: { peeringState?: string; remoteVirtualNetwork?: { id?: string } } }[];
       };
     };
-    const { name, properties = {} } = (await this.request<Network>('GET', id, '2024-05-01')).body;
+    const { name, location, properties = {} } = (await this.request<Network>('GET', id, '2024-05-01')).body;
     return {
       name,
+      region: location,
       range: properties.addressSpace?.addressPrefixes?.join(', ') ?? '',
       subnets: (properties.subnets ?? []).map((s) => ({
         name: s.name,
         range: s.properties?.addressPrefix ?? s.properties?.addressPrefixes?.[0] ?? '',
       })),
+      peers: (properties.virtualNetworkPeerings ?? []).flatMap((p) =>
+        p.properties?.peeringState === 'Connected' ? (p.properties.remoteVirtualNetwork?.id ?? []) : [],
+      ),
+    };
+  }
+
+  /**
+   * How far this tenant's network reaches into Cowork's environment: the subnets that an enterprise policy gives it,
+   * and every subnet that can be reached from there.
+   */
+  async extension(policy: string): Promise<{ name: string; joined: Extension['subnets']; reachable: Subnet[] }> {
+    if (!POLICY_ID.test(policy)) throw new Problem(500, 'invalid', "The Studio's network policy isn't set up well.");
+    type Policy = {
+      name: string;
+      properties?: { networkInjection?: { virtualNetworks?: { id: string; subnet?: { name?: string } }[] } };
+    };
+    const { body } = await this.request<Policy>('GET', policy, '2020-10-30-preview');
+    const given = body.properties?.networkInjection?.virtualNetworks ?? [];
+    const own = await Promise.all(
+      given.map(async ({ id, subnet }) => ({ subnet, ...(await this.virtualNetwork(id)) })),
+    );
+    const known = new Set(given.map(({ id }) => id.toLowerCase()));
+    const further = [...new Set(own.flatMap((n) => n.peers))].filter((id) => !known.has(id.toLowerCase()));
+    const peers = await Promise.all(further.map((id) => this.virtualNetwork(id).catch(() => null)));
+    return {
+      name: body.name,
+      joined: own.map(({ name, region, subnet, subnets }) => ({
+        network: name,
+        region,
+        name: subnet?.name ?? '',
+        range: subnets.find((s) => s.name === subnet?.name)?.range ?? '',
+      })),
+      reachable: [...own, ...peers].flatMap((n) => n?.subnets ?? []),
     };
   }
 
@@ -220,18 +267,20 @@ export class Arm {
       });
     }
     const list = await this.all<ArmResource>(`${gateway.id}/apis?$filter=isCurrent eq true`, APIM_API);
+    // On the Consumption tier, an MCP server is an API like any other. The Studio knows its own ones by their mark.
+    const made = (p: ArmResource['properties']) => (p?.contact as { name?: string } | undefined)?.name === APIM_MAKER;
     return list
-      .filter((a) => a.properties?.type === 'mcp')
-      .map((a) => ({
-        id: a.id,
-        name: a.name,
-        title: String(a.properties?.displayName ?? a.name),
-        description: String(a.properties?.description ?? ''),
+      .filter((a) => a.properties?.type === 'mcp' || made(a.properties))
+      .map(({ id, name, properties: p = {} }) => ({
+        id,
+        name,
+        title: String(p.displayName ?? name).replace(markOf(name), ''),
+        description: String(p.description ?? ''),
         type: 'mcp',
         state: 'active',
         tools: null,
         checks: false,
-        url: `https://${gateway.hostname}/${String(a.properties?.path ?? a.name)}${a.properties?.backendId ? '' : '/mcp'}`,
+        url: `https://${gateway.hostname}/${String(p.path ?? name)}${p.type === 'mcp' && !p.backendId ? '/mcp' : ''}`,
       }));
   }
 

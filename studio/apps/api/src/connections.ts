@@ -18,10 +18,12 @@ import {
   isOwnGateway,
   isPublished,
   isRegistered,
+  type Job,
   McpHttpError,
   McpRpcError,
   maySay,
   mergeScan,
+  type NetworkTest,
   NO_TOKEN,
   NotReadyError,
   offWhereRefused,
@@ -56,13 +58,19 @@ const isMade = (c: ConnectionInput) => isManaged(c.path) && !isRegistered(c);
 export interface Credentials {
   /** The person's own token for the system. */
   token?: string;
+  /** The key or client secret that the gateway signs in with. */
+  secret?: string;
 }
 
+/** How long new access may take to reach the gateway. The request itself has to end before four minutes are over. */
+const PATIENCE = 150_000;
+
 /**
- * Systems the Studio can't read directly are read through a second, inspection-only address on the gateway.
+ * Systems the Studio can't read directly are read through a second, inspection-only address on the gateway. Where
+ * Microsoft's environment reaches into the network by itself, that address is there only while the Studio reads.
  */
 const needsInspection = (c: ConnectionInput) =>
-  isPublished(c) &&
+  (isPublished(c) || (c.path === 'extended' && !isRegistered(c))) &&
   azureGateway(c)?.kind === 'ai-gateway' &&
   c.system.kind === 'mcp' &&
   (isInside(c) || c.signIn.kind !== 'none');
@@ -235,7 +243,7 @@ export class Connections {
     });
     const title = `Published ${count(tools.length, 'tool')}`;
     const seen = isPublished(item)
-      ? `${title}${item.gateway?.kind === 'ai-gateway' ? ', confirmed at your gateway' : ''}`
+      ? `${title}, confirmed at your gateway`
       : 'Ready for plugins, which call this address themselves';
     return this.confirm(user, saved, 'open', seen, `${title}. ${SPREADING}`, endpoint);
   }
@@ -294,8 +302,28 @@ export class Connections {
         tools,
       },
     };
-    const done = withEvidence(next, user, 'publish', 'pass', 'Created in Agent 365', detail);
-    await this.save(user, done, 'Published', made.id);
+    const title = item.path === 'extended' ? "Created in Cowork's environment" : 'Created in Agent 365';
+    await this.save(user, withEvidence(next, user, 'publish', 'pass', title, detail), 'Published', made.id);
+  }
+
+  /** Has the helper run Microsoft's network test: from Cowork's environment, inside this tenant's network. */
+  async startNetworkTest(user: User, id: string): Promise<Job> {
+    const item = await this.get(id);
+    if (item.path !== 'extended' || isRegistered(item)) {
+      throw invalid('Only a connection that WIQD made inside your network has this test.');
+    }
+    return this.bench.queue(user, 'network.test', item.id, item.displayName);
+  }
+
+  /** Keeps what the network test found, and says it in the evidence. */
+  async networkTested(user: User, id: string, networkTest: NetworkTest): Promise<void> {
+    const { from, found, tls, problem } = networkTest;
+    const works = networkTest.connected && !problem;
+    const title = works
+      ? `Cowork's environment reached the system from ${from}, inside your network`
+      : `Cowork's environment couldn't reach the system: ${problem || 'no connection'}`;
+    const detail = found.length ? `Its name led to ${found.join(', ')}. ${tls}` : '';
+    await this.keep(user, id, 'network', works ? 'pass' : 'fail', title, detail, { networkTest });
   }
 
   async pause(user: User, id: string): Promise<Item> {
@@ -500,7 +528,11 @@ export class Connections {
       );
     }
     if (isMade(item)) {
-      throw invalid('Microsoft runs this connection. Test it in Copilot.');
+      throw invalid(
+        item.path === 'managed'
+          ? 'Microsoft runs this connection. Test it in Copilot.'
+          : "Cowork's environment runs this connection. Test it in Cowork.",
+      );
     }
     const recent = (this.failures.get(id) ?? []).filter((at) => Date.now() - at < 70_000);
     if (isPublished(item) && item.gateway?.kind === 'ai-gateway' && item.system.kind === 'mcp' && recent.length >= 2) {
@@ -524,7 +556,7 @@ export class Connections {
   private async readTools(
     user: User,
     item: Item,
-    { token = '' }: Credentials,
+    { token = '', secret = '' }: Credentials,
   ): Promise<{ tools: Tool[]; via: Scan['via'] }> {
     if (item.system.kind === 'openapi') {
       if (!item.system.specUrl)
@@ -535,7 +567,11 @@ export class Connections {
       return { tools, via: 'document' };
     }
     if (needsInspection(item)) {
-      return { tools: await this.reach(() => this.cloud.inspect(user, item)), via: 'gateway' };
+      const tools =
+        item.path === 'extended'
+          ? await this.readInside(user, item, secret)
+          : await this.reach(() => this.cloud.inspect(user, item));
+      return { tools, via: 'gateway' };
     }
     if (isRegistered(item)) return { tools: await this.cloud.registered(user, item), via: 'gateway' };
     const found = await this.cloud.discover(item.system.url, token);
@@ -548,6 +584,29 @@ export class Connections {
     }
     if (found.outcome !== 'ready') throw new Problem(502, 'scan', found.message);
     return { tools: found.tools, via: 'server' };
+  }
+
+  /**
+   * Reads the tools of a system that no gateway publishes. Only a gateway can, through an address that lists them and runs
+   * none. The gateway faces the internet, so that address is closed again, also when reading failed.
+   */
+  private async readInside(user: User, item: Item, secret: string): Promise<Tool[]> {
+    const until = Date.now() + PATIENCE;
+    try {
+      await this.reach(() => this.cloud.publish(user, item, { mode: 'inspect', secret }));
+      for (;;) {
+        try {
+          return await this.cloud.inspect(user, item);
+        } catch {
+          if (Date.now() > until) {
+            throw new Problem(504, 'scan', "Your gateway couldn't reach this system in time. Try again in a minute.");
+          }
+          await new Promise((r) => setTimeout(r, 4000));
+        }
+      }
+    } finally {
+      await this.reach(() => this.cloud.unpublish(user, item));
+    }
   }
 
   private async approvedSpec(item: Item): Promise<string> {

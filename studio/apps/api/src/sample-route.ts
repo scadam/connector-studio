@@ -9,8 +9,10 @@ import {
   type Exchange,
   hideSecrets,
   isInside,
+  isManaged,
   isPublished,
   isRegistered,
+  type NetworkTest,
   type RouteFacts,
   type Sent,
   STOPPED,
@@ -28,6 +30,8 @@ const ADDRESS = {
   system: '198.51.100.90',
   entry: '10.50.2.122',
   private: '10.50.1.12',
+  cowork: '10.52.0.7',
+  microsoft: '203.0.113.198',
 };
 const CHECKS = AGENT365_HOST;
 const TOKEN = `Bearer ${'x'.repeat(1874)}`;
@@ -56,13 +60,52 @@ export function sampleFacts(c: Connection): RouteFacts {
     network: governed
       ? { name: 'vnet-contoso', range: '10.50.0.0/16', entry: { name: 'snet-gateway', range: '10.50.2.0/24' } }
       : null,
+    extension: isManaged(c.path)
+      ? {
+          policy: 'ep-contoso-unitedstates',
+          region: 'westus',
+          subnets: [
+            { network: 'vnet-cowork-eastus', region: 'eastus', name: 'snet-cowork', range: '10.51.0.0/24' },
+            { network: 'vnet-cowork-westus', region: 'westus', name: 'snet-cowork', range: '10.52.0.0/24' },
+          ],
+        }
+      : null,
     onInternet: known ? null : !closed,
   };
 }
 
-/** What a system behind Azure Container Apps finds on a request from a gateway. */
+/** What Microsoft's network test would find on a private path without a gateway. */
+export const sampleNetworkTest = (at: string): NetworkTest => ({
+  at,
+  region: 'westus',
+  from: ADDRESS.cowork,
+  nameServers: ['168.63.129.16'],
+  found: [ADDRESS.private],
+  connected: true,
+  tls: 'TLS 1.3',
+  issuer: 'CN=Microsoft TLS G2 RSA CA OCSP 02, O=Microsoft Corporation, C=US',
+  problem: '',
+});
+
+/** What Power Platform adds to a call that it makes from a delegated subnet. The names are those of a real call. */
+function added(span: string): [string, string][] {
+  const environment = '70000000-0000-4000-8000-000000000001';
+  const hop = 'gateway.prod.island.powerapps.com';
+  return [
+    ['environmentid', environment],
+    ['forwarded', `by=_gb0000000;for="[::ffff:${ADDRESS.microsoft}]";host=${hop};proto=https`],
+    ['x-forwarded-host', hop],
+    ['x-ms-correlation-id', `${hex(`${span}c`, 8)}-1a2b-4c3d-8e4f-${hex(`${span}d`, 12)}`],
+    ['x-ms-environment-id', environment],
+    ['x-ms-nexus', '1'],
+    ['x-ms-subnet-delegation-enabled', 'true'],
+  ];
+}
+
+/** What a system behind Azure Container Apps finds on a request, from a gateway or from Cowork's own environment. */
 function arrival(c: Connection, trace: string, span: string, length: number): Capture {
-  const from = isInside(c) ? ADDRESS.entry : ADDRESS.wayOut;
+  const joined = c.path === 'extended';
+  const from = joined ? ADDRESS.cowork : isInside(c) ? ADDRESS.entry : ADDRESS.wayOut;
   const app = c.slug.slice(0, 28);
   return {
     by: 'receiver',
@@ -72,13 +115,15 @@ function arrival(c: Connection, trace: string, span: string, length: number): Ca
       ['accept', 'application/json, text/event-stream'],
       ['authorization', TOKEN],
       ['content-length', String(length)],
-      ['content-type', 'application/json; charset=utf-8'],
+      ['content-type', joined ? 'application/json' : 'application/json; charset=utf-8'],
       ['mcp-protocol-version', '2025-11-25'],
-      ['traceparent', `00-${trace}-${span}-01`],
+      // Power Platform asks nobody to record its calls, which the last two digits say.
+      ['traceparent', `00-${trace}-${span}-${joined ? '00' : '01'}`],
+      ...(joined ? added(span) : []),
       ['x-arr-ssl', 'true'],
       ['x-envoy-expected-rq-timeout-ms', '240000'],
       ['x-envoy-external-address', from],
-      ['x-forwarded-for', from],
+      ['x-forwarded-for', joined ? `::ffff:${ADDRESS.microsoft},${from}` : from],
       ['x-forwarded-path', '/mcp'],
       ['x-forwarded-proto', 'https'],
       ['x-ms-containerapp-name', app],
@@ -126,6 +171,17 @@ export function sampleRoute(c: Connection, call: ToolCall): CallRoute {
     const { from: at, ms, verdict } = s;
     return [{ ...base, id: hex(`${call.id}${id}`, 16), point: id, url, status: 200, at, ms, purpose, verdict }];
   };
+  if (azureGateway(c)?.kind === 'api-management') {
+    const url = toolServerUrl(c);
+    const front = { ...base, id: `${call.request}-in`, point: 'in' as const, url, status: 200, at: 0, ms: call.ms };
+    return {
+      found: true,
+      exchanges: [
+        { ...front, purpose: 'tools/call', caller: caller(call.app, '') },
+        toSystem('tools/call', 0, call.ms),
+      ],
+    };
+  }
   const refused = call.outcome === 'stopped' && !stage('before');
   const { callsPerMinute } = c.protection;
   return {
@@ -159,6 +215,61 @@ export function sampleRoute(c: Connection, call: ToolCall): CallRoute {
     ],
   };
 }
+
+/** Calls that came from Cowork's own environment. No gateway sees them, so only the system can report them. */
+export function sampleArrivals(
+  c: Connection,
+  people: ToolCall['person'][],
+  ago: (hours: number) => string,
+): ToolCall[] {
+  const calls = [
+    ['get_connection_evidence', 0.6],
+    ['get_leave_balance', 2.4],
+    ['list_my_cases', 5.1],
+    ['get_connection_evidence', 21],
+  ] as const;
+  return calls.map(([tool, hours], i) => {
+    const trace = hex(`${c.id}arrival${i}`);
+    const ms = 24 + i * 7;
+    const request = hex(trace, 16);
+    return {
+      id: request,
+      trace,
+      request,
+      at: ago(hours),
+      server: '',
+      tool,
+      person: people[i % people.length]!,
+      app: { id: 'copilot', name: 'Copilot' },
+      outcome: 'ok',
+      cause: '',
+      reason: '',
+      ms,
+      stages: [{ id: 'system', from: 0, ms, verdict: '' }],
+    };
+  });
+}
+
+/** One of those calls, as the system would describe it. */
+export const sampleArrivalRoute = (c: Connection, call: ToolCall): CallRoute => ({
+  found: true,
+  exchanges: [
+    {
+      id: call.request,
+      point: 'system',
+      method: 'POST',
+      url: c.system.url,
+      status: 200,
+      at: 0,
+      ms: call.ms,
+      purpose: 'tools/call',
+      verdict: '',
+      caller: { person: call.person, app: call.app, permission: 'Tools.Access' },
+      capture: arrival(c, call.trace, call.request, 131),
+      steps: [],
+    },
+  ],
+});
 
 /** The request that the Studio would have sent, and the answer. */
 export function sampleSent(
@@ -247,9 +358,10 @@ export function sampleCall(
 }
 
 /** What API Management would record about a call. It is made up in that service's own format, and read like a real one. */
-export function sampleTraced(c: Connection, sent: Sent): CallRoute {
+export function sampleTraced(c: Connection, sent: Sent, stopped = false): CallRoute {
   const { hostname } = new URL(sent.url);
-  const rest = `/${azureGateway(c)!.server}-rest/prices`;
+  const { server } = azureGateway(c)!;
+  const rest = `/${server}-rest/prices`;
   const header = (name: string, value: string) => ({ name, value });
   const added = [
     header('CLIENT-IP', `${ADDRESS.studio}:60807`),
@@ -273,14 +385,47 @@ export function sampleTraced(c: Connection, sent: Sent): CallRoute {
     data: { message: 'Azure AD JWT validation succeeded' },
   };
   const arrived = [header('Host', hostname), token, ...passed, header('Content-Type', 'application/json'), ...added];
+  const inspected = {
+    source: 'api-inspector',
+    elapsed: at(0),
+    data: { request: { method: 'POST', url: sent.url, headers: arrived } },
+  };
+  if (c.system.kind === 'mcp') {
+    const login = 'https://login.microsoftonline.com/contoso/oauth2/v2.0/token';
+    const swap = [
+      {
+        source: 'authentication-managed-identity',
+        elapsed: at(4),
+        data: { message: 'Obtaining managed identity token for api://AzureADTokenExchange audience succeeded.' },
+      },
+      {
+        source: 'send-request',
+        elapsed: at(168),
+        data: { message: `POST request to '${login}' has been sent, result stored in 'swap' variable.` },
+      },
+    ];
+    const sentOn = [
+      header('Host', hostOf(c)),
+      token,
+      ...passed,
+      ...added,
+      header('x-gateway-connection', `${hostname}/${server}`),
+      header('x-gateway-program', '30000000-0000-4000-8000-00000000000a'),
+    ];
+    const request = { method: 'POST', url: c.system.url, headers: sentOn };
+    const headers = [header('content-type', 'application/json'), header('content-length', '412')];
+    const backend = [
+      { source: 'forward-request', elapsed: at(171), data: { request } },
+      { source: 'forward-request', elapsed: at(183), data: { response: { status: { code: 200 }, headers } } },
+    ];
+    const inbound = [inspected, checked, ...(c.signIn.kind === 'entra' && !stopped ? swap : [])];
+    const traceEntries = { inbound, backend: stopped ? [] : backend };
+    return readApimTrace({ traceEntries }, null, sent.status, sent.ms);
+  }
   const outer: ApimTrace = {
     traceEntries: {
       inbound: [
-        {
-          source: 'api-inspector',
-          elapsed: at(0),
-          data: { request: { method: 'POST', url: sent.url, headers: arrived } },
-        },
+        inspected,
         checked,
         {
           source: 'rate-limit-by-key',

@@ -1,5 +1,6 @@
 import {
   Braces24Regular,
+  CloudCube24Regular,
   LockClosed16Filled,
   Person24Regular,
   Router24Regular,
@@ -17,6 +18,7 @@ const ICON = {
   copilot: Sparkle24Regular,
   gateway: Router24Regular,
   agent365: Router24Regular,
+  environment: CloudCube24Regular,
   shield: ShieldCheckmark24Regular,
   server: Server24Regular,
   api: Braces24Regular,
@@ -26,6 +28,7 @@ const TONE: Record<FlowNode['icon'], string> = {
   copilot: 'direct',
   gateway: 'gateway',
   agent365: 'managed',
+  environment: 'direct',
   shield: 'direct',
   server: 'private',
   api: 'private',

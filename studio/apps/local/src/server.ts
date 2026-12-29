@@ -47,6 +47,7 @@ export function actions(setup: Setup): Record<string, (body: Body) => unknown> {
         ...(typeof b.region === 'string' ? { region: text(b.region) } : {}),
         ...(typeof b.resourceGroup === 'string' ? { resourceGroup: text(b.resourceGroup).trim() } : {}),
         ...(typeof b.privateSystem === 'boolean' ? { privateSystem: b.privateSystem } : {}),
+        ...(typeof b.extended === 'boolean' ? { extended: b.extended } : {}),
         ...(typeof b.apiManagement === 'boolean' ? { apiManagement: b.apiManagement } : {}),
         ...(typeof b.managed === 'boolean' ? { managed: b.managed } : {}),
         ...(typeof b.standard === 'boolean' ? { standard: b.standard } : {}),

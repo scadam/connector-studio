@@ -5,7 +5,7 @@ import { answersFor, Meters } from './controls.tsx';
 import type { PointState } from './route-map.tsx';
 
 /** Stops inside the customer's own network, which are green everywhere on this page. */
-export const isInsideStop = (point: PointId, c: Connection) => point === 'system' && isInside(c);
+export const isInsideStop = (point: PointId, c: Connection) => point === 'entry' || (point === 'system' && isInside(c));
 
 /**
  * The route in plain words, one sentence for each numbered stop. People who want to see the request itself choose a

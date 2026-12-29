@@ -4,7 +4,8 @@ interface Message {
   method?: string;
   url?: string;
   status?: { code?: number | string };
-  headers?: { name: string; value: string }[];
+  /** It writes some values as numbers. */
+  headers?: { name: string; value: string | number }[];
 }
 
 interface Entry {
@@ -25,18 +26,20 @@ const timeOf = ({ elapsed }: Entry) => {
   return (hours * 3600 + minutes * 60 + seconds) * 1000;
 };
 const headersOf = (m?: Message): Header[] =>
-  hideSecrets((m?.headers ?? []).map(({ name, value }) => [name, value] as const));
+  hideSecrets((m?.headers ?? []).map(({ name, value }) => [name, String(value)] as const));
 
 /** Housekeeping, and entries that would repeat a token. */
-const NOISE = /^(api-inspector|request-payload-handler|graphql-|cors$|set-variable|set-body|choose)/;
-const EMPTY = /^(Expression was|Specified value|Context variable)/;
+const NOISE = /^(api-inspector|request-payload-handler|response-variable-handler|graphql-|cors$|set-|choose)/;
+const EMPTY = /^(Expression was|Specified value|Context variable|Request is being)/;
+const TOKEN = /\beyJ[\w-]{10,}\./;
 
 function stepsOf(entries: Entry[]): Step[] {
   return entries.flatMap((e) => {
     const { message = '' } = parts(e);
     const detail = typeof e.data === 'string' ? e.data : [message].flat().join('. ');
     const own = detail.includes(INNER_TRACE_HEADER);
-    return own || NOISE.test(e.source) || !detail || EMPTY.test(detail) ? [] : [{ name: e.source, detail }];
+    const said = !own && !NOISE.test(e.source) && detail !== '' && !EMPTY.test(detail) && !TOKEN.test(detail);
+    return said ? [{ name: e.source, detail }] : [];
   });
 }
 
@@ -54,8 +57,18 @@ function toSystem(trace: ApimTrace): { sent: Entry; request: Message; back: Entr
 export const innerTraceId = (trace: ApimTrace): string => {
   const back = toSystem(trace)?.back;
   const headers = (back && parts(back).response?.headers) ?? [];
-  return headers.find((h) => h.name.toLowerCase() === 'apim-trace-id')?.value ?? '';
+  return String(headers.find((h) => h.name.toLowerCase() === 'apim-trace-id')?.value ?? '');
 };
+
+/**
+ * Where a request came from. Behind the front door of some tiers, the first header has an address of Azure's own. Then
+ * the other one ends with the address that the front door saw.
+ */
+function cameFrom(request: Header[]): string {
+  const read = (name: string) => request.find((h) => h.name === name)?.value ?? '';
+  const [direct, passed] = [read('client-ip'), read('x-forwarded-for').split(',').pop() ?? ''];
+  return withoutPort((direct && !(passed && direct.startsWith('10.')) ? direct : passed).trim());
+}
 
 /** An address without its port. Only an address in brackets, or one with dots, can carry one. */
 const withoutPort = (address: string) =>
@@ -70,8 +83,6 @@ export function readApimTrace(outer: ApimTrace, inner: ApimTrace | null, status:
   const arrived = inbound.map((e) => parts(e).request).find(Boolean);
   if (!arrived?.url) return { found: false, exchanges: [] };
   const request = headersOf(arrived);
-  const address = request.find((h) => h.name === 'client-ip') ?? request.find((h) => h.name === 'x-forwarded-for');
-  const from = withoutPort((address?.value ?? '').split(',')[0]!.trim());
   const base = { purpose: 'tools/call', verdict: '' as const, caller: null };
   const exchanges: Exchange[] = [
     {
@@ -83,7 +94,7 @@ export function readApimTrace(outer: ApimTrace, inner: ApimTrace | null, status:
       status,
       at: 0,
       ms,
-      capture: { by: 'receiver', from, request, response: [] },
+      capture: { by: 'receiver', from: cameFrom(request), request, response: [] },
       steps: stepsOf(inbound),
     },
   ];

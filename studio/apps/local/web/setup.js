@@ -7,10 +7,15 @@ const secret = location.hash.slice(1) || sessionStorage.getItem('secret') || '';
 sessionStorage.setItem('secret', secret);
 history.replaceState(null, '', location.pathname);
 
-/** Monthly list prices in USD for East US 2, December 2026, rounded. */
-const PRICE = { base: 60, privateSystem: 30, managed: 0, apiManagement: 150 };
+/**
+ * Monthly list prices in USD for East US 2, December 2026, rounded. Joined networks pay only for the data they move, and
+ * the first million calls through API Management are free.
+ */
+const PRICE = { base: 60, privateSystem: 30, extended: 0, managed: 0, apiManagement: 0 };
+/** Says how to get what the option for a private gateway needs. */
+const MODULE_GUIDE = 'https://github.com/scadam/connector-studio/blob/main/vendor/README.md';
 /** What each option is called on the resource group. */
-const OPTIONS = { privateSystem: 'private', managed: 'managed', apiManagement: 'apim' };
+const OPTIONS = { privateSystem: 'private', extended: 'extended', managed: 'managed', apiManagement: 'apim' };
 const STAGES = [
   ['prepare', 'Get ready'],
   ['sign-in', 'Sign in'],
@@ -26,6 +31,7 @@ const TONES = {
   registry: 'direct',
   hosting: 'direct',
   'private-hosting': 'private',
+  extension: 'extended',
   gateway: 'gateway',
   apim: 'gateway',
   remove: 'gateway',
@@ -335,14 +341,21 @@ function signIn() {
   };
 }
 
-/**
- * An option stays once it is there. Only API Management can go again, because it costs the most by far.
- */
-function option(id, name, tone, title, text) {
+/** An option stays once it is there. `missing` is what this PC lacks for it, and `guide` says how to get that. */
+function option(id, name, tone, title, text, { missing = '', guide = '' } = {}) {
   const on = view.choice[id];
   const added = view.added.includes(OPTIONS[id]);
-  const fixed = added && id !== 'apiManagement';
   const price = PRICE[id] ? `$${PRICE[id]} a month` : 'No cost';
+  if (missing && !added) {
+    const link = h('a', { href: guide, target: '_blank', rel: 'noreferrer' }, missing);
+    const words = h('span', { class: 'small muted clip-2' }, 'A private preview. It needs ', link, '.');
+    return h(
+      'div',
+      { class: `option ${tone}`, id: `o-${id}` },
+      tile(name, tone, 's'),
+      h('span', { class: 'about' }, h('b', {}, title), words),
+    );
+  }
   return h(
     'button',
     {
@@ -352,7 +365,7 @@ function option(id, name, tone, title, text) {
       class: `option ${tone}`,
       'aria-checked': String(on),
       'aria-label': title,
-      disabled: fixed,
+      disabled: added,
       onclick: () => send('choose', { [id]: !on }),
     },
     tile(name, tone, 's'),
@@ -360,8 +373,8 @@ function option(id, name, tone, title, text) {
     h(
       'span',
       { class: 'side small' },
-      fixed ? h('span', { class: 'pill' }, 'Added') : h('span', { class: 'knob' }),
-      added && !on ? 'Will go' : price,
+      added ? h('span', { class: 'pill' }, 'Added') : h('span', { class: 'knob' }),
+      price,
     ),
   );
 }
@@ -384,8 +397,7 @@ function choose() {
         items.map((i) => h('option', { value: i.id, selected: i.id === choice[id] }, i.name)),
       ),
     );
-  const total =
-    PRICE.base + ['privateSystem', 'apiManagement'].reduce((sum, id) => sum + (choice[id] ? PRICE[id] : 0), 0);
+  const total = PRICE.base + Object.keys(OPTIONS).reduce((sum, id) => sum + (choice[id] ? PRICE[id] : 0), 0);
   const group = h('input', {
     class: 'input',
     id: 'resourceGroup',
@@ -422,6 +434,13 @@ function choose() {
         'div',
         { class: 'options' },
         option(
+          'apiManagement',
+          'apim',
+          'gateway',
+          'API Management',
+          "A second gateway, which Agent 365 doesn't know. Free for a million calls.",
+        ),
+        option(
           'managed',
           'examples',
           'managed',
@@ -436,20 +455,37 @@ function choose() {
           'No public address. Only your gateway gets in.',
         ),
         option(
-          'apiManagement',
-          'apim',
-          'gateway',
-          'API Management',
-          view.added.includes('apim') && !choice.apiManagement
-            ? 'Will be deleted, with its connections.'
-            : 'If you already publish your APIs this way.',
+          'extended',
+          'extension',
+          'extended',
+          "Microsoft's gateway, private",
+          'Your network reaches into Cowork, so nothing faces the internet.',
+          { missing: view.missingForExtended, guide: MODULE_GUIDE },
         ),
-        option(
-          'standard',
-          'plugin',
-          'direct',
-          'Standard demo',
-          view.studioUrl ? 'It gets what the other options make possible.' : 'It shows every path side by side.',
+      ),
+      h(
+        'div',
+        { class: 'row standard' },
+        h('button', {
+          type: 'button',
+          role: 'switch',
+          class: 'switch',
+          id: 'o-standard',
+          'aria-checked': String(choice.standard),
+          'aria-label': view.studioUrl ? 'Keep the standard demo complete' : 'Create the standard demo',
+          onclick: () => send('choose', { standard: !choice.standard }),
+        }),
+        h(
+          'span',
+          { class: 'small' },
+          h('b', {}, view.studioUrl ? 'Keep the standard demo complete. ' : 'Create the standard demo. '),
+          h(
+            'span',
+            { class: 'muted' },
+            view.studioUrl
+              ? 'It gets what the options above make possible.'
+              : 'It shows every path side by side. You can also create it later, in the Studio.',
+          ),
         ),
       ),
       h(
@@ -535,6 +571,7 @@ const KINDS = {
   'plugin.deploy': 'Deployed',
   'plugin.withdraw': 'Withdrew',
   'connector.create': 'Created',
+  'network.test': 'Tested',
   'catalog.sync': 'Read',
 };
 
@@ -692,7 +729,7 @@ function changes() {
       item(
         'person',
         'plain',
-        `${choice.apiManagement ? 'Five' : 'Four'} app registrations`,
+        'Four app registrations',
         'They sign people in. One gets a client secret when a plugin is first deployed, and only Microsoft 365 keeps it.',
       ),
       item(
@@ -701,7 +738,15 @@ function changes() {
         'Permissions, agreed for everyone',
         'The Studio can read profiles, group members, sensitivity labels, the audit log and the plugin list, and act in Azure. It always acts as the person using it, so nobody gains access they lack.',
       ),
-      choice.managed && wiqd.account
+      choice.extended
+        ? item(
+            'extension',
+            'extended',
+            "Cowork's environment joins your network",
+            "An environment that already has a network keeps it, and setup connects the two. Otherwise setup makes one, and joining can interrupt Cowork's connections for up to 30 minutes. Only the private demo systems can be reached from there.",
+          )
+        : null,
+      (choice.managed || choice.extended) && wiqd.account
         ? item('examples', 'managed', 'WIQD may create connections in Agent 365', 'Again only as the person using it.')
         : null,
       wiqd.account && choice.standard
@@ -721,7 +766,10 @@ function removal() {
       'p',
       {},
       'This withdraws the plugins, then deletes the resource group and the app registrations. Connections, approvals and history are gone for good.',
-      view.added.includes('managed')
+      view.added.includes('extended')
+        ? " Cowork's environment leaves your network first, unless it was joined to one before."
+        : null,
+      view.added.includes('managed') || view.added.includes('extended')
         ? " Connections that Microsoft runs stay there with nothing using them, because WIQD can't delete one yet."
         : null,
     ),
@@ -759,7 +807,7 @@ const PANELS = { prepare, 'sign-in': signIn, choose, build: building, ready, rem
 
 function brand() {
   const mark = h('img', { src: '/favicon.svg', alt: '', width: 34, height: 34 });
-  return h('span', { class: 'brand' }, mark, h('b', {}, 'Connector Studio'));
+  return h('span', { class: 'brand' }, mark, h('b', {}, 'Copilot Connector Studio'));
 }
 
 function draw(force = false) {
@@ -902,7 +950,7 @@ function lost(error) {
 function show(next) {
   view = next;
   const names = { build: 'Building', ready: 'Ready', remove: 'Removing' };
-  document.title = `${names[view.stage] ? `${names[view.stage]} | ` : ''}Connector Studio setup`;
+  document.title = `${names[view.stage] ? `${names[view.stage]} | ` : ''}Copilot Connector Studio setup`;
   draw();
 }
 

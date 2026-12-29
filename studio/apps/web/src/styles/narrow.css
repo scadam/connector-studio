@@ -221,7 +221,7 @@
 
   .control-table {
     --lead: 72px;
-    --across: minmax(0, 2.5fr) repeat(4, minmax(0, 1fr));
+    --across: minmax(0, 2.5fr) repeat(5, minmax(0, 1fr));
   }
 
   .control-by .tabs button {
@@ -352,6 +352,42 @@
   .route-map .place h3 {
     font-size: 14px;
     line-height: 18px;
+  }
+
+  /* The fence keeps its corner here, because the tower rises from the middle of it. */
+  .joined .zone.network {
+    border-top-left-radius: 18px;
+  }
+
+  .joined .zone.clear {
+    padding: 30px 8px 0 12px;
+  }
+
+  .joined .zone.inside {
+    padding: 32px 12px 0;
+  }
+
+  .joined .zone.inside .zone-label {
+    font-size: 12px;
+  }
+
+  .joined .zone.inside .zone-label svg,
+  .joined-why p {
+    display: none;
+  }
+
+  .joined-why {
+    padding: 0 10px 0 14px;
+  }
+
+  .joined-why h3 {
+    font-size: 14px;
+    line-height: 19px;
+  }
+
+  /* Off the center, so its name fits beside it. */
+  .joined .wire.down {
+    margin-right: 62px;
   }
 
   .route .host {

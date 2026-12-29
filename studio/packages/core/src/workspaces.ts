@@ -17,6 +17,8 @@ export interface Shared {
   /** Whether the demo systems run on the internet, and on the private network. */
   internet: boolean;
   network: boolean;
+  /** Whether that network is joined to Cowork's own environment. */
+  joined: boolean;
   /** Whether WIQD may create connections that go through Microsoft's gateway. */
   managed: boolean;
   /** Whether the rules allow previews. */
@@ -33,13 +35,14 @@ export const sameGroup = (a: string, b: string): boolean => {
 export function sharedOf(
   settings: {
     defaultGatewayId: string;
+    extended: boolean;
     managed: boolean;
     demos: { public: boolean; private: boolean };
   },
   gateways: { id: string; kind: string; hostname: string; governable: boolean; registered?: boolean | null }[],
   rules: Pick<Rules, 'releasedOnly'>,
 ): Shared {
-  const usable = gateways.filter((g) => g.governable && g.hostname);
+  const usable = gateways.filter((g) => g.hostname);
   const ai = usable.filter((g) => g.kind === 'ai-gateway');
   const own = ai.find((g) => g.id === settings.defaultGatewayId) ?? ai[0];
   return {
@@ -47,6 +50,7 @@ export function sharedOf(
     apim: usable.some((g) => g.kind === 'api-management' && sameGroup(g.id, settings.defaultGatewayId)),
     internet: settings.demos.public,
     network: settings.demos.private,
+    joined: settings.extended,
     managed: settings.managed,
     previews: !rules.releasedOnly,
   };
@@ -56,7 +60,7 @@ export function sharedOf(
 export const systemOf = (c: Pick<Connection, 'demo' | 'system'>): string => c.demo || exampleAt(c.system.url);
 
 /** Whether a part needs the private copy of its system. */
-const wantsInside = ({ path, inside }: Part) => isOwnGateway(path) && inside === true;
+const wantsInside = ({ path, inside }: Part) => path === 'extended' || (isOwnGateway(path) && inside === true);
 
 /** Why a part can't be made here. Empty when it can. */
 export function whyNot(part: Part, shared: Shared): string {
@@ -67,9 +71,14 @@ export function whyNot(part: Part, shared: Shared): string {
   if (inside && (open || !shared.network))
     return 'It needs the private copies of the demo systems. Setup can add them.';
   if (!inside && !open && !shared.internet) return 'It needs the demo systems. Setup can add them.';
+  if (path === 'extended' && !shared.joined)
+    return "It needs your network joined to Cowork's environment. Setup can do that.";
   if (path === 'managed' && !shared.managed) return "It needs Microsoft's gateway. Setup can switch that on.";
-  if (isOwnGateway(path) && apim && !shared.apim) return 'It needs API Management. Setup can add it.';
-  if (isOwnGateway(path) && !shared.gateway) return 'It needs an Azure AI Gateway. Setup can add one.';
+  if (isOwnGateway(path)) {
+    if (apim && inside) return "The setup's API Management instance can't reach a private network.";
+    if (apim && !shared.apim) return 'It needs API Management. Setup can add it.';
+    if (!apim && !shared.gateway) return 'It needs an Azure AI Gateway. Setup can add one.';
+  }
   if (!shared.previews && (isManaged(path) || inside)) return 'Your rules allow no previews.';
   return '';
 }
@@ -124,16 +133,18 @@ export function planOf(
 /** What a part is called when nobody has connected it: "Contoso HR and CRM (private)". */
 export function partName(part: Part, name: string): string {
   const example = exampleOf(part.system);
-  return example ? exampleName(example, part, part.apim) : name;
+  return example ? exampleName(example, part) : name;
 }
 
 /** Every way to a demo system that is possible here, for a person to choose from. */
 export function waysTo(system: string, shared: Shared): Part[] {
   const all: Part[] = [
     { system, path: 'direct' },
+    { system, path: 'gateway', apim: true },
     { system, path: 'registered' },
     { system, path: 'registered', inside: true },
     { system, path: 'managed' },
+    { system, path: 'extended' },
   ];
   return all.filter((p) => !whyNot(p, shared));
 }

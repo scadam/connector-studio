@@ -13,7 +13,6 @@ import {
   type Example,
   exampleOf,
   haveOf,
-  isInside,
   isManaged,
   isOwnGateway,
   offWhereRefused,
@@ -38,11 +37,6 @@ const IDS = new Set(DEMOS.keys());
 /** Which demo an address belongs to. Only the hosts that this Studio runs itself count. */
 export const demoBehind = (config: Config, url: string): string =>
   demoAt(url, [config.demoUrl, config.demoPrivateUrl], IDS);
-
-/** How to reach a demo. One of the examples can go through API Management instead of an AI Gateway. */
-export interface Wanted extends DemoWay {
-  apim?: boolean;
-}
 
 /** Connects the demo systems, and shows and resets their records. */
 export class Demos {
@@ -72,7 +66,7 @@ export class Demos {
   async connect(
     user: User,
     id: string,
-    wanted: Wanted,
+    wanted: DemoWay,
     { token = '', origin = '' } = {},
   ): Promise<Stored<'connection'>> {
     const example = exampleOf(id);
@@ -80,13 +74,11 @@ export class Demos {
     const demo = this.get(id);
     const { demoUrl, demoPrivateUrl, demoScope } = this.config;
     const { inside, host } = this.placeOf(wanted, demoUrl, demoPrivateUrl);
-    const { path, gateway } = await this.through(user, wanted);
-    const way = { path, inside };
     const others = await this.connections.all();
-    const twin = others.find(
-      (c) => c.demo === id && c.path === path && isInside(c) === inside && c.state !== 'retired',
-    );
+    const twin = haveOf({ ...wanted, system: id, inside, exact: true }, others);
     if (twin) throw invalid(`${twin.displayName} exists already.`);
+    const { path, gateway } = await this.through(user, wanted);
+    const way = { path, inside, apim: gateway?.kind === 'api-management' };
     const rules = await this.bench.rules();
     const input = connectDemo(demo, way, { host, scope: demoScope, gateway }, rules.noDestructive);
     const tools = offWhereRefused(input.tools, others);
@@ -94,8 +86,13 @@ export class Demos {
   }
 
   /** Where a system runs: on the internet, or on the private network when somebody wants it there. */
-  private placeOf({ path, inside: wanted }: DemoWay, open: string, closed: string): { inside: boolean; host: string } {
-    const inside = isOwnGateway(path) && wanted === true;
+  private placeOf(
+    { path, inside: wanted, apim }: DemoWay,
+    open: string,
+    closed: string,
+  ): { inside: boolean; host: string } {
+    const inside = path === 'extended' || (isOwnGateway(path) && wanted === true);
+    if (inside && apim) throw conflict("The setup's API Management instance can't reach a private network.");
     const host = inside ? closed : open;
     if (!host) {
       throw conflict(
@@ -104,16 +101,19 @@ export class Demos {
           : 'The demo systems are not set up. Start the Studio setup again and switch them on.',
       );
     }
+    if (path === 'extended' && !this.config.coworkEnvironmentId) {
+      throw conflict("Your network isn't joined to Cowork's environment yet. Setup can do that.");
+    }
     return { inside, host };
   }
 
   /** Connects one of the three examples. Unlike a demo's, their tools have to be read first. */
-  private async connectExample(user: User, e: Example, wanted: Wanted, token: string, origin: string) {
+  private async connectExample(user: User, e: Example, wanted: DemoWay, token: string, origin: string) {
     const { exampleUrl, examplePrivateUrl, demoScope } = this.config;
     // Microsoft's own two are on the internet, wherever somebody would like them to be.
     const { inside, host } = this.placeOf(wanted, e.url || exampleUrl, e.url ? '' : examplePrivateUrl);
     const others = await this.connections.all();
-    const twin = haveOf({ system: e.id, path: wanted.path, inside, apim: wanted.apim === true, exact: true }, others);
+    const twin = haveOf({ ...wanted, system: e.id, inside, exact: true }, others);
     if (twin) throw invalid(`${twin.displayName} exists already.`);
     const { path, gateway } = await this.through(user, wanted);
     const spec = e.kind === 'openapi' ? `${origin}${PRICES_SPEC}` : '';
@@ -122,7 +122,7 @@ export class Demos {
     const read = content ? discoverOpenApi(content, spec).tools : await this.toolsAt(e.url || exampleUrl, token);
     const input = connectExample(
       e,
-      { path, inside },
+      { path, inside, apim: gateway?.kind === 'api-management' },
       {
         url: host,
         specUrl: spec.startsWith('https:') ? spec : '',
@@ -143,12 +143,12 @@ export class Demos {
   /** The gateway that a demo goes through, or that reads its tools. Agent 365 knows it or not, which makes the path. */
   private async through(
     user: User,
-    { path, apim = false }: Wanted,
+    { path, apim = false }: DemoWay,
   ): Promise<{ path: DemoWay['path']; gateway: Omit<AzureGateway, 'server' | 'namespace'> | null }> {
     if (path === 'direct' || path === 'managed') return { path, gateway: null };
     const wanted = this.config.defaultGatewayId;
     const usable = (await this.cloud.gateways(user)).filter(
-      (g) => g.governable && g.hostname && g.kind === (apim ? 'api-management' : 'ai-gateway'),
+      (g) => g.hostname && g.kind === (apim ? 'api-management' : 'ai-gateway'),
     );
     // An API Management instance that setup didn't make is somebody's own, and none of the examples' business.
     const found = apim
@@ -158,9 +158,9 @@ export class Demos {
       const needs = apim ? 'the API Management instance of the setup' : 'an Azure AI Gateway';
       throw conflict(`“${PATH_FACTS[path].title}” needs ${needs}, and you have none yet.`);
     }
-    const { id, name, kind, hostname, registered } = found;
+    const { id, name, kind, tier, hostname, registered } = found;
     const known = isManaged(path) || typeof registered !== 'boolean' ? path : registered ? 'registered' : 'gateway';
-    return { path: known, gateway: { id, name, kind, hostname } };
+    return { path: known, gateway: { id, name, kind, tier, hostname } };
   }
 
   data(id: string, token: string): Promise<DemoData> {

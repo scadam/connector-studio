@@ -9,6 +9,7 @@ import {
   isInside,
   isOwnGateway,
   isRegistered,
+  isSimple,
   type PointId,
   pointsOf,
   type RouteFacts,
@@ -18,6 +19,7 @@ import {
 import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router';
 import type { SentCall, ToolCall } from '../lib/api.ts';
+import { ago, region } from '../lib/format.ts';
 import { OUTCOME } from './journey.tsx';
 import type { PointState } from './route-map.tsx';
 import { isInsideStop } from './story.tsx';
@@ -73,7 +75,7 @@ interface InspectorProps extends Known {
   onAgain: () => void;
   canSend: boolean;
   /** What the person is waiting for, when a stop has nothing to show yet. */
-  waiting: string;
+  waiting: ReactNode;
   error: string;
 }
 
@@ -135,7 +137,7 @@ export function Inspector(props: InspectorProps) {
       {error ? (
         <Empty title="This call can't be shown">{error}</Empty>
       ) : !look ? (
-        <Unseen state={state} waiting={waiting} canSend={canSend} onAgain={onAgain} />
+        <Unseen point={point} state={state} waiting={waiting} canSend={canSend} onAgain={onAgain} />
       ) : (
         <>
           <div className="request-line">
@@ -257,13 +259,15 @@ export function Inspector(props: InspectorProps) {
 }
 
 function Unseen({
+  point,
   state,
   waiting,
   canSend,
   onAgain,
 }: {
+  point: PointId;
   state: PointState;
-  waiting: string;
+  waiting: ReactNode;
   canSend: boolean;
   onAgain: () => void;
 }) {
@@ -289,6 +293,14 @@ function Unseen({
         }
       >
         New calls sometimes take a minute. Old ones disappear after a while.
+      </Empty>
+    );
+  }
+  if (point === 'entry') {
+    return (
+      <Empty title="Not tested yet">
+        Test the way in to see the address that Cowork's environment has in your network, and whether it reaches the
+        system.
       </Empty>
     );
   }
@@ -345,11 +357,94 @@ const rules = (steps: Step[] = []): Detail[] => {
     : [];
 };
 
+/**
+ * Where Cowork's own environment enters the customer's network. No request can be recorded there, so this shows what
+ * Microsoft's network test found, and how the two were joined.
+ */
+function lookAtEntry(c: Connection, facts: RouteFacts | null): Look | null {
+  const { networkTest: test } = c;
+  if (!test) return null;
+  const { hostname } = new URL(c.system.url);
+  const home = facts?.system.subnet;
+  const extension = facts?.extension;
+  const where = (s: { name: string; range: string; network: string; region: string }) =>
+    `${s.name}, ${s.range}, in ${s.network} (${region(s.region)})`;
+  const own = extension?.subnets.find((s) => s.region === test.region);
+  const standby = extension?.subnets.find((s) => s !== own);
+  const works = test.connected && !test.problem;
+  return {
+    source: `Found by Microsoft's own network test, ${ago(test.at)}`,
+    line: `${hostname}:443`,
+    status: 0,
+    ms: 0,
+    verdict: works ? { label: 'Reached', tone: 'ok' } : { label: 'Not reached', tone: 'stop' },
+    facts: [
+      {
+        label: 'From',
+        value: test.from || 'Unknown',
+        note: `Cowork's environment, ${own ? `in ${own.name}` : 'in your network'}`,
+        code: true,
+      },
+      ...(test.found[0]
+        ? [
+            {
+              label: 'To',
+              value: test.found[0],
+              note: home ? `the system, in ${home.name}` : 'the system',
+              code: true,
+            },
+          ]
+        : []),
+      ...(test.problem ? [{ label: 'Stopped', value: test.problem }] : []),
+      ...(test.tls
+        ? [
+            {
+              label: 'Protected by',
+              value: test.tls,
+              note: `certificate from ${/CN=([^,]+)/.exec(test.issuer)?.[1] ?? 'an unknown issuer'}`,
+              full: `${test.tls}, certificate issued by ${test.issuer}`,
+            },
+          ]
+        : []),
+    ],
+    details: [
+      ...(extension
+        ? [
+            {
+              id: 'join',
+              label: 'How it got in',
+              source: 'Read from Azure just now',
+              rows: [
+                ['Subnet', own ? where(own) : 'Not in this list'],
+                ['Delegated to', 'Microsoft.PowerPlatform/enterprisePolicies'],
+                ['Joined by', extension.policy],
+                ...(standby ? [['Standby', where(standby)]] : []),
+              ] as [string, string][],
+            },
+          ]
+        : []),
+      {
+        id: 'names',
+        label: 'Name',
+        rows: [
+          ['Asked for', hostname],
+          ['Asked', test.nameServers.join(', ') || 'Unknown'],
+          ['Leads to', test.found.join(', ') || 'Nothing'],
+          ['On the internet', facts?.onInternet === false ? 'Nobody knows this name' : 'Not checked'],
+        ],
+      },
+    ],
+    note: 'The test starts where a tool call would. It runs no tool.',
+  };
+}
+
 /** Everything that is known about one stop, from whoever wrote it down. */
 function lookAt(point: PointId, { c, facts, seen, own, call }: Known, exchange: Exchange | null): Look | null {
+  if (point === 'entry') return lookAtEntry(c, facts);
   const sent = own?.sent;
   const first = seen?.exchanges[0];
-  const log = "From your gateway's log";
+  const passed = c.gateway?.kind === 'api-management';
+  const log = passed ? 'From what your gateway told the system' : "From your gateway's log";
   const caller = own ? 'This Studio' : first?.caller?.app.name || 'The caller';
   const front: Fact = {
     label: 'To',
@@ -402,6 +497,10 @@ function lookAt(point: PointId, { c, facts, seen, own, call }: Known, exchange: 
       };
     }
     if (!exchange) return null;
+    const unread =
+      c.gateway && isSimple(c.gateway)
+        ? 'This tier of API Management keeps no log by itself.'
+        : "API Management keeps a log of its own, which the Studio doesn't read.";
     return {
       source: log,
       line: `${exchange.method} ${exchange.url}`,
@@ -409,7 +508,9 @@ function lookAt(point: PointId, { c, facts, seen, own, call }: Known, exchange: 
       ms: exchange.ms,
       facts: [origin, front, ...why],
       details: [...(exchange.caller ? [identity(exchange.caller)] : []), ...rules(exchange.steps)],
-      note: "Your gateway's log holds no headers and no address of the caller. To see those, send a call from here.",
+      note: passed
+        ? `${unread} To see every header, send a call from here.`
+        : "Your gateway's log holds no headers and no address of the caller. To see those, send a call from here.",
     };
   }
 
@@ -469,7 +570,13 @@ function lookAt(point: PointId, { c, facts, seen, own, call }: Known, exchange: 
     };
   }
 
-  const near = isInside(c) ? facts?.network?.entry : null;
+  const inside = c.path === 'extended';
+  const near = inside
+    ? facts?.extension?.subnets.find((s) => s.region === facts.extension?.region)
+    : isInside(c)
+      ? facts?.network?.entry
+      : null;
+  const sender = inside ? "Cowork's environment" : 'your gateway';
   const home = facts?.system.subnet;
   const arrived = capture?.by === 'receiver';
   const opened =
@@ -488,10 +595,10 @@ function lookAt(point: PointId, { c, facts, seen, own, call }: Known, exchange: 
         ? {
             label: 'From',
             value: capture.from,
-            note: near ? `your gateway, in ${near.name}` : 'your gateway, over the internet',
+            note: near ? `${sender}, in ${near.name}` : inside ? sender : 'your gateway, over the internet',
             code: true,
           }
-        : { label: 'From', value: 'Your gateway' },
+        : { label: 'From', value: inside ? sender : 'Your gateway' },
       {
         label: 'To',
         value: facts?.system.addresses[0] ?? hostname,

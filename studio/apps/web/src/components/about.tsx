@@ -17,7 +17,7 @@ export function About({ onClose }: { onClose: () => void }) {
   const { me, config } = useStudio();
   const may = me.rights.map((r) => MAY[r]);
   return (
-    <Dialog wide title="About Connector Studio" onClose={onClose}>
+    <Dialog wide title="About Copilot Connector Studio" onClose={onClose}>
       <div className="row">
         <span className="avatar">{initials(me.name)}</span>
         <span className="grow">

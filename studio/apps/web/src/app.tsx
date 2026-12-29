@@ -11,6 +11,7 @@ import { startAuth } from './lib/auth.ts';
 import { initials } from './lib/format.ts';
 import { messageOf, useQuery } from './lib/query.ts';
 import { StudioContext, useStudio } from './lib/studio.ts';
+import { startedAs } from './lib/version.ts';
 import { useWorkspace } from './lib/workspace.ts';
 import { Connect } from './pages/connect.tsx';
 import { ConnectionPage } from './pages/connection.tsx';
@@ -32,6 +33,7 @@ export function App() {
   useEffect(() => {
     const start = async () => {
       const config = (await (await fetch('/api/config')).json()) as SignInConfig;
+      startedAs(config.version);
       if (!(await startAuth(config))) return;
       const me = await api.me();
       setStudio({ me, config: { ...config, ...(await api.settings()) } });
@@ -135,13 +137,13 @@ function Shell() {
       pathname === '/workspaces'
         ? 'Workspaces'
         : (NAV.findLast(([to]) => to === '/' || pathname.startsWith(to))?.[1] ?? 'Home');
-    document.title = pathname === '/' ? 'Connector Studio' : `${name} | Connector Studio`;
+    document.title = pathname === '/' ? 'Copilot Connector Studio' : `${name} | Copilot Connector Studio`;
   }, [pathname]);
   return (
     <div className="app">
       <header className="bar">
         <span className="brand">
-          <Link to="/" aria-label="Connector Studio, Home">
+          <Link to="/" aria-label="Copilot Connector Studio, Home">
             <img src="/favicon.svg" alt="" width={34} height={34} />
           </Link>
           <Switcher />

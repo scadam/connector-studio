@@ -4,6 +4,7 @@ import {
   azureGateway,
   checkConnection,
   type Connection,
+  McpHttpError,
   Rules,
   securityHash,
   type Sent,
@@ -20,7 +21,8 @@ import type { Auth, Right } from '../src/auth.ts';
 import type { Cloud } from '../src/cloud.ts';
 import { readConfig } from '../src/config.ts';
 import { Problem } from '../src/problem.ts';
-import { sampleCloud } from '../src/sample.ts';
+import { sampleCloud, sampleConnections } from '../src/sample.ts';
+import type { ToolCall } from '../src/services/signals.ts';
 import { fromDocument, MemoryStore, toDocument } from '../src/store.ts';
 
 const people: Record<string, { name: string; rights: Right[] }> = {
@@ -635,26 +637,100 @@ describe('looking into a call', () => {
   );
 });
 
-it("goes live on Microsoft's gateway once WIQD has created it, and publishes nothing on a gateway of yours", async () => {
-  const c = await create({
+describe('a private path without a gateway', () => {
+  const inside = {
     ...draft,
-    path: 'managed',
-    system: { kind: 'mcp', url: 'https://hr.contoso.com/mcp', reachable: 'internet' },
-    tools: [toTool(find)],
+    path: 'extended',
+    system: { kind: 'mcp', url: 'https://hr.internal.contoso.com/mcp', reachable: 'private' },
+    // The rules keep tools that change data on a gateway, so this path carries only what reads.
+    tools: [toTool(find), toTool(update)],
+  };
+  const found = {
+    at: '2026-12-27T10:00:00.000Z',
+    region: 'westus',
+    from: '10.52.0.7',
+    found: ['10.50.1.12'],
+    connected: true,
+    tls: 'TLS 1.3',
+  };
+  /** Takes a connection to the point where the helper has work, and hands that work over. */
+  const claim = async () => {
+    const c = await create(inside);
+    await call('maker', 'POST', `/connections/${c.id}/submit`);
+    await call('approver', 'POST', `/connections/${c.id}/approve`);
+    await call('maker', 'POST', `/connections/${c.id}/publish`);
+    const { body } = await call('maker', 'POST', '/jobs/claim', { machine: 'PC1' });
+    return { id: c.id, work: body };
+  };
+  const finish = (job: string, body: object) =>
+    call('maker', 'POST', `/jobs/${job}/finish`, { machine: 'PC1', ...body });
+
+  it('publishes nothing on a gateway, and goes live once WIQD has created it', async () => {
+    const { id, work } = await claim();
+    expect(work).toMatchObject({
+      network: { region: 'westus', host: 'hr.internal.contoso.com' },
+      connector: { serverUrl: 'https://hr.internal.contoso.com/mcp' },
+    });
+    expect(cloud.publish).not.toHaveBeenCalled();
+    const until = '2027-06-25T10:00:00.000Z';
+    await finish(work.job.id, { ok: true, result: { connectorId: 'shared_1', until, networkTest: found } });
+    expect((await call('maker', 'GET', `/connections/${id}`)).body).toMatchObject({
+      state: 'live',
+      reference: { id: 'shared_1', until },
+      networkTest: { from: '10.52.0.7' },
+      evidence: [{ kind: 'publish' }, { kind: 'network', result: 'pass' }],
+    });
   });
-  await call('maker', 'POST', `/connections/${c.id}/submit`);
-  await call('approver', 'POST', `/connections/${c.id}/approve`);
-  await call('maker', 'POST', `/connections/${c.id}/publish`);
-  const { body: work } = await call('maker', 'POST', '/jobs/claim', { machine: 'PC1' });
-  expect(work).toMatchObject({ connector: { serverUrl: 'https://hr.contoso.com/mcp' } });
-  expect(cloud.publish).not.toHaveBeenCalled();
-  const until = '2027-06-25T10:00:00.000Z';
-  const result = { connectorId: 'shared_1', until };
-  await call('maker', 'POST', `/jobs/${work.job.id}/finish`, { machine: 'PC1', ok: true, result });
-  expect((await call('maker', 'GET', `/connections/${c.id}`)).body).toMatchObject({
-    state: 'live',
-    reference: { id: 'shared_1', until },
-    evidence: [{ kind: 'publish', result: 'pass' }],
+
+  it('stays unpublished when the environment cannot reach the system, and says why', async () => {
+    const { id, work } = await claim();
+    const problem = 'Nothing answered at 10.50.1.12.';
+    const networkTest = { ...found, connected: false, problem };
+    await finish(work.job.id, { ok: false, error: problem, result: { networkTest } });
+    expect((await call('maker', 'GET', `/connections/${id}`)).body).toMatchObject({
+      state: 'approved',
+      deployed: null,
+      evidence: [{ kind: 'network', result: 'fail', title: expect.stringContaining(problem) }],
+    });
+  });
+
+  it('is read through an address on the gateway that is open for no longer than that', async () => {
+    const c = await create({ ...inside, tools: [] });
+    const { body } = await call('maker', 'POST', `/connections/${c.id}/scan`, { secret: 'a-key' });
+    expect(body.tools).toHaveLength(2);
+    expect(vi.mocked(cloud.publish).mock.calls.map((x) => x[2])).toEqual([{ mode: 'inspect', secret: 'a-key' }]);
+    expect(cloud.unpublish).toHaveBeenCalledOnce();
+  });
+
+  it('waits until the gateway knows that address, and closes it as well when that never happens', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const c = await create(inside);
+      const scan = async () => {
+        const answer = call('maker', 'POST', `/connections/${c.id}/scan`);
+        await vi.advanceTimersByTimeAsync(170_000);
+        return answer;
+      };
+      vi.mocked(cloud.inspect).mockRejectedValueOnce(new McpHttpError(404, '', ''));
+      expect((await scan()).status).toBe(200);
+      vi.mocked(cloud.inspect).mockRejectedValue(new McpHttpError(404, '', ''));
+      expect(await scan()).toMatchObject({ status: 504, body: { message: expect.stringContaining('in time') } });
+      expect(cloud.unpublish).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows who used it only to those who govern, and to each person their own calls', async () => {
+    const c = await create(inside);
+    const used = sampleConnections().find((x) => x.path === 'extended')!;
+    const [first, second] = (await cloud.arrivals({} as never, used)) as [ToolCall, ToolCall];
+    const seen = [{ ...first, person: { id: 'viewer', name: 'Viewer' } }, second];
+    cloud.arrivals = vi.fn(async () => seen);
+    const names = async (who: string) =>
+      (await call(who, 'GET', `/connections/${c.id}/arrivals`)).body.map((x: ToolCall) => x.person.name);
+    expect(await names('approver')).toEqual(['Viewer', second.person.name]);
+    expect(await names('viewer')).toEqual(['Viewer', '']);
   });
 });
 

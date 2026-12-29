@@ -3,6 +3,7 @@ import { identityOf } from './identity.ts';
 import {
   type ConnectionInput,
   isInside,
+  isSimple,
   isManaged,
   isOwnGateway,
   isRegistered,
@@ -101,13 +102,15 @@ export interface Control {
 }
 export type Controls = Record<ControlId, Control>;
 
-/** Everything that an answer depends on. The last three are known for a single connection only. */
+/** Everything that an answer depends on. The last four are known for a single connection only. */
 export interface Setting {
   path: PathId;
   /** The kind of gateway. It matters on the customer's own paths only. */
   kind: GatewayKind;
-  /** Whether an administrator approved the system in Agent 365. It matters on Microsoft's own path only. */
+  /** Whether an administrator approved the system in Agent 365. It matters on Microsoft's own paths only. */
   registered: boolean;
+  /** Set for the Consumption tier of API Management, which can do less than its other tiers. */
+  simple?: boolean;
   inside?: boolean;
   protection?: Protection;
   signIn?: ConnectionInput['signIn'];
@@ -144,7 +147,7 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
     );
   },
 
-  calls: ({ path, kind, registered, protection }) => {
+  calls: ({ path, kind, registered, protection, simple }) => {
     if (path === 'direct')
       return no('Supplier only', "Only the system's own log has each call. Ask its supplier what they keep.");
     if (isManaged(path)) {
@@ -153,7 +156,7 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
             'Recorded',
             "Purview's audit log has a record of each call, with nothing to switch on: person, program, tool, start and end, and the reason when it fails. It doesn't have what was sent or what came back.",
             {
-              seen: 'For a call from Cowork, on November 21, 2026. On December 28, a test call was on record after 18 minutes.',
+              seen: 'For calls from Cowork, on October 20 and November 21, 2026. On December 28, a test call was on record after 18 minutes.',
               source: SOURCES.byo,
             },
           )
@@ -164,6 +167,13 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
         'Recorded',
         "Your gateway's log has each call: person, tool, time and result. While the checks are on, Purview's audit log has it too, though it names the gateway as the program.",
         { ...PREVIEW, seen: 'On December 27, 2026: 205 records for 218 checks.', source: SOURCES.toolThreat },
+      );
+    }
+    if (simple) {
+      return partly(
+        'If you add a log',
+        'This tier of API Management keeps no log of single requests, unless you add one in Application Insights. The demo systems record each call that reaches them, and this Studio shows that. Purview has nothing about single calls.',
+        { source: SOURCES.apimTiers },
       );
     }
     const why = {
@@ -220,6 +230,12 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
         'At your system',
         "Microsoft's gateway shows you nothing of this. A system of your own sees the request arrive, with every header.",
       );
+    if (path === 'extended')
+      return partly(
+        'Your network',
+        "Microsoft's gateway shows you nothing of this. Your system, your network logs and your firewall see the request arrive from a subnet of yours.",
+        { seen: 'On October 20 and December 28, 2026.' },
+      );
     return kind === 'ai-gateway'
       ? partly(
           'At your system',
@@ -255,7 +271,7 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
       ? yes(
           'By an admin',
           'The system waits under Requests in the admin center until an administrator has seen its tools, approved it and given consent.',
-          { ...PREVIEW, seen: 'On October 18, 2026.', source: SOURCES.byo },
+          { ...PREVIEW, seen: 'On October 18 and 20, 2026.', source: SOURCES.byo },
         )
       : no(
           'Nobody is asked',
@@ -338,14 +354,17 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
       });
     }
     if (isOwnGateway(path)) {
-      const more = {
-        'ai-gateway': 'This Studio does that for you.',
-        'api-management': 'This Studio does that for you. From the admin center, only a whole system can be blocked.',
-        litellm: 'Whether the admin center can do it depends on the server.',
-        databricks: 'Whether the admin center can do it depends on the server.',
-        other: 'AWS, Apigee and Kong can all do that.',
+      const mine = 'This Studio does that for you.';
+      const depends = 'Whether the admin center can do it depends on the server.';
+      const [here, there] = {
+        'ai-gateway': [mine, ''],
+        'api-management': [mine, 'From the admin center, only a whole system can be blocked.'],
+        litellm: ['', depends],
+        databricks: ['', depends],
+        other: ['AWS, Apigee and Kong can all do that.', ''],
       }[kind];
-      return partly('Your gateway', `Let your gateway offer only the tools that you approve. ${more}`, {
+      const more = [here, path === 'registered' ? there : ''].filter(Boolean).join(' ');
+      return partly('Your gateway', `Let your gateway offer only the tools that you approve. ${more}`.trim(), {
         source: GATEWAY_FACTS[kind].source,
       });
     }
@@ -374,13 +393,13 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
         'Yes',
         'Each person connects once. After that the system sees that person, with their own permissions.',
         {
-          seen: 'On December 28, 2026.',
+          seen: 'On October 20 and December 28, 2026.',
         },
       );
     }
     return kind === 'ai-gateway' || kind === 'api-management'
       ? yes('Yes', 'Your gateway exchanges the Microsoft Entra sign-in for one that names the same person.', {
-          seen: 'On December 27, 2026.',
+          seen: kind === 'ai-gateway' ? 'On December 27, 2026.' : 'On December 29, 2026.',
         })
       : partly('Not always', 'Your gateway has to pass the person on. Many sign in with one account for everybody.');
   },
@@ -439,7 +458,7 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
     );
   },
 
-  limit: ({ path, kind, protection }) => {
+  limit: ({ path, kind, protection, simple }) => {
     if (path === 'direct') return no('No', "Only the supplier's own limits apply.");
     if (isManaged(path)) return no('No', "You can't set one at Microsoft's gateway. Your own system or firewall can.");
     if (kind !== 'ai-gateway' && kind !== 'api-management') {
@@ -447,27 +466,51 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
         source: GATEWAY_FACTS[kind].source,
       });
     }
-    return protection && !protection.callsPerMinute
-      ? no('Not set', 'No limit is set for this connection.')
-      : yes(
-          protection ? `${protection.callsPerMinute} a minute` : 'Per person',
-          `${protection ? `${count(protection.callsPerMinute, 'request')} a minute for each person.` : 'As many a minute as you choose, for each person.'} Connecting and listing tools count too.`,
-        );
+    const lacks = "The Consumption tier of API Management can't count the calls of each person.";
+    if (simple) return no('Not here', `${lacks} Its other tiers can.`, { source: SOURCES.apimLimit });
+    if (protection && !protection.callsPerMinute) return no('Not set', 'No limit is set for this connection.');
+    const many = protection
+      ? `${count(protection.callsPerMinute, 'request')} a minute for each person.`
+      : 'As many a minute as you choose, for each person.';
+    return yes(
+      protection ? `${protection.callsPerMinute} a minute` : 'Per person',
+      `${many} ${kind === 'api-management' && !protection ? lacks : 'Connecting and listing tools count too.'}`,
+      kind === 'api-management' ? { source: SOURCES.apimLimit } : {},
+    );
   },
 
-  hidden: ({ path, inside }) => {
-    if (isOwnGateway(path)) {
-      return inside === false
-        ? no('Not here', 'This system has a public address. Your gateway could also reach one that has none.')
-        : yes(
-            'Possible',
-            'Your gateway can reach into your network. Then only the gateway has a public address, and the system has none.',
-            { ...PREVIEW, seen: 'On December 27, 2026.', source: SOURCES.aiGatewayNetwork },
-          );
+  hidden: ({ path, kind, inside, simple }) => {
+    if (path === 'extended') {
+      return yes(
+        'Yes, all of it',
+        "Microsoft's gateway gets an address in your network. Nothing of yours faces the internet.",
+        {
+          status: 'private-preview',
+          seen: 'On October 20 and December 28, 2026.',
+          source: SOURCES.coworkNetwork,
+        },
+      );
     }
-    return path === 'direct'
-      ? no('No', 'The server must be on the internet.')
-      : no('No', "Microsoft's gateway needs a public address to call.", { source: SOURCES.byo });
+    if (isOwnGateway(path)) {
+      if (inside === false) {
+        const could = simple
+          ? "This tier of API Management can't reach a private one."
+          : 'Your gateway could also reach one that has none.';
+        return no('Not here', `This system has a public address. ${could}`);
+      }
+      const reach = 'Then only the gateway has a public address, and the system has none.';
+      return kind === 'api-management'
+        ? yes('Possible', `Some of its tiers can reach into your network. ${reach}`, { source: SOURCES.apimTiers })
+        : yes('Possible', `Your gateway can reach into your network. ${reach}`, {
+            ...PREVIEW,
+            seen: 'On December 27, 2026.',
+            source: SOURCES.aiGatewayNetwork,
+          });
+    }
+    return no(
+      'No',
+      path === 'direct' ? 'The server must be on the internet.' : "Microsoft's gateway needs a public address to call.",
+    );
   },
 };
 
@@ -502,6 +545,7 @@ export function controlsOf(
     kind: gatewayKind(c.gateway),
     registered: isRegistered(c),
     signIn: c.signIn,
+    ...(c.gateway && isSimple(c.gateway) ? { simple: true } : {}),
     ...(c.system.reachable === 'unknown' ? {} : { inside: isInside(c) }),
     ...(c.protection ? { protection: c.protection } : {}),
   };

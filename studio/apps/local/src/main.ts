@@ -35,7 +35,7 @@ if (open) {
   void setup.check();
 
   console.log(`
-  Connector Studio
+  Copilot Connector Studio
 
   Setup is open in your browser. If it isn't, use this address:
   ${url}/#${secret}

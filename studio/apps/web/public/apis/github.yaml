@@ -11,7 +11,7 @@ components:
   securitySchemes:
     token: { type: http, scheme: bearer, x-asks: [Access token] }
 x-headers:
-  User-Agent: Connector-Studio
+  User-Agent: Copilot-Connector-Studio
   X-GitHub-Api-Version: '2022-11-28'
 paths:
   /search/issues:

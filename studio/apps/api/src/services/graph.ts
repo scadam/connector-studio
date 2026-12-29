@@ -198,7 +198,7 @@ export class Graph {
   async startAudit(hours: number, person: string): Promise<string> {
     const end = new Date();
     const { id } = await this.request<{ id: string }>('POST', '/v1.0/security/auditLog/queries', {
-      displayName: `Connector Studio ${end.toISOString().slice(0, 16)}`,
+      displayName: `Copilot Connector Studio ${end.toISOString().slice(0, 16)}`,
       filterStartDateTime: new Date(end.getTime() - hours * 3_600_000).toISOString(),
       filterEndDateTime: end.toISOString(),
       recordTypeFilters: ['copilotInteraction', 'connectedAIAppInteraction', 'aIExecuteTool'],

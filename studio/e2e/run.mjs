@@ -35,10 +35,14 @@ const MAIN = '40000000-0000-4000-8000-000000000001';
 /** A REST API that needs no sign-in. */
 const PRICES = '40000000-0000-4000-8000-000000000003';
 const PRIVATE = '40000000-0000-4000-8000-000000000007';
+/** Reached from Cowork's own environment, which is joined to the network. */
+const JOINED = '40000000-0000-4000-8000-000000000009';
 /** Behind a gateway of another vendor. */
 const OTHER = '40000000-0000-4000-8000-000000000010';
 /** Registered in Agent 365, where an administrator approved it. */
 const KNOWN = '40000000-0000-4000-8000-000000000011';
+/** On API Management, which Agent 365 doesn't know. */
+const SECOND = '40000000-0000-4000-8000-000000000012';
 const IN_AGENT_365 = encodeURIComponent(
   'https://agent365.svc.cloud.microsoft/agents/servers/ext_travel/tenants/90000000-0000-4000-8000-000000000001',
 );
@@ -198,6 +202,39 @@ const withStories =
       await route.fulfill({ json: { ...overview, workspaces } });
     });
   };
+/** As if the Start-Studio window were closed, on a PC that the Studio knows or not. */
+const withClosedWindow = (pc) => async (page) => {
+  await page.route('**/api/overview', async (route) => {
+    const overview = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...overview, helper: null, pc } });
+  });
+};
+/** As if setup hadn't joined the network to Cowork's environment, because this PC has no module from Microsoft. */
+const withoutModule = async (page) => {
+  await page.route('**/api/settings', async (route) => {
+    const settings = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...settings, extended: false } });
+  });
+};
+const PC = { machine: 'ADELE-PC', start: 'C:\\Users\\adele\\source\\repos\\connector-studio\\Start-Studio.cmd' };
+/** Opens the tip about that window, and sees that it has found its place. */
+const openTip = (name) => async (page) => {
+  await page.getByRole('button', { name }).first().click();
+  await page.locator('.tip:popover-open').waitFor();
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.tip:popover-open')).opacity === '1');
+};
+/** Lets every answer come from a newer version, as after an update. */
+const afterUpdate = async (page) => {
+  await page.evaluate(() => {
+    sessionStorage.removeItem('renewed');
+    window.before = true;
+  });
+  await page.route('**/api/**', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, headers: { ...response.headers(), 'x-studio-version': 'next' } });
+  });
+};
+const loadedAgain = (page) => page.waitForFunction(() => !window.before);
 /** A Studio in which nobody has done anything yet. */
 const withNothing = async (page) => {
   await page.route('**/api/overview', async (route) => {
@@ -329,7 +366,36 @@ const SCREENS = [
     path: `/${page}?workspace=${WORKSPACE}`,
     act: (p) => p.locator('.switcher-button', { hasText: 'Employee services' }).waitFor(),
   })),
-  { name: 'home-over', path: '/', act: (p) => p.getByRole('link', { name: /Microsoft's gateway/ }).hover() },
+  // A page that was open during an update loads again by itself, but only once, and never over unsaved work.
+  {
+    name: 'update-noticed',
+    path: '/',
+    act: async (p) => {
+      await afterUpdate(p);
+      await p.getByRole('link', { name: 'Plugins', exact: true }).click();
+      await loadedAgain(p);
+      await p.locator('.app').waitFor();
+      await p.evaluate(() => (window.before = true));
+      await p.waitForTimeout(1200);
+      if (!(await p.evaluate(() => window.before))) throw new Error('It loads again and again.');
+    },
+  },
+  {
+    name: 'update-waits',
+    path: '/connect',
+    act: async (p) => {
+      await afterUpdate(p);
+      await p.getByLabel('Address of the MCP server').fill('https://hr-crm.contoso.com/mcp');
+      await p.getByRole('button', { name: 'Check', exact: true }).click();
+      await p.getByText('needs a sign-in before').first().waitFor();
+      await p.waitForTimeout(300);
+      if (!(await p.evaluate(() => window.before))) throw new Error('It lost what somebody entered.');
+      await p.getByRole('button', { name: 'Close' }).click();
+      await loadedAgain(p);
+      await p.locator('.app').waitFor();
+    },
+  },
+  { name: 'home-over', path: '/', act: (p) => p.getByRole('link', { name: /Microsoft's gateway, private/ }).hover() },
   {
     name: 'paths',
     path: '/',
@@ -421,8 +487,44 @@ const SCREENS = [
     name: 'demo-create-inside',
     path: '/systems/workday?create',
     act: async (p) => (
-      await p.getByRole('radio', { name: /Microsoft's gateway/ }).click(),
-      await p.getByText('Keep the Start-Studio window open').waitFor()
+      await p.getByRole('radio', { name: /Microsoft's gateway, private/ }).click(),
+      await p.getByText('The Start-Studio window on your PC').waitFor()
+    ),
+  },
+  // How to open the Start-Studio window, wherever something needs it.
+  {
+    name: 'tip-demo',
+    path: '/systems/workday?create',
+    before: withClosedWindow(PC),
+    act: async (p) => (
+      await p.getByRole('radio', { name: /Microsoft's gateway The Agent/ }).click(),
+      await openTip(/How to open it/)(p)
+    ),
+  },
+  {
+    name: 'tip-plugin',
+    path: `/plugins/${PLUGIN}?view=deploy`,
+    before: withClosedWindow(null),
+    act: openTip('How to open it'),
+  },
+  {
+    name: 'tip-plan',
+    path: '/workspaces?create=standard',
+    before: withClosedWindow({ machine: 'megans-mac', start: '/Users/megan/connector-studio/start-studio.sh' }),
+    act: openTip('How to open it'),
+  },
+  {
+    name: 'tip-shared',
+    path: '/workspaces',
+    before: withClosedWindow(PC),
+    act: openTip('Open the Start-Studio window'),
+  },
+  {
+    name: 'demo-create-second',
+    path: '/systems/workday?create',
+    act: async (p) => (
+      await p.getByRole('radio', { name: /Azure API Management, which/ }).click(),
+      await p.getByRole('button', { name: 'Create it' }).waitFor()
     ),
   },
   {
@@ -566,8 +668,11 @@ const SCREENS = [
   { name: 'connect-2-path', path: `/connect?id=${MAIN}&step=path` },
   { name: 'connect-2-path-other', path: `/connect?id=${OTHER}&step=path` },
   { name: 'connect-2-path-known', path: `/connect?id=${KNOWN}&step=path` },
+  { name: 'connect-2-path-second', path: `/connect?id=${SECOND}&step=path` },
   { name: 'connect-2-path-public', path: '/connect?id=40000000-0000-4000-8000-000000000002&step=path' },
   { name: 'connect-2-path-private', path: `/connect?id=${PRIVATE}&step=path` },
+  { name: 'connect-2-path-joined', path: `/connect?id=${JOINED}&step=path` },
+  { name: 'connect-2-path-unjoined', path: `/connect?id=${JOINED}&step=path`, before: withoutModule },
   { name: 'connect-2-path-rest', path: '/connect?id=40000000-0000-4000-8000-000000000003&step=path' },
   { name: 'connect-3-access', path: `/connect?id=${MAIN}&step=access` },
   { name: 'connect-3-access-other', path: `/connect?id=${OTHER}&step=access` },
@@ -575,10 +680,18 @@ const SCREENS = [
   { name: 'connect-4-tools', path: `/connect?id=${MAIN}&step=tools` },
   { name: 'connect-4-tools-other', path: `/connect?id=${OTHER}&step=tools` },
   { name: 'connect-4-tools-known', path: `/connect?id=${KNOWN}&step=tools` },
+  {
+    name: 'connect-4-tools-second',
+    path: `/connect?id=${SECOND}&step=tools`,
+    act: (p) => p.getByText('Not in this tier').waitFor(),
+  },
+  { name: 'connect-4-tools-joined', path: `/connect?id=${JOINED}&step=tools` },
   { name: 'connect-5-review', path: `/connect?id=${MAIN}&step=review` },
   { name: 'connect-5-data', path: `/connect?id=${MAIN}&step=review`, act: click('Where its data is') },
+  { name: 'connect-5-review-joined', path: `/connect?id=${JOINED}&step=review` },
   { name: 'connect-5-review-other', path: `/connect?id=${OTHER}&step=review` },
   { name: 'connect-5-review-known', path: `/connect?id=${KNOWN}&step=review` },
+  { name: 'connect-5-review-second', path: `/connect?id=${SECOND}&step=review` },
   { name: 'connect-5-problems', path: '/connect?id=40000000-0000-4000-8000-000000000006&step=review' },
   { name: 'connections', path: '/connections' },
   { name: 'connection-overview', path: `/connections/${MAIN}` },
@@ -586,6 +699,7 @@ const SCREENS = [
   { name: 'connection-other', path: `/connections/${OTHER}` },
   { name: 'connection-other-tools', path: `/connections/${OTHER}?view=tools` },
   { name: 'connection-known', path: `/connections/${KNOWN}` },
+  { name: 'connection-second', path: `/connections/${SECOND}` },
   {
     name: 'route-private',
     path: `/connections/${PRIVATE}?view=route`,
@@ -689,10 +803,64 @@ const SCREENS = [
       await p.getByRole('radio', { name: 'Rules' }).click()
     ),
   },
+  // The second path: what the system recorded about Copilot's calls, and the sign-in swap of one sent from here.
+  {
+    name: 'route-second',
+    path: `/connections/${SECOND}?view=route`,
+    act: (p) => p.locator('.told-ms').first().waitFor(),
+  },
+  {
+    name: 'route-second-1',
+    path: `/connections/${SECOND}?view=route`,
+    act: async (p) => (await stopAt(1)(p), await p.getByText('keeps no log by itself').waitFor()),
+  },
+  {
+    name: 'route-second-rules',
+    path: `/connections/${SECOND}?view=route`,
+    act: async (p) => (
+      await click('Send a call')(p),
+      await p.getByText('This Studio asks').waitFor(),
+      await stopAt(1)(p),
+      await p.getByText('exactly as it left').waitFor(),
+      await p.getByRole('radio', { name: 'Rules' }).click(),
+      await p.getByText('send-request').waitFor()
+    ),
+  },
   { name: 'route-draft', path: '/connections/40000000-0000-4000-8000-000000000004?view=route' },
   { name: 'route-managed', path: '/connections/40000000-0000-4000-8000-000000000005?view=route' },
   { name: 'route-other', path: `/connections/${OTHER}?view=route` },
   { name: 'route-known', path: `/connections/${KNOWN}?view=route` },
+  {
+    name: 'route-joined',
+    path: `/connections/${JOINED}?view=route`,
+    act: (p) => p.locator('.told-ms').first().waitFor(),
+  },
+  {
+    name: 'route-joined-1',
+    path: `/connections/${JOINED}?view=route`,
+    act: async (p) => (await stopAt(1)(p), await p.getByText('Microsoft.PowerPlatform/enterprisePolicies').waitFor()),
+  },
+  {
+    name: 'route-joined-2',
+    path: `/connections/${JOINED}?view=route`,
+    act: async (p) => (await stopAt(2)(p), await p.getByText('x-forwarded-for').first().waitFor()),
+  },
+  {
+    name: 'route-joined-testing',
+    path: `/connections/${JOINED}?view=route`,
+    act: async (p) => (await click('Test the way in')(p), await p.locator('.wire.waiting').first().waitFor()),
+  },
+  { name: 'connection-joined', path: `/connections/${JOINED}` },
+  { name: 'connection-joined-test', path: `/connections/${JOINED}?view=test` },
+  {
+    name: 'connection-joined-tools',
+    path: `/connections/${JOINED}?view=tools`,
+    act: async (p) => {
+      const tool = p.getByRole('button', { name: /^Book leave/ });
+      while (!(await tool.count())) await p.getByRole('button', { name: 'Next page' }).click();
+      await tool.click();
+    },
+  },
   { name: 'connection-tools', path: `/connections/${MAIN}?view=tools` },
   {
     name: 'connection-test',
@@ -798,6 +966,16 @@ const SCREENS = [
   },
   // The address that this page had before.
   { name: 'gateways', path: '/gateways', act: (p) => p.getByText('can block single tools').waitFor() },
+  {
+    name: 'gateways-second',
+    path: '/paths?view=gateways',
+    act: async (p) => {
+      const second = p.getByRole('button', { name: /apim-contoso/ });
+      while (!(await second.count())) await p.getByRole('button', { name: 'Next page' }).first().click();
+      await second.click();
+      await p.getByText("This tier can't join a network").waitFor();
+    },
+  },
   // The setup page, drawn from made-up states.
   ...Object.keys(SETUP_VIEWS).map((name) => ({ name, setup: name })),
   { name: 'setup-3-changes', setup: 'setup-3-choose', act: click('What changes in my tenant') },
@@ -820,7 +998,7 @@ function inspect() {
     el.closest('.clip, .clip-2, .clip-3, .clip-4, .clip-6, .map-system, .answer, .code, svg, select, textarea');
   /** Part of a line that ends in "…" when it is too long. The line itself is measured instead. */
   const inLine = (el) => el.parentElement.closest('.clip');
-  for (const el of document.querySelectorAll('#root *')) {
+  for (const el of document.querySelectorAll('#root *, .tip:popover-open, .tip:popover-open *')) {
     const style = getComputedStyle(el);
     if (style.visibility === 'hidden' || style.display === 'none' || el.closest('[aria-hidden="true"], .sr')) continue;
     if (inLine(el)) continue;
@@ -929,6 +1107,26 @@ function inspect() {
     const own = gradient?.getAttribute('gradientUnits') !== 'userSpaceOnUse';
     if (!gradient || (own && (width < 0.01 || height < 0.01)))
       problems.push(`line not drawn: ${line.id || line.tagName}`);
+  }
+  // Labels that belong inside a part of the route, although they aren't inside its element.
+  for (const [inner, outer] of [
+    ['.joined-why', '.backdrop'],
+    ['.joined .zone.clear .place', '.backdrop'],
+    ['.joined .zone.inside > *', '.tower'],
+    ['.joined .wire.down .wire-text', '.tower'],
+  ]) {
+    const frame = document.querySelector(outer)?.getBoundingClientRect();
+    if (!frame) continue;
+    for (const el of document.querySelectorAll(inner)) {
+      const box = el.getBoundingClientRect();
+      const over = Math.max(
+        frame.top - box.top,
+        box.bottom - frame.bottom,
+        frame.left - box.left,
+        box.right - frame.right,
+      );
+      if (box.width && over > 1) problems.push(`leaves ${outer} by ${Math.round(over)}px: ${label(el)}`);
+    }
   }
   // Contents that no longer fit the space they were given, and words cut off at the side.
   for (const el of document.querySelectorAll('.flow, .step-grid, .stack, .fill, .step, .thirds, .review-body, .form')) {

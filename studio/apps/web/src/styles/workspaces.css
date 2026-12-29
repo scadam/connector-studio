@@ -254,6 +254,10 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.plan.most {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .plan li {
   display: flex;
   align-items: center;
@@ -503,6 +507,10 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .plan.most {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .workspace-form {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
@@ -524,5 +532,11 @@
 
   .story-copy .lead {
     max-width: none;
+  }
+}
+
+@media (min-width: 560px) and (max-width: 1099px) and (min-height: 1160px) {
+  .plan.most {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

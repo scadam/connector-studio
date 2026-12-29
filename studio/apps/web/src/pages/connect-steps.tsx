@@ -32,6 +32,7 @@ import {
   isOwnGateway,
   isPublished,
   isRegistered,
+  isSimple,
   listOf,
   maySay,
   needsView,
@@ -62,6 +63,7 @@ import { Link, useNavigate } from 'react-router';
 import { AreaIcon } from '../components/area.tsx';
 import { Meters, missesOf } from '../components/controls.tsx';
 import { PathPicture } from '../components/paths.tsx';
+import { StartTip } from '../components/start-tip.tsx';
 import {
   Button,
   Dialog,
@@ -79,9 +81,9 @@ import {
 import { api, type DirectoryItem, type Etag, type Gateway } from '../lib/api.ts';
 import { tokenForSystem } from '../lib/auth.ts';
 import { askForConsent } from '../lib/consent.ts';
-import { count, region } from '../lib/format.ts';
+import { count, gatewayLabel, region } from '../lib/format.ts';
 import { useAction, useQuery } from '../lib/query.ts';
-import { useStudio } from '../lib/studio.ts';
+import { MODULE_GUIDE, useStudio } from '../lib/studio.ts';
 import type { Change, Draft, Finding } from './connect.tsx';
 
 export interface StepProps {
@@ -515,6 +517,8 @@ export function PathStep({
   change,
   advice,
   gateways,
+  barred,
+  older,
   registered,
   loadingGateways,
   onPath,
@@ -522,12 +526,17 @@ export function PathStep({
 }: StepProps & {
   /** The Azure gateways that the chosen path can use. */
   gateways: Gateway[];
+  /** Why one that belongs on it can't carry this system. */
+  barred: string;
+  /** API Management in a tier that Agent 365 can't take in. */
+  older: Draft['gateway'];
   /** Whether Agent 365 knows this organization's Azure gateways. */
   registered: boolean | null;
   loadingGateways: boolean;
   onPath: (p: PathId) => void;
   onGateway: (g: Gateway | (typeof PRODUCTS)[number]) => void;
 }) {
+  const { config } = useStudio();
   const about = (path: PathId) => advice.find((x) => x.path === path)!;
   // Only what this system can use gets a card. A path that was chosen earlier stays visible, even when rules changed.
   const fits = PATHS.filter((p) => about(p).fit !== 'no' || p === draft.path);
@@ -539,7 +548,7 @@ export function PathStep({
         <h2 className="grow">How should Copilot reach it?</h2>
         {/* In a new tab, so nobody loses what they entered. */}
         <a className="small" href="/paths" target="_blank" rel="noreferrer">
-          What each of the four paths lets you do <Open16Regular />
+          What each of the five paths lets you do <Open16Regular />
         </a>
       </div>
       <div className={`paths fit-${fits.length}`} role="radiogroup" aria-label="Path">
@@ -547,8 +556,9 @@ export function PathStep({
           const a = about(path);
           const facts = PATH_FACTS[path];
           const selected = draft.path === path;
-          // Until one is chosen: an Azure AI Gateway, or somebody else's where all of those are on the next path.
-          const another = path === 'gateway' && registered ? ({ kind: 'other', product: 'another' } as const) : null;
+          // Until one is chosen: an Azure AI Gateway, or another one where all of those are on the next path.
+          const spare = older ?? ({ kind: 'other', product: 'another' } as const);
+          const another = path === 'gateway' && registered ? spare : null;
           const gateway = selected && draft.gateway ? draft.gateway : another;
           const controls = controlsOf({ path, gateway, signIn: draft.signIn, system: draft.system });
           return (
@@ -608,7 +618,22 @@ export function PathStep({
         </ul>
       ) : null}
       {isOwnGateway(draft.path) ? (
-        <GatewayRow draft={draft} change={change} gateways={gateways} loading={loadingGateways} onGateway={onGateway} />
+        <GatewayRow
+          draft={draft}
+          change={change}
+          gateways={gateways}
+          barred={barred}
+          loading={loadingGateways}
+          onGateway={onGateway}
+        />
+      ) : draft.path === 'extended' && !isRegistered(draft) && !config.extended ? (
+        <Note tone="warn">
+          Your network doesn't reach into Cowork's environment yet. Setup can change that, with{' '}
+          <a href={MODULE_GUIDE} target="_blank" rel="noreferrer">
+            a module from Microsoft
+          </a>
+          . You can save this until then. <StartTip>How to open setup</StartTip>
+        </Note>
       ) : chosen.cautions[0] ? (
         <Note tone="warn">
           {chosen.cautions[0]}{' '}
@@ -628,12 +653,14 @@ function GatewayRow({
   draft,
   change,
   gateways,
+  barred,
   loading,
   onGateway,
 }: {
   draft: Draft;
   change: Change;
   gateways: Gateway[];
+  barred: string;
   loading: boolean;
   onGateway: (g: Gateway | (typeof PRODUCTS)[number]) => void;
 }) {
@@ -663,7 +690,7 @@ function GatewayRow({
             <optgroup label="Yours in Azure">
               {gateways.map((g) => (
                 <option key={g.id} value={g.id}>
-                  {g.name} · {g.kind === 'ai-gateway' ? 'Azure AI Gateway' : 'API Management'} · {region(g.region)}
+                  {g.name} · {gatewayLabel(g)} · {region(g.region)}
                 </option>
               ))}
             </optgroup>
@@ -693,9 +720,10 @@ function GatewayRow({
         </>
       ) : gateways.length || loading ? null : (
         <span className="small muted grow clip-2">
-          {path === 'gateway'
-            ? 'Every Azure gateway of yours is registered in Agent 365, which is the next path.'
-            : 'You have no Azure gateway that fits. Run setup to create an Azure AI Gateway.'}
+          {barred ||
+            (path === 'gateway'
+              ? 'Every Azure gateway of yours is registered in Agent 365, which is the next path.'
+              : 'You have no Azure gateway that fits. Run setup to create an Azure AI Gateway.')}
         </span>
       )}
     </div>
@@ -1058,7 +1086,9 @@ function ToolPicker({
 }) {
   const [asking, setAsking] = useState(false);
   const { tools, signIn, system, path } = draft;
-  const through = isPublished(draft) && draft.gateway?.kind === 'ai-gateway';
+  // Cowork's environment will reach the system by itself. The Studio still needs the gateway to read its tools.
+  const inside = path === 'extended' && !isRegistered(draft);
+  const through = (inside || isPublished(draft)) && draft.gateway?.kind === 'ai-gateway';
   const scope = systemScope(signIn);
   const [signInNow, signingIn] = useAction(async () => onSignIn(await tokenForSystem(scope)));
   const set = (name: string, patch: Partial<Tool>) =>
@@ -1089,7 +1119,7 @@ function ToolPicker({
     );
   }
   if (!tools.length) {
-    const closed = through && system.reachable === 'private';
+    const closed = inside || (through && system.reachable === 'private');
     const canSignIn = signIn.kind === 'entra' && scope && !closed && !isAgent365(system.url);
     const visitable = canVisit(signIn) && !closed;
     return (
@@ -1119,9 +1149,13 @@ function ToolPicker({
         >
           {isAgent365(system.url)
             ? 'Agent 365 shows them once you may use the system. Go back to the first step and check it again.'
-            : system.reachable === 'private'
-              ? 'Only your gateway can reach this system.'
-              : 'This system lists its tools after a sign-in.'}{' '}
+            : inside
+              ? through
+                ? 'The Studio opens an address on your gateway to read them, and closes it right away.'
+                : 'Reading them once needs an Azure AI Gateway. Run setup to create one.'
+              : system.reachable === 'private'
+                ? 'Only your gateway can reach this system.'
+                : 'This system lists its tools after a sign-in.'}{' '}
           Reading them runs nothing.
           {atSupplier(signIn) && !visitable && !through && !closed
             ? ' It wants an app of your own, whose client ID you enter one step earlier.'
@@ -1332,6 +1366,7 @@ export function ProtectionPanel({ draft, change }: { draft: Draft; change: Chang
   const set = (patch: Partial<Protection>) => change((d) => ({ protection: { ...d.protection, ...patch } }));
   const through = isPublished(draft);
   const canCheck = through && gateway?.kind !== 'api-management';
+  const canLimit = through && !(gateway && isSimple(gateway));
   return (
     <div className="step-grid protection">
       <h2>Protection</h2>
@@ -1365,23 +1400,31 @@ export function ProtectionPanel({ draft, change }: { draft: Draft; change: Chang
           <span className="row">
             <span className="grow">Requests per person, each minute</span>
             <b>
-              {through
+              {canLimit
                 ? protection.callsPerMinute || 'No limit'
-                : isOwnGateway(path)
-                  ? 'Set it at your gateway'
-                  : 'Not on this path'}
+                : through
+                  ? 'Not in this tier'
+                  : isOwnGateway(path)
+                    ? 'Set it at your gateway'
+                    : 'Not on this path'}
             </b>
           </span>
         }
-        hint={through ? 'Connecting and listing tools count too.' : null}
+        hint={
+          canLimit
+            ? 'Connecting and listing tools count too.'
+            : through
+              ? "The Consumption tier of API Management can't count that. Its other tiers can."
+              : null
+        }
       >
         <input
           type="range"
           min={0}
           max={240}
           step={10}
-          disabled={!through}
-          value={through ? protection.callsPerMinute : 0}
+          disabled={!canLimit}
+          value={canLimit ? protection.callsPerMinute : 0}
           onChange={(e) => set({ callsPerMinute: Number(e.target.value) })}
         />
       </Field>

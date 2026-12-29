@@ -8,6 +8,7 @@ import {
   haveOf,
   type Part,
   partKey,
+  PATHS,
   planOf,
   PluginInput,
   RECIPES,
@@ -28,6 +29,7 @@ const all: Shared = {
   apim: true,
   internet: true,
   network: true,
+  joined: true,
   managed: true,
   previews: true,
 };
@@ -100,15 +102,20 @@ describe('what a workspace finds, and what it has to make', () => {
   it('knows what each way needs', () => {
     const way = (part: Omit<Part, 'system'>, shared: Partial<Shared>, system = 'workday') =>
       whyNot({ system, ...part }, { ...all, ...shared }) === '';
+    expect(way({ path: 'extended' }, { joined: false })).toBe(false);
     expect(way({ path: 'managed' }, { previews: false })).toBe(false);
     expect(way({ path: 'managed' }, { managed: false })).toBe(false);
     expect(way({ path: 'registered' }, { previews: false })).toBe(true);
-    expect(way({ path: 'registered', apim: true }, { apim: false })).toBe(false);
+    expect(way({ path: 'gateway', apim: true }, { apim: false })).toBe(false);
+    // The second path needs no AI Gateway, and the instance of the setup reaches nothing private.
+    expect(way({ path: 'gateway', apim: true }, { gateway: null })).toBe(true);
+    expect(way({ path: 'gateway', apim: true, inside: true }, {})).toBe(false);
     // Microsoft's own systems need no demo systems, and can't be private.
     expect(way({ path: 'direct' }, { internet: false, network: false }, 'learn')).toBe(true);
-    expect(way({ path: 'registered', inside: true }, {}, 'learn')).toBe(false);
-    expect(waysTo('workday', all).map((p) => [p.path, p.inside ?? false])).toEqual([
+    expect(way({ path: 'extended' }, {}, 'learn')).toBe(false);
+    expect(waysTo('workday', { ...all, joined: false }).map((p) => [p.path, p.inside ?? false])).toEqual([
       ['direct', false],
+      ['gateway', false],
       ['registered', false],
       ['registered', true],
       ['managed', false],
@@ -130,6 +137,7 @@ describe('what a workspace finds, and what it has to make', () => {
       `/subscriptions/1/resourceGroups/${group}/providers/Microsoft.ApiManagement/${kind}`;
     const settings = {
       defaultGatewayId: id('studio', 'aigateways/a'),
+      extended: false,
       managed: true,
       demos: { public: true, private: false },
     };
@@ -141,7 +149,8 @@ describe('what a workspace finds, and what it has to make', () => {
       registered: false,
     });
     const ai = gateway(settings.defaultGatewayId, 'ai-gateway');
-    const own = gateway(id('STUDIO', 'service/b'), 'api-management');
+    // Agent 365 takes in neither of them. That is what makes the first one good for the second path.
+    const own = { ...gateway(id('STUDIO', 'service/b'), 'api-management'), governable: false };
     const other = gateway(id('billing', 'service/c'), 'api-management');
     const rules = { releasedOnly: false };
     expect(sharedOf(settings, [ai, other], rules)).toMatchObject({ gateway: { registered: false }, apim: false });
@@ -153,5 +162,5 @@ describe('what a workspace finds, and what it has to make', () => {
 it('starts the list with the demo that shows every path', () => {
   const standard = recipeOf('standard')!;
   expect(RECIPES[0]).toBe(standard);
-  expect(new Set(standard.parts.map((p) => p.path))).toEqual(new Set(['direct', 'registered', 'managed']));
+  expect(new Set(standard.parts.map((p) => p.path))).toEqual(new Set(PATHS));
 });

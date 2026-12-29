@@ -48,7 +48,7 @@ export function Switcher() {
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        <small>Connector Studio</small>
+        <small>Copilot Connector Studio</small>
         <b>
           <span className="clip">{now?.name ?? EVERYTHING}</span>
           {busy ? <span className="spin" /> : <ChevronDown16Regular />}

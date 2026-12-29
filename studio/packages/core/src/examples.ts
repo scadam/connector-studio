@@ -96,7 +96,7 @@ export function exampleAt(url: string): Example['id'] | '' {
   return EXAMPLES.find((e) => e.url && new URL(e.url).hostname === hostname)?.id ?? '';
 }
 
-export function exampleName({ name }: Pick<Example, 'name'>, way: DemoWay, apim = false): string {
-  const aside = apim ? 'via API Management' : way.path === 'direct' ? '' : asideOf(way.path, way.inside ?? false);
+export function exampleName({ name }: Pick<Example, 'name'>, way: DemoWay): string {
+  const aside = way.path === 'direct' ? '' : asideOf(way);
   return aside ? `${name} (${aside})` : name;
 }

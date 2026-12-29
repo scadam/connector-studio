@@ -1,7 +1,15 @@
 import { type Demo, demoName, demoSlug, type DemoSummary, type DemoWay } from './demos.ts';
 import { type Example, exampleName } from './examples.ts';
 import { toTool } from './fingerprint.ts';
-import { type AzureGateway, ConnectionInput, isManaged, isOwnGateway, type OtherGateway, type Tool } from './model.ts';
+import {
+  type AzureGateway,
+  ConnectionInput,
+  isManaged,
+  isOwnGateway,
+  isSimple,
+  type OtherGateway,
+  type Tool,
+} from './model.ts';
 
 /*
  * Fills in connections to the demo systems and to the three examples, so that nobody has to.
@@ -24,6 +32,12 @@ export const summarize = (d: Demo): DemoSummary => {
   };
 };
 
+/** Everything that a gateway can do for a new connection. */
+export const protectionOn = (gateway: { kind: string; tier?: string } | null) =>
+  gateway?.kind === 'api-management'
+    ? { purview: 'off' as const, callsPerMinute: isSimple(gateway) ? 0 : 60 }
+    : { purview: 'both' as const, callsPerMinute: 60 };
+
 export interface DemoPlace {
   /** Where the demo runs, without its own part: `https://ca-demo-systems.example.com`. */
   host: string;
@@ -36,7 +50,7 @@ export interface DemoPlace {
 /** Everything about a connection to a demo, ready to approve. The records are made up, so every tool starts on. */
 export function connectDemo(d: Demo, way: DemoWay, place: DemoPlace, noDestructive = false): ConnectionInput {
   const tools = d.tools.map((t) => toTool(t));
-  const { path, inside = false } = way;
+  const { path, inside = path === 'extended' } = way;
   const gateway = place.gateway;
   return ConnectionInput.parse({
     displayName: demoName(d, way),
@@ -58,6 +72,7 @@ export function connectDemo(d: Demo, way: DemoWay, place: DemoPlace, noDestructi
       evidence: ['Microsoft Entra ID is its sign-in service, so people use their work account.'],
     },
     tools: tools.map((t) => ({ ...t, enabled: !(noDestructive && t.access === 'destructive') })),
+    protection: protectionOn(gateway),
     business: {
       purpose: `Shows what people could ask of ${d.product} in Copilot. Every record is made up.`,
       dataClass: 'general',
@@ -66,7 +81,14 @@ export function connectDemo(d: Demo, way: DemoWay, place: DemoPlace, noDestructi
 }
 
 /** What sets a connection to an example apart from others to the same one. */
-function variantOf({ path, inside = false }: DemoWay, apim: boolean): { about: string; purpose: string; tail: string } {
+function variantOf({ path, inside, apim }: DemoWay): { about: string; purpose: string; tail: string } {
+  if (path === 'extended') {
+    return {
+      about: "The same private system, reached from Cowork's environment. Nothing faces the internet.",
+      purpose: 'Shows how Cowork reaches a system when nothing may face the internet.',
+      tail: 'complete',
+    };
+  }
   if (path === 'managed') {
     return {
       about: 'The same system, reached through a connection that Microsoft runs in Agent 365.',
@@ -76,8 +98,8 @@ function variantOf({ path, inside = false }: DemoWay, apim: boolean): { about: s
   }
   if (apim) {
     return {
-      about: 'The same system, published by an API Management instance instead of an AI Gateway.',
-      purpose: 'Shows that an existing API Management instance works too.',
+      about: "The same system, through an API Management instance that Agent 365 doesn't know.",
+      purpose: 'Shows what a gateway does by itself, without Agent 365.',
       tail: 'apim',
     };
   }
@@ -106,11 +128,10 @@ export function connectExample(
 ): ConnectionInput {
   const { path } = way;
   const { gateway } = place;
-  const apim = gateway?.kind === 'api-management';
-  const { about, purpose, tail } = variantOf(way, apim);
-  const inside = isOwnGateway(path) && way.inside === true;
+  const { about, purpose, tail } = variantOf(way);
+  const inside = path === 'extended' || (isOwnGateway(path) && way.inside === true);
   return ConnectionInput.parse({
-    displayName: exampleName(e, way, apim),
+    displayName: exampleName(e, way),
     description: about || e.about,
     path,
     system: {
@@ -140,11 +161,14 @@ export function connectExample(
       const fits = !isOwnGateway(path) || t.view === 'none';
       return { ...t, enabled: e.also.includes(t.name) || (t.access === 'read' && fits) };
     }),
-    protection: isOwnGateway(path) ? { purview: apim ? 'off' : 'both', callsPerMinute: 60 } : {},
+    protection: protectionOn(gateway),
     business: {
       purpose: purpose || e.purpose,
-      // Purview can't read what passes Microsoft's gateway, so that is no place for confidential data.
-      dataClass: isManaged(path) && e.dataClass === 'confidential' ? 'general' : e.dataClass,
+      // Purview can't read what passes Microsoft's gateway or API Management, so confidential data has no place there.
+      dataClass:
+        (isManaged(path) || gateway?.kind === 'api-management') && e.dataClass === 'confidential'
+          ? 'general'
+          : e.dataClass,
     },
   });
 }

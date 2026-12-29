@@ -26,10 +26,12 @@ describe('inspection points', () => {
     expect(at({ gateway, protection: protection('both') })).toEqual(['in', 'system', 'out']);
     expect(at({ path: 'direct' })).toEqual(['in', 'out']);
     expect(at({ path: 'managed' })).toEqual([]);
+    expect(at({ path: 'extended' })).toEqual(['entry', 'system']);
     // What somebody else's gateway does with a call stays there.
     expect(at({ gateway: apigee })).toEqual(['in', 'out']);
     const known = { ...connection().system, url: EXPENSES };
     expect(at({ path: 'managed', system: known })).toEqual(['in', 'out']);
+    expect(at({ path: 'extended', system: known })).toEqual(['in', 'out']);
   });
 });
 
@@ -41,10 +43,11 @@ describe('the route in plain words', () => {
   };
 
   it('says who the system sees, and where the call goes', () => {
-    const inside = { ...connection().system, reachable: 'private' as const };
-    expect(story({ displayName: 'SAP (demo, private)', system: inside })).toContainEqual({
-      does: 'Your gateway asks SAP',
-      means: 'Inside your own network, where nobody else gets in. The system sees Adele Vance.',
+    const [start, onward] = story({ path: 'extended', displayName: 'SAP (demo, private, via Microsoft)' });
+    expect(start!.does).toBe('The call starts inside your network');
+    expect(onward).toEqual({
+      does: 'It goes straight to SAP',
+      means: 'It never touches the internet. The system sees Adele Vance.',
     });
     const direct = story({ path: 'direct', signIn: { ...connection().signIn, kind: 'none' } });
     expect(direct[0]!.means).toContain("isn't told who asks");
@@ -122,19 +125,31 @@ describe('headers', () => {
   });
 });
 
-it("draws Microsoft's gateway and Defender once an administrator approved the system there", () => {
-  const known = describeFlow(connection({ path: 'managed', system: { ...input().system, url: EXPENSES } }));
-  expect(known.nodes.map((n) => n.id)).toEqual(['person', 'copilot', 'agent365', 'purview', 'system']);
-  const made = describeFlow(connection({ path: 'managed' }));
-  expect(made.nodes.map((n) => n.id)).toEqual(['person', 'copilot', 'agent365', 'system']);
-});
+describe("Microsoft's gateway inside a private network", () => {
+  const system = (more: object) =>
+    input({
+      tools: [readTool],
+      business: { ...input().business, dataClass: 'general' },
+      system: { ...input().system, ...more },
+    } as Parameters<typeof input>[0]);
+  const fit = (c: ReturnType<typeof input>, rules = {}) =>
+    recommendPaths(c, Rules.parse(rules)).find((a) => a.path === 'extended')!.fit;
 
-it('sends a private system only through a gateway of its owner', () => {
-  const inside = input({
-    tools: [readTool],
-    business: { ...input().business, dataClass: 'general' },
-    system: { ...input().system, reachable: 'private' },
-  } as Parameters<typeof input>[0]);
-  const usable = recommendPaths(inside, Rules.parse({})).filter((a) => a.fit !== 'no');
-  expect(usable.map((a) => a.path)).toEqual(['gateway', 'registered']);
+  it('is offered for private MCP servers only, and never ahead of a gateway of yours that can check each call', () => {
+    const [first] = recommendPaths(system({ reachable: 'private' }), Rules.parse({}));
+    expect(first?.path).toBe('gateway');
+    expect(fit(system({ reachable: 'private' }))).toBe('good');
+    expect(fit(system({ reachable: 'internet' }))).toBe('no');
+    expect(fit(system({ reachable: 'private', kind: 'openapi' }))).toBe('no');
+    expect(fit(system({ reachable: 'private' }), { releasedOnly: true })).toBe('no');
+  });
+
+  it("draws Cowork's environment inside the customer's network", () => {
+    const { nodes } = describeFlow(connection({ path: 'extended' }));
+    expect(nodes.filter((n) => n.zone === 'network').map((n) => n.id)).toEqual(['environment', 'system']);
+    expect(nodes.some((n) => n.id === 'gateway' || n.id === 'purview')).toBe(false);
+    // Once an administrator approved the system there, Microsoft's gateway and Defender are part of the picture.
+    const known = describeFlow(connection({ path: 'extended', system: { ...input().system, url: EXPENSES } }));
+    expect(known.nodes.map((n) => n.id)).toEqual(['person', 'copilot', 'agent365', 'purview', 'environment', 'system']);
+  });
 });

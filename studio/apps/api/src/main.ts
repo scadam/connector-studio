@@ -17,7 +17,7 @@ const app = await buildApp({ config, store, auth, cloud, logger: !sample });
 await app.listen({ port: config.port, host: config.host });
 if (sample) startSampleRunner(app);
 console.log(
-  `Connector Studio ${config.version} is running on port ${config.port}${sample ? ' with sample data' : ''}.`,
+  `Copilot Connector Studio ${config.version} is running on port ${config.port}${sample ? ' with sample data' : ''}.`,
 );
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

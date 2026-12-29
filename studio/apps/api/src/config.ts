@@ -15,8 +15,11 @@ const Env = z.object({
   EXCHANGE_CLIENT_ID: z.string().default(''),
   GATEWAY_IDENTITY_CLIENT_ID: z.string().default(''),
   COPILOT_CLIENT_ID: z.string().default(''),
-  APIM_AUDIENCE: z.string().default(''),
   DEFAULT_GATEWAY_ID: z.string().default(''),
+  /** The enterprise policy that joins this tenant's network to Cowork's environment, and that environment. */
+  EXTENSION_POLICY_ID: z.string().default(''),
+  COWORK_ENVIRONMENT_ID: z.string().default(''),
+  COWORK_REGION: z.string().default(''),
   /** Where the demo systems run: on the internet, and on the private network. And the permission they ask for. */
   DEMO_SYSTEMS_URL: z.string().default(''),
   DEMO_SYSTEMS_PRIVATE_URL: z.string().default(''),
@@ -43,8 +46,10 @@ export interface Config {
   exchangeClientId: string;
   gatewayIdentityClientId: string;
   copilotClientId: string;
-  apimAudience: string;
   defaultGatewayId: string;
+  extensionPolicyId: string;
+  coworkEnvironmentId: string;
+  coworkRegion: string;
   demoUrl: string;
   demoPrivateUrl: string;
   demoScope: string;
@@ -54,12 +59,18 @@ export interface Config {
   webRoot: string;
 }
 
+/** The permission to call tools on API Management. Copilot and the Studio ask for it at the app of the gateway. */
 export const APIM_SCOPE_NAME = 'Tools.Call';
+export const apimScope = ({ exchangeClientId }: Pick<Config, 'exchangeClientId'>) =>
+  exchangeClientId ? `api://${exchangeClientId}/${APIM_SCOPE_NAME}` : '';
 
 /** Where the made-up tenant has what a real one gets from setup. */
 const SAMPLE = {
   defaultGatewayId:
     '/subscriptions/30000000-0000-4000-8000-000000000001/resourceGroups/rg-connector-studio/providers/Microsoft.ApiManagement/aigateways/aigw-contoso',
+  exchangeClientId: '30000000-0000-4000-8000-00000000000b',
+  coworkEnvironmentId: 'sample',
+  coworkRegion: 'westus',
   demoUrl: 'https://demo.contoso.com',
   demoPrivateUrl: 'https://demo.internal.contoso.com',
   demoScope: 'api://contoso-demo/Tools.Access',
@@ -93,8 +104,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     exchangeClientId: e.EXCHANGE_CLIENT_ID,
     gatewayIdentityClientId: e.GATEWAY_IDENTITY_CLIENT_ID,
     copilotClientId: e.COPILOT_CLIENT_ID,
-    apimAudience: e.APIM_AUDIENCE,
     defaultGatewayId: e.DEFAULT_GATEWAY_ID,
+    extensionPolicyId: e.EXTENSION_POLICY_ID,
+    coworkEnvironmentId: e.COWORK_ENVIRONMENT_ID,
+    coworkRegion: e.COWORK_REGION,
     demoUrl: e.DEMO_SYSTEMS_URL.replace(/\/+$/, ''),
     demoPrivateUrl: e.DEMO_SYSTEMS_PRIVATE_URL.replace(/\/+$/, ''),
     demoScope: e.DEMO_SYSTEMS_SCOPE,

@@ -4,6 +4,7 @@ import { toast } from '../components/toast.tsx';
 import { api } from './api.ts';
 import { tokenForSystem } from './auth.ts';
 import { messageOf, reload } from './query.ts';
+import { hold } from './version.ts';
 
 /** The Studio's own API, as the builder needs it. */
 export const client: Client = {
@@ -49,6 +50,7 @@ export function startBuilding(order: Order): void {
   if (building?.state === 'running') return;
   const now: Building = { order, tasks: [], workspace: null, state: 'running', error: '' };
   set(now);
+  const release = hold();
   let finished = 0;
   buildWorkspace(client, order, (tasks, workspace) => {
     Object.assign(now, { tasks, workspace });
@@ -67,7 +69,10 @@ export function startBuilding(order: Order): void {
       set({ ...now, state: 'failed', error: messageOf(error) });
       if (!watched) toast('stop', `${order.name}: ${messageOf(error)}`);
     })
-    .finally(() => reload('overview', 'connections', 'plugins'));
+    .finally(() => {
+      release();
+      reload('overview', 'connections', 'plugins');
+    });
 }
 
 export const forgetBuilding = (): void => {

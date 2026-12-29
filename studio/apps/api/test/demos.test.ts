@@ -51,8 +51,8 @@ const call = async (
   const response = await app.inject({ method, url: `/api${url}`, headers, ...(body ? { payload: body } : {}) });
   return { status: response.statusCode, body: response.body ? JSON.parse(response.body) : null };
 };
-const connect = (path: string, id = 'workday', inside = false) =>
-  call('POST', `/demos/${id}/connect`, { path, inside });
+const connect = (path: string, id = 'workday', inside = false, apim = false) =>
+  call('POST', `/demos/${id}/connect`, { path, inside, apim });
 
 beforeEach(async () => {
   cloud = { ...sampleCloud(), publish: vi.fn(async () => 'https://gw.example/x/mcp'), settled: async () => 'seen' };
@@ -79,9 +79,10 @@ describe('demo systems', () => {
     expect((await call('POST', `/connections/${made.id}/approve`)).body.approval.self).toBe(true);
   });
 
-  it('reach the private copy through a gateway', async () => {
-    const near = await connect('registered', 'workday', true);
+  it('reach the private copy from inside the network, whichever gateway leads there', async () => {
+    const [near, inside] = [await connect('registered', 'workday', true), await connect('extended')];
     expect(near.body.system.url).toBe('https://demo.internal.contoso.com/workday/mcp');
+    expect(inside.body.system.url).toBe(near.body.system.url);
     expect(near.body.gateway).toMatchObject({ server: 'workday-demo-vnet', namespace: 'demo' });
   });
 
@@ -94,11 +95,25 @@ describe('demo systems', () => {
     expect((await connect('gateway', 'nothing')).status).toBe(404);
   });
 
+  it('take the second path through API Management, which Agent 365 does not know', async () => {
+    const made = (await connect('gateway', 'workday', false, true)).body;
+    expect(made).toMatchObject({
+      path: 'gateway',
+      displayName: 'Workday (demo, via API Management)',
+      slug: 'workday-demo-apim',
+      gateway: { name: 'apim-contoso', tier: 'Consumption', server: 'workday-demo-apim' },
+    });
+    expect((await connect('gateway', 'workday', false, true)).body.message).toContain('exists already');
+    // The same system can be on the third path at the same time.
+    expect((await connect('registered')).body.path).toBe('registered');
+    expect((await connect('gateway', 'monday', true, true)).body.message).toContain("can't reach a private network");
+  });
+
   it('say what is missing when setup did not make them', async () => {
     app = await start({ demoPrivateUrl: '' });
     expect((await connect('registered', 'workday', true)).body.message).toContain('private copies');
-    app = await start({ demoUrl: '' });
-    expect((await connect('managed')).body.message).toContain('not set up');
+    app = await start({ coworkEnvironmentId: '' });
+    expect((await connect('extended')).body.message).toContain("isn't joined");
   });
 
   it('are known by their address, whatever a browser claims', async () => {

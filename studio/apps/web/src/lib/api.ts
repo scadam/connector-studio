@@ -25,6 +25,7 @@ import type {
 import { isReady, isRegistered, systemScope } from '@studio/core';
 import { getToken, signInAgain, tokenForSystem } from './auth.ts';
 import { chosen } from './chosen.ts';
+import { answeredBy } from './version.ts';
 
 export type Etag<T> = T & { etag?: string };
 export type Right = 'view' | 'build' | 'approve' | 'admin';
@@ -40,6 +41,8 @@ export interface Settings {
   exchangeClientId: string;
   copilotClientId: string;
   defaultGatewayId: string;
+  /** Whether this tenant's network reaches into Cowork's own environment. */
+  extended: boolean;
   /** Whether WIQD may create connections that go through Microsoft's gateway. */
   managed: boolean;
   /** Where demo systems run, if anywhere, and the permission that reading their records takes. */
@@ -62,13 +65,21 @@ export interface Helper {
   seenAt: string;
 }
 
+/** This person's own PC: its name, and the file there that opens the Start-Studio window. */
+export interface Pc {
+  machine: string;
+  start: string;
+}
+
 export interface Overview {
   connections: Etag<Connection>[];
   plugins: Etag<Plugin>[];
   workspaces: Etag<Workspace>[];
   jobs: Job[];
   recent: AuditEntry[];
+  /** The PC that last asked for WIQD's work, whoever it belongs to. */
   helper: Helper | null;
+  pc: Pc | null;
 }
 
 export interface Gateway {
@@ -242,6 +253,7 @@ async function request<T>(
   } catch {
     throw new ApiError(0, {});
   }
+  answeredBy(response.headers.get('x-studio-version'));
   if (response.status === 204) return undefined as T;
   const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok) {
@@ -282,8 +294,8 @@ export const api = {
 
   demos: () => get<DemoSummary[]>('/demos'),
   demo: (id: string) => get<Demo>(`/demos/${q(id)}`),
-  connectDemo: (id: string, { path, inside = false }: DemoWay) =>
-    post<Etag<Connection>>(`/demos/${q(id)}/connect`, { path, inside }),
+  connectDemo: (id: string, { path, inside = false, apim = false }: DemoWay) =>
+    post<Etag<Connection>>(`/demos/${q(id)}/connect`, { path, inside, apim }),
   demoData: (id: string, token: string) =>
     request<DemoData>('GET', `/demos/${q(id)}/data`, undefined, { 'x-system-token': token }),
   askDemo: (id: string, question: number, token: string) =>
@@ -302,8 +314,8 @@ export const api = {
   settle: (id: string, decision: 'accept' | 'refuse', tools: string[]) =>
     post<Etag<Connection>>(`/connections/${id}/${decision}`, { tools }),
   /** Reads the tools again. Some systems first want to know who asks, or need a key. */
-  scan: (id: string, { token = '', visit }: { token?: string; visit?: Visit } = {}) =>
-    post<Etag<Connection>>(`/connections/${id}/scan`, { visit }, token ? { 'x-system-token': token } : {}),
+  scan: (id: string, { token = '', secret = '', visit }: { token?: string; secret?: string; visit?: Visit } = {}) =>
+    post<Etag<Connection>>(`/connections/${id}/scan`, { secret, visit }, token ? { 'x-system-token': token } : {}),
   approve: (id: string, comment = '') => post<Etag<Connection>>(`/connections/${id}/approve`, { comment }),
   sendBack: (id: string, comment: string) => post<Etag<Connection>>(`/connections/${id}/return`, { comment }),
   publish: (id: string, secret = '') => post<Etag<Connection>>(`/connections/${id}/publish`, { secret }),
@@ -340,6 +352,8 @@ export const api = {
   route: (trace: string, request = '') => get<CallRoute>(`/calls/${q(trace)}?request=${q(request)}`),
   facts: (id: string) => get<RouteFacts>(`/connections/${id}/facts`),
   /** Calls that no gateway sees, as the system itself reported them. */
+  arrivals: (id: string) => get<ToolCall[]>(`/connections/${id}/arrivals`),
+  testNetwork: (id: string) => post<Job>(`/connections/${id}/network-test`),
   labels: () => get<{ id: string; name: string; color: string }[]>('/labels'),
   startAudit: (hours: number, person: string) => post<{ id: string }>('/audit', { hours, person }),
   readAudit: (id: string, next: string) => get<AuditPage>(`/audit/${id}?next=${q(next)}`),

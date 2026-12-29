@@ -8,11 +8,12 @@ import {
   isOwnGateway,
   isPublished,
   isRegistered,
+  isSimple,
   type Plugin,
   type PluginInput,
   type Rules,
 } from './model.ts';
-import { GATEWAY_FACTS, gatewayKind, PATH_FACTS } from './facts.ts';
+import { PATH_FACTS, registrationOf } from './facts.ts';
 import { endsSoon } from './plugin.ts';
 import { recommendPaths } from './recommend.ts';
 import { ACCESS_LABEL, audienceOf } from './summary.ts';
@@ -121,8 +122,8 @@ export function checkConnection(
     add('stop', 'path', `“${PATH_FACTS[c.path].title}” can't be used here`, advice.reasons[0] ?? '', 'path');
   } else if (own && !c.gateway) {
     add('stop', 'gateway', 'No gateway chosen', 'Choose which gateway the calls pass through.', 'path');
-  } else if (c.path === 'registered' && !GATEWAY_FACTS[gatewayKind(c.gateway)].registers) {
-    add('stop', 'gateway', "This gateway can't be registered", GATEWAY_FACTS[gatewayKind(c.gateway)].how, 'path');
+  } else if (c.path === 'registered' && !registrationOf(c.gateway).registers) {
+    add('stop', 'gateway', "This gateway can't be registered", registrationOf(c.gateway).how, 'path');
   } else {
     add('ok', 'path', `Path: ${PATH_FACTS[c.path].title}`, PATH_FACTS[c.path].line, 'path');
   }
@@ -318,7 +319,15 @@ export function checkConnection(
   if (rules.requireLabel && !c.protection.label) {
     add('stop', 'label', 'No sensitivity label', 'Your organization asks for a label on every connection.', 'tools');
   }
-  if (published && c.protection.callsPerMinute === 0) {
+  if (published && c.gateway && isSimple(c.gateway)) {
+    add(
+      'warn',
+      'limit',
+      'No limit for each person',
+      "The Consumption tier of API Management can't count that. Its other tiers and an AI Gateway can.",
+      'path',
+    );
+  } else if (published && c.protection.callsPerMinute === 0) {
     add(
       'warn',
       'limit',

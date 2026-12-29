@@ -1,9 +1,11 @@
+import type { DemoWay } from './demos.ts';
 import type { GatewayTarget, PathId, Product } from './model.ts';
+import { isClassic } from './paths.ts';
 
 /** Date these facts were last checked against Microsoft's own pages. Shown next to every one of them. */
-export const FACTS_CHECKED = '2026-12-28';
+export const FACTS_CHECKED = '2026-12-29';
 
-export type Status = 'released' | 'preview' | 'not-available' | 'not-documented';
+export type Status = 'released' | 'preview' | 'private-preview' | 'not-available' | 'not-documented';
 
 export interface Source {
   label: string;
@@ -70,7 +72,7 @@ export const SOURCES = {
   apigee: {
     label: 'Apigee: manage access to MCP tools',
     url: 'https://docs.cloud.google.com/apigee/docs/api-platform/apigee-mcp/manage-mcp-tool-access',
-    updated: '2026-12-10',
+    updated: '2026-12-19',
   },
   toolsPage: {
     label: 'The Tools page of the Microsoft 365 admin center',
@@ -107,6 +109,16 @@ export const SOURCES = {
     url: 'https://learn.microsoft.com/en-us/azure/api-management/agent-365',
     updated: '2026-10-28',
   },
+  apimTiers: {
+    label: 'What each tier of API Management can do',
+    url: 'https://learn.microsoft.com/en-us/azure/api-management/api-management-features',
+    updated: '2026-06-25',
+  },
+  apimLimit: {
+    label: 'Limit calls by key in API Management',
+    url: 'https://learn.microsoft.com/en-us/azure/api-management/rate-limit-by-key-policy',
+    updated: '2026-06-26',
+  },
   aiGateway: {
     label: 'What is AI Gateway?',
     url: 'https://learn.microsoft.com/en-us/azure/ai-gateway/overview',
@@ -121,6 +133,16 @@ export const SOURCES = {
     label: 'Connect AI Gateway to a virtual network',
     url: 'https://ai.gateway.azure.com/docs/networking/vnet',
     updated: '2026-12-25',
+  },
+  coworkNetwork: {
+    label: 'Virtual Network support for Power Platform',
+    url: 'https://learn.microsoft.com/en-us/power-platform/admin/vnet-support-overview',
+    updated: '2026-11-18',
+  },
+  subnetDelegation: {
+    label: 'What is subnet delegation?',
+    url: 'https://learn.microsoft.com/en-us/azure/virtual-network/subnet-delegation-overview',
+    updated: '2025-07-29',
   },
   toolThreat: {
     label: 'Protect tool calls with Defender and Purview in AI Gateway',
@@ -277,6 +299,12 @@ export const gatewayKind = (gateway: GatewayTarget | null): GatewayKind =>
 export const gatewayName = (gateway: GatewayTarget | null): string =>
   gateway?.kind === 'other' ? PRODUCT_LABEL[gateway.product] : GATEWAY_FACTS[gatewayKind(gateway)].name;
 
+/** Whether Agent 365 can take in a connection's gateway, and how that is done or why not. */
+export const registrationOf = (gateway: GatewayTarget | null): Pick<GatewayFacts, 'registers' | 'how'> =>
+  gateway?.kind === 'api-management' && isClassic(gateway)
+    ? { registers: false, how: `Agent 365 takes in only the v2 tiers of API Management. Yours is ${gateway.tier}.` }
+    : GATEWAY_FACTS[gatewayKind(gateway)];
+
 export interface PathFacts {
   /** Says who stands between Copilot and the system. */
   title: string;
@@ -330,7 +358,7 @@ const GATEWAY_EXTRAS: PathFacts['extras'] = [
 ];
 
 const COPILOT_UNLISTED =
-  "Microsoft's list of programs that may use a registered system has Copilot Studio, Visual Studio Code, Claude Code and GitHub Copilot CLI, but not Copilot itself. It worked in Cowork all the same, on November 21, 2026.";
+  "Microsoft's list of programs that may use a registered system has Copilot Studio, Visual Studio Code, Claude Code and GitHub Copilot CLI, but not Copilot itself. It worked in Cowork all the same, on October 20 and November 21, 2026.";
 
 export const PATH_FACTS: Record<PathId, PathFacts> = {
   direct: {
@@ -352,12 +380,12 @@ export const PATH_FACTS: Record<PathId, PathFacts> = {
     brief: "Azure, AWS, Apigee or any other. Agent 365 doesn't know it.",
     line: "Every call stops at a gateway that you run. Agent 365 doesn't know it, so only you see and decide what passes.",
     bestFor: 'Companies that already run a gateway, on Azure or elsewhere.',
-    takes: 'A gateway that speaks MCP, such as Azure AI Gateway, AWS AgentCore Gateway, Apigee or Kong.',
+    takes: 'A gateway that lets MCP through, such as Azure API Management, AWS AgentCore Gateway, Apigee or Kong.',
     cost: "Your gateway's own price",
     status: 'released',
     warning: '',
     extras: GATEWAY_EXTRAS,
-    sources: [SOURCES.aiGateway, SOURCES.apigee, SOURCES.toolThreat, SOURCES.defenderRules],
+    sources: [SOURCES.aiGateway, SOURCES.apimTiers, SOURCES.apigee, SOURCES.toolThreat, SOURCES.defenderRules],
   },
   registered: {
     title: 'Your API gateway, registered',
@@ -403,13 +431,49 @@ export const PATH_FACTS: Record<PathId, PathFacts> = {
     ],
     sources: [SOURCES.byo, SOURCES.virtualServers, SOURCES.wiqdConnector, SOURCES.defenderRules, SOURCES.toolsPage],
   },
+  extended: {
+    title: "Microsoft's gateway, private",
+    short: 'Private',
+    brief: 'The same gateway, inside your network. Nothing faces the internet.',
+    made: 'The same gateway, inside your network. WIQD connects it, and nobody is asked.',
+    line: "Microsoft's gateway gets an address in your own network, through a subnet that you lend to Microsoft. Nothing of yours faces the internet.",
+    bestFor: 'Internal systems that may not have a public front door at all, not even a gateway.',
+    takes: 'Two subnets that you lend to Microsoft, and an administrator who joins its environment to them.',
+    cost: 'Only your network',
+    status: 'private-preview',
+    warning:
+      "Joining Microsoft's environment to your network is a private preview. It needs a module from Microsoft that isn't public.",
+    extras: [
+      { label: 'Copilot as a program that may use it', status: 'not-documented', note: COPILOT_UNLISTED },
+      {
+        label: 'The first call after a quiet time',
+        status: 'not-documented',
+        note: 'Microsoft starts its containers in your network when they are needed. Until they run, for up to two minutes, calls can fail. Measured on December 27, 2026.',
+      },
+      {
+        label: 'Systems that were registered earlier',
+        status: 'not-documented',
+        note: 'Join the environment first, then register the system. One that was registered before never reached the network. Measured on October 20, 2026.',
+      },
+      {
+        label: "Microsoft's other connections",
+        status: 'not-documented',
+        note: 'They run in the same environment. Expect them to leave through your network too, and give its subnets a way out to the internet.',
+      },
+      NO_VIEWS,
+    ],
+    sources: [SOURCES.coworkNetwork, SOURCES.subnetDelegation, SOURCES.byo, SOURCES.defenderRules],
+  },
 };
 
 /** What a connection's name says in brackets, when two of them lead to the same system. */
-export const asideOf = (path: PathId, inside: boolean, other = false): string => {
+export const asideOf = ({ path, inside, other, apim }: DemoWay): string => {
   if (path === 'direct') return 'direct';
   if (path === 'managed') return 'via Microsoft';
-  return [inside ? 'private' : '', other ? 'other gateway' : ''].filter(Boolean).join(', ');
+  if (path === 'extended') return 'private, via Microsoft';
+  return [inside ? 'private' : '', other ? 'other gateway' : apim ? 'via API Management' : '']
+    .filter(Boolean)
+    .join(', ');
 };
 
 /** A part of Copilot. A plugin that is published once works in all of them. */
@@ -567,6 +631,7 @@ export const PURVIEW_CAPABILITIES: PurviewCapability[] = [
 export const STATUS_LABEL: Record<Status, string> = {
   released: 'Released',
   preview: 'Preview',
+  'private-preview': 'Private preview',
   'not-available': 'Not available',
   'not-documented': 'Not documented',
 };

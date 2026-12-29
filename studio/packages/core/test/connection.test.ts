@@ -19,6 +19,7 @@ import {
   securityHash,
   shorten,
   toolServerUrl,
+  unfitFor,
   upgrade,
   watchOf,
 } from '../src/index.ts';
@@ -74,7 +75,7 @@ describe('a REST API behind a gateway', () => {
     compileToolServer(c, { mode: 'live', spec: '{}' }).properties.endpoints[0]?.authentication as object | undefined;
 
   it('always hears who is calling, because some APIs turn away everybody who does not say', () => {
-    expect(sent(rest([]))).toEqual({ headers: [{ name: 'User-Agent', value: 'Connector-Studio/1.0' }] });
+    expect(sent(rest([]))).toEqual({ headers: [{ name: 'User-Agent', value: 'Copilot-Connector-Studio/1.0' }] });
     const own = [{ name: 'user-agent', value: 'Contoso admin@contoso.com' }];
     expect(sent(rest(own))).toEqual({ headers: own });
     expect(sent(connection({ signIn: { ...input().signIn, kind: 'none' } }))).toBeUndefined();
@@ -93,11 +94,20 @@ describe('API Management', () => {
     tenantId: 'tenant',
     audience: 'aud',
     scope: 'Tools.Call',
+    identityClientId: 'identity',
+    holders: ['group-1'],
   };
+  const instance = (tier: string) => ({
+    ...azure,
+    kind: 'api-management' as const,
+    tier,
+    hostname: 'apim.azure-api.net',
+    server: 'prices',
+  });
   const open = (kind: 'openapi' | 'mcp', more: Parameters<typeof connection>[0] = {}) =>
     connection({
       signIn: { ...input().signIn, kind: 'none' },
-      gateway: { ...azure, kind: 'api-management', hostname: 'apim.azure-api.net', server: 'prices' },
+      gateway: instance('StandardV2'),
       system: { ...input().system, kind, url: 'https://prices.example.com/mcp' },
       ...more,
     });
@@ -120,7 +130,7 @@ describe('API Management', () => {
   it("checks the person's token at both hops, and the system never gets it", () => {
     const [, inner, , outer] = compileApim(open('openapi'), { ...service, spec: '{}' });
     expect(policyOf(inner?.body)).toMatch(/validate-azure-ad-token[\s\S]*name="Authorization" exists-action="delete"/);
-    expect(policyOf(inner?.body)).toMatch(/name="User-Agent"[^>]*><value>Connector-Studio/);
+    expect(policyOf(inner?.body)).toMatch(/name="User-Agent"[^>]*><value>Copilot-Connector-Studio/);
     expect(policyOf(outer?.body)).toContain('validate-azure-ad-token');
     // The inner API needs the token as well, so the outer one has to leave it in place.
     expect(policyOf(outer?.body)).not.toContain('name="Authorization"');
@@ -142,8 +152,59 @@ describe('API Management', () => {
     expect(policyOf(policy?.body)).not.toContain('<evil/>');
   });
 
-  it("won't quietly drop a system's sign-in", () => {
-    expect(() => compileApim(connection(), service)).toThrow(/without a sign-in/);
+  it('counts calls for each connection, because the same key would share its count with all others', () => {
+    const [, , policy] = compileApim(open('mcp'), service);
+    expect(policyOf(policy?.body)).toContain('counter-key="@("prices/" + ((Jwt)');
+  });
+
+  it('lets only the chosen people in, and takes tools that nobody approved off the list too', () => {
+    const [, , policy] = compileApim(open('mcp'), service);
+    const [inbound, outbound] = policyOf(policy?.body).split('<outbound>');
+    expect(inbound).toMatch(/"groups"\)[\s\S]*new string\[\] \{ "group-1" \}[\s\S]*code="403"/);
+    expect(outbound).toMatch(/"tools\/list"[\s\S]*new string\[\] \{ "find_records", "update_record" \}/);
+  });
+
+  it('signs in to a system as the person, without a stored secret, and says who called it', () => {
+    const [, , policy] = compileApim(open('mcp', { signIn: input().signIn }), service);
+    const rules = policyOf(policy?.body);
+    expect(rules).toContain(
+      '<authentication-managed-identity resource="api://AzureADTokenExchange" client-id="identity"',
+    );
+    expect(rules).toMatch(/requested_token_use=on_behalf_of&client_id=aud&.*scope=api%3A%2F%2Fapp%2FTools\.Access/);
+    expect(rules).not.toContain('client_secret');
+    expect(rules).toContain('<value>apim.azure-api.net/prices</value>');
+    expect(rules).not.toContain('name="Authorization" exists-action="delete"');
+  });
+
+  it('is a plain way through on the Consumption tier, and never open without its rules', () => {
+    const c = open('mcp', { gateway: instance('Consumption') });
+    const resources = compileApim(c, service);
+    expect(resources.map((r) => r.path)).toEqual([
+      '/apis/prices',
+      '/apis/prices/policies/policy',
+      '/apis/prices/operations/post',
+      '/apis/prices/operations/get',
+      '/apis/prices/operations/delete',
+    ]);
+    expect(resources[0]?.body.properties).toMatchObject({ serviceUrl: 'https://prices.example.com/mcp' });
+    expect(resources[0]?.body.properties).not.toHaveProperty('type');
+    // That tier refuses a policy with a limit for each person.
+    expect(policyOf(resources[1]?.body)).not.toContain('rate-limit');
+    expect(toolServerUrl(c)).toBe('https://apim.azure-api.net/prices');
+  });
+
+  it("refuses what an instance can't do, before anything is made", () => {
+    const keyed = { ...input().signIn, kind: 'api-key' as const };
+    expect(() => compileApim(open('mcp', { signIn: keyed }), service)).toThrow(/without a sign-in/);
+    const simple = instance('Consumption');
+    expect(() => compileApim(open('openapi', { gateway: simple }), { ...service, spec: '{}' })).toThrow(/REST API/);
+    const inside = { system: { ...input().system, reachable: 'private' as const }, signIn: input().signIn };
+    expect(unfitFor(simple, inside)).toMatch(/private network/);
+    expect(unfitFor(instance('Premium'), inside)).toBe('');
+  });
+
+  it("won't take a host name that API Management would run as a program", () => {
+    expect(() => open('mcp', { gateway: { ...instance('Premium'), hostname: '@(1)' } })).toThrow(/host name/);
   });
 });
 
@@ -199,6 +260,7 @@ describe('recommendPaths', () => {
   it.each([
     ['direct', 'internet'],
     ['managed', 'internet'],
+    ['extended', 'private'],
   ] as const)('keeps tools that change data off the %s path, where nothing can stop one', (path, reachable) => {
     const business = { ...input().business, dataClass: 'general' as const };
     const fit = (tools: (typeof readTool)[], gatewayForChanges = true) =>
@@ -248,13 +310,31 @@ describe('recommendPaths', () => {
     expect(other).toMatchObject({ fit: 'no', reasons: [expect.stringContaining('Azure AI Gateway')] });
   });
 
-  it("offers only Microsoft's gateway for a system that Agent 365 knows, also when it changes data", () => {
+  it('uses API Management in an older tier for the second path, because Agent 365 takes in none of those', () => {
+    const older = { ...azure, kind: 'api-management' as const, tier: 'Consumption' };
+    const general = { ...input().business, dataClass: 'general' as const };
+    const second = (o: Parameters<typeof input>[0], spare: typeof older | null) =>
+      recommendPaths(input({ business: general, gateway: null, ...o }), rules, true, spare).find(
+        (a) => a.path === 'gateway',
+      )!;
+    expect(second({}, older)).toMatchObject({
+      reasons: [expect.stringContaining('tier'), expect.anything(), expect.anything()],
+    });
+    expect(second({}, null).reasons[0]).toContain('another vendor');
+    // What was chosen counts, and it can't have what that tier doesn't do.
+    expect(second({ gateway: older }, null).fit).not.toBe('no');
+    expect(second({ gateway: older, system: { ...system, kind: 'openapi' } }, null)).toMatchObject({ fit: 'no' });
+    const registered = recommendPaths(input({ business: general, gateway: older }), rules, true);
+    expect(registered[0]?.path).toBe('registered');
+  });
+
+  it('offers only its own two paths for a system that Agent 365 knows, also when it changes data', () => {
     const known = { system: { ...system, url: EXPENSES, reachable: 'unknown' as const } };
     const usable = (dataClass: 'general' | 'confidential') =>
       recommendPaths(input({ ...known, business: { ...input().business, dataClass } }), rules)
         .filter((a) => a.fit !== 'no')
         .map((a) => a.path);
-    expect(usable('general')).toEqual(['managed']);
+    expect(usable('general')).toEqual(['managed', 'extended']);
     expect(usable('confidential')).toEqual([]);
   });
 });
@@ -309,6 +389,29 @@ describe('checkConnection', () => {
     const open = { path: 'registered' as const, business: { ...input().business, dataClass: 'general' as const } };
     expect(stops({ ...open, gateway: apigee })).toEqual(['gateway']);
     expect(stops({ ...open, gateway: { kind: 'other', product: 'litellm' } })).toEqual([]);
+    const apim = (tier: string) => ({ ...azure, kind: 'api-management' as const, tier });
+    expect([stops({ ...open, gateway: apim('BasicV2') }), stops({ ...open, gateway: apim('Premium') })]).toEqual([
+      [],
+      ['gateway'],
+    ]);
+  });
+
+  it("says that the Consumption tier can't limit what each person asks", () => {
+    const business = { ...input().business, dataClass: 'general' as const };
+    const limit = (tier: string, callsPerMinute: number) =>
+      checkConnection(
+        input({
+          business,
+          gateway: { ...azure, kind: 'api-management', tier },
+          protection: { ...input().protection, purview: 'off', callsPerMinute },
+        }),
+        rules,
+      ).find((c) => c.id === 'limit')?.title;
+    expect([limit('Consumption', 0), limit('Premium', 0), limit('Premium', 60)]).toEqual([
+      'No limit for each person',
+      'No limit on requests',
+      undefined,
+    ]);
   });
 
   it('stops an unfinished connection and says which parts are missing', () => {
@@ -345,10 +448,10 @@ describe('checkConnection', () => {
 
   it('says that tools stay reachable where no gateway hides them', () => {
     const tools = [readTool, { ...writeTool, enabled: false }];
-    const open = (path: 'gateway' | 'managed') =>
+    const open = (path: 'gateway' | 'extended') =>
       checkConnection(input({ path, tools }), rules).find((c) => c.id === 'open-tools');
     expect(open('gateway')).toBeUndefined();
-    expect(open('managed')).toMatchObject({
+    expect(open('extended')).toMatchObject({
       level: 'warn',
       title: 'Copilot can reach 1 unapproved tool',
       detail: 'No gateway hides tools on this path. 1 can change data.',
@@ -456,7 +559,7 @@ describe('watchOf', () => {
     expect(watch({ gateway: apigee })).toEqual(['partly', 'partly']);
     expect(watch({ path: 'managed', system: { ...system, url: EXPENSES } })).toEqual(['yes', 'partly']);
     // Purview still learns which tools Copilot used.
-    for (const path of ['direct', 'managed'] as const) expect(watch({ path })).toEqual(['partly', 'no']);
+    for (const path of ['direct', 'managed', 'extended'] as const) expect(watch({ path })).toEqual(['partly', 'no']);
   });
 
   it('names the parts that are still a preview', () => {
@@ -504,6 +607,16 @@ describe('controlsOf', () => {
     expect(has({ gateway: { ...azure, kind: 'api-management' } }, 'threats')).toBe('no');
   });
 
+  it("doesn't promise what the Consumption tier of API Management lacks", () => {
+    const answer = (tier: string, id: ControlId) =>
+      controlsOf(input({ gateway: { ...azure, kind: 'api-management', tier } }))[id];
+    expect([answer('Consumption', 'limit').has, answer('Consumption', 'calls').text]).toEqual([
+      'no',
+      'If you add a log',
+    ]);
+    expect([answer('BasicV2', 'limit').has, answer('BasicV2', 'calls').text]).toEqual(['yes', "Gateway's log"]);
+  });
+
   it('tells a system that an administrator approved from one that WIQD connected', () => {
     const answers = (url: string) =>
       (['approval', 'calls', 'tool', 'threats'] as const).map((id) =>
@@ -517,7 +630,7 @@ describe('controlsOf', () => {
 describe('controlsOn', () => {
   /** The paths and gateways on which the answer is a full yes. */
   const full = (id: ControlId) => [
-    ...(['direct', 'managed'] as const).filter((p) => controlsOn(p)[id].has === 'yes'),
+    ...(['direct', 'managed', 'extended'] as const).filter((p) => controlsOn(p)[id].has === 'yes'),
     ...(['gateway', 'registered'] as const).flatMap((p) =>
       (['ai-gateway', 'api-management', 'other'] as const)
         .filter((kind) => controlsOn(p, kind)[id].has === 'yes')
@@ -526,15 +639,15 @@ describe('controlsOn', () => {
   ];
 
   it.each([
-    ['calls', ['managed', 'gateway ai-gateway', 'registered ai-gateway']],
-    ['threats', ['managed', 'gateway ai-gateway', 'registered ai-gateway']],
+    ['calls', ['managed', 'extended', 'gateway ai-gateway', 'registered ai-gateway']],
+    ['threats', ['managed', 'extended', 'gateway ai-gateway', 'registered ai-gateway']],
     ['content', ['gateway ai-gateway', 'registered ai-gateway']],
-    ['tool', ['managed', 'registered ai-gateway']],
-    ['approval', ['managed']],
+    ['tool', ['managed', 'extended', 'registered ai-gateway']],
+    ['approval', ['managed', 'extended']],
   ] as const)('promises "%s" only where Microsoft documents it', (id, where) => expect(full(id)).toEqual(where));
 
   it('names a source for everything that Microsoft has to keep', () => {
-    for (const path of ['direct', 'managed'] as const) {
+    for (const path of ['direct', 'managed', 'extended'] as const) {
       const claims = Object.entries(controlsOn(path)).filter(([id, c]) => c.has === 'yes' && id !== 'person');
       expect(claims.filter(([, c]) => !c.source).map(([id]) => id)).toEqual([]);
     }

@@ -1,4 +1,5 @@
 import {
+  CloudCube24Regular,
   Dismiss16Filled,
   DocumentSearch24Regular,
   Flash24Regular,
@@ -6,6 +7,7 @@ import {
   GlobeProhibited20Regular,
   LockClosed20Filled,
   Open16Regular,
+  PlugConnected24Regular,
   Router24Regular,
   Server24Regular,
   ShieldCheckmark24Regular,
@@ -20,6 +22,7 @@ import {
   isOwnGateway,
   isPublished,
   isRegistered,
+  isSimple,
   nameParts,
   NOT_CERTAIN,
   onlyCowork,
@@ -29,6 +32,7 @@ import {
 } from '@studio/core';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
+import { region } from '../lib/format.ts';
 import { Pill, Tile } from './ui.tsx';
 
 /**
@@ -81,7 +85,7 @@ export function RouteMap(props: MapProps) {
   const { who } = identityOf(c);
   const { purview } = c.protection;
 
-  const wire = (id: PointId, way: 'right' | 'left' | 'down', text = '') => {
+  const wire = (id: PointId, way: 'right' | 'left' | 'down' | 'right short', text = '') => {
     const n = points.indexOf(id) + 1;
     // Nobody keeps a record there, so the line has no stop. A check that is switched off has no line either.
     if (!n) {
@@ -131,6 +135,21 @@ export function RouteMap(props: MapProps) {
     </Place>
   );
 
+  if (c.path === 'extended' && !known) {
+    return (
+      <JoinedMap
+        c={c}
+        facts={facts}
+        app={copilot || !app ? 'Copilot Cowork' : app}
+        does={person ? `Calls as ${person}` : 'Calls as the person who asks'}
+        entry={entry}
+        moving={moving}
+        wire={wire}
+        system={systemPlace}
+      />
+    );
+  }
+
   return (
     <div
       className={`route-map ${made ? 'managed-route' : through ? '' : 'straight'} ${closed ? 'closed' : ''} ${moving ? 'moving' : ''}`}
@@ -177,7 +196,9 @@ export function RouteMap(props: MapProps) {
               {known
                 ? 'Checks who asks, and what is blocked'
                 : azure
-                  ? 'Checks the sign-in, the tool and the limit'
+                  ? c.gateway && isSimple(c.gateway)
+                    ? 'Checks the sign-in, the person and the tool'
+                    : 'Checks the sign-in, the tool and the limit'
                   : 'Decides by its own rules'}
             </Place>
           </Zone>
@@ -228,7 +249,17 @@ export function RouteMap(props: MapProps) {
             </Ghost>
           )}
           <div className="hop down" style={{ gridArea: 'down' }}>
-            {wire('system', 'down', !closed ? 'Over the internet' : azure ? 'The only way in' : 'Into your network')}
+            {wire(
+              'system',
+              'down',
+              !closed
+                ? 'Over the internet'
+                : azure
+                  ? 'The only way in'
+                  : known
+                    ? 'Subnet delegation'
+                    : 'Into your network',
+            )}
           </div>
           <Everyone c={c} known={facts ? facts.onInternet : undefined} />
         </>
@@ -244,7 +275,9 @@ export function RouteMap(props: MapProps) {
             <div className="wire left" />
           </div>
           <Ghost area="web" icon={<DocumentSearch24Regular />} title="No stops to inspect on this route">
-            Microsoft runs it, and doesn't publish a log of single requests.{' '}
+            {facts?.extension
+              ? `Microsoft runs it in Cowork's environment, which is joined to your network. So calls leave through your subnet ${facts.extension.subnets[0]?.name ?? ''}. `
+              : "Microsoft runs it, and doesn't publish a log of single requests. "}
             <Link to="/paths?on=managed">What this path lets you do</Link>
           </Ghost>
         </>
@@ -265,7 +298,18 @@ export function RouteMap(props: MapProps) {
             </span>
           ) : null}
         </header>
-        {azure ? (
+        {known && closed ? (
+          <div className="subnets">
+            <div className="subnet">
+              <Range subnet={lentIn(facts)} />
+              <Place tone="extended" icon={<PlugConnected24Regular />} name="Delegated subnet">
+                You lend it to Microsoft
+              </Place>
+            </div>
+            <div className="wire right short" />
+            <div className="subnet">{systemPlace}</div>
+          </div>
+        ) : azure ? (
           <div className="subnets">
             <div className="subnet">
               <Range subnet={closed ? facts?.network?.entry : null} />
@@ -286,6 +330,107 @@ export function RouteMap(props: MapProps) {
         ) : (
           systemPlace
         )}
+      </section>
+    </div>
+  );
+}
+
+/** The delegated subnet that calls come from: the one in the region of Microsoft's environment. */
+const lentIn = (facts: RouteFacts | null) => {
+  const { extension } = facts ?? {};
+  return extension?.subnets.find((s) => s.region === extension.region) ?? extension?.subnets[0];
+};
+
+/**
+ * A private path that WIQD made. Microsoft's zone is above and the customer's fence below, and the fence rises into
+ * Microsoft's zone around Cowork's own environment. That is what delegating a subnet does, so that is what it shows.
+ */
+function JoinedMap({
+  c,
+  facts,
+  app,
+  does,
+  entry,
+  moving,
+  wire,
+  system,
+}: {
+  c: Connection;
+  facts: RouteFacts | null;
+  app: string;
+  does: string;
+  entry: string;
+  moving: boolean;
+  wire: (id: PointId, way: 'down' | 'right short', text?: string) => ReactNode;
+  system: ReactNode;
+}) {
+  const { extension } = facts ?? {};
+  const own = lentIn(facts);
+  const standby = extension?.subnets.find((s) => s !== own);
+  return (
+    <div className={`route-map closed joined ${moving ? 'moving' : ''}`}>
+      <div className="backdrop">
+        <p className="zone-label">Microsoft 365</p>
+      </div>
+      <div className="tower" />
+      <section className="zone clear" style={{ gridArea: 'caller' }}>
+        <Place tone="direct" icon={<Sparkle24Regular />} name={app}>
+          {does}
+        </Place>
+      </section>
+      <div className="hop" style={{ gridArea: 'in' }}>
+        <div className="wire right bare">
+          <span className="wire-text">Asks</span>
+        </div>
+        <div className="wire left bare">
+          <span className="wire-text">Answers</span>
+        </div>
+      </div>
+      <section className="zone clear inside" style={{ gridArea: 'gateway' }}>
+        <header className="zone-label safe">
+          <LockClosed20Filled />
+          <b>Inside your network</b>
+        </header>
+        <Place tone="direct" icon={<CloudCube24Regular />} name="Cowork's environment">
+          Managed by Microsoft. It makes the call.
+        </Place>
+      </section>
+      <aside className="joined-why">
+        <h3>Your network reaches in here</h3>
+        <p className="small does">
+          You lent Microsoft a small part of your network, a delegated subnet. Cowork's environment gets an address
+          there, so its calls start inside your fence. No gateway is needed.
+        </p>
+        {extension ? (
+          <p className="small clip" title={extension.policy}>
+            Joined by <span className="mono">{extension.policy}</span>
+          </p>
+        ) : null}
+      </aside>
+      <div className="hop down" style={{ gridArea: 'down' }}>
+        {wire('entry', 'down', 'Subnet delegation')}
+      </div>
+      <Everyone c={c} known={facts ? facts.onInternet : undefined} />
+      <section className="zone network locked" style={{ gridArea: 'net' }}>
+        <header className="zone-label">
+          <LockClosed20Filled />
+          <b>Your private network</b>
+          {own ? <span className="mono clip">{own.network}</span> : null}
+        </header>
+        <div className="subnets">
+          <div className="subnet">
+            <Range subnet={own} />
+            <Place tone="extended" icon={<PlugConnected24Regular />} name="Delegated subnet" address={entry}>
+              {own ? `${region(own.region)}. ` : ''}
+              {standby ? `Standby: ${standby.range} in ${region(standby.region)}` : null}
+            </Place>
+          </div>
+          {wire('system', 'right short')}
+          <div className="subnet">
+            <Range subnet={facts?.system.subnet} />
+            {system}
+          </div>
+        </div>
       </section>
     </div>
   );

@@ -6,17 +6,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Azure } from '../src/azure.ts';
 import { AzureError, explain } from '../src/azure.ts';
 import {
-  apiManagementId,
   ensureGroup,
   findStudios,
+  formerId,
   groupId,
   holdsForeignStudio,
   imageTag,
-  removeApiManagement,
+  removeFormer,
   removeGroup,
   TAG,
 } from '../src/deploy.ts';
-import { ensureApps, finishApps, removeToolsApp } from '../src/entra.ts';
+import { ensureApps, finishApps, removeFormerApp } from '../src/entra.ts';
 import { StudioApi, welcome } from '../src/hosted.ts';
 import { DEFAULT_CHOICE, STUDIO, suffixFor } from '../src/home.ts';
 import { serve } from '../src/server.ts';
@@ -83,7 +83,7 @@ describe('the page on this PC', () => {
 
   it('serves its own files and nothing else', async () => {
     const { call, good } = await start();
-    expect((await call('GET', '/', good)).text).toContain('Connector Studio');
+    expect((await call('GET', '/', good)).text).toContain('Copilot Connector Studio');
     for (const path of ['/../package.json', '/..%2fpackage.json', '/src/main.ts', '/api/constructor']) {
       expect((await call('GET', path, good)).status).toBe(404);
     }
@@ -243,15 +243,38 @@ function fakeGraph() {
 describe('app registrations', () => {
   it('stay the same when setup runs again, and keep permissions an administrator added', async () => {
     const { azure, apps, grants } = fakeGraph();
-    const first = await ensureApps(azure, 'abc123', true, () => undefined);
-    expect(apps.size).toBe(5);
+    const first = await ensureApps(azure, 'abc123', () => undefined);
+    expect(apps.size).toBe(4);
     const before = grants.length;
     const own = grants.find((g) => g.clientId === first.studio.principalId)!;
     own.scope += ' Added.ByHand';
 
-    expect(await ensureApps(azure, 'abc123', true, () => undefined)).toEqual(first);
-    expect([apps.size, grants.length]).toEqual([5, before]);
+    expect(await ensureApps(azure, 'abc123', () => undefined)).toEqual(first);
+    expect([apps.size, grants.length]).toEqual([4, before]);
     expect(own.scope).toContain('Added.ByHand');
+  });
+
+  it('give each program only the permission that it needs on the app of the gateway', async () => {
+    const { azure, apps, grants } = fakeGraph();
+    const { studio, copilot, exchange, system } = await ensureApps(azure, 'abc123', () => undefined);
+    type Trust = { appId: string; delegatedPermissionIds: string[] }[];
+    const api = apps.get('connector-plugin-studio-abc123-exchange')?.api as {
+      oauth2PermissionScopes: { id: string; value: string }[];
+      preAuthorizedApplications: Trust;
+    };
+    expect(api.oauth2PermissionScopes.map((s) => s.value)).toEqual(['FederationApp.Access', 'Tools.Call']);
+    // The AI Gateway may exchange tokens. It gets no say about API Management.
+    expect(api.preAuthorizedApplications.map((a) => a.delegatedPermissionIds)).toEqual([
+      [api.oauth2PermissionScopes[0]!.id],
+    ]);
+    // API Management reads the groups of a person from their token.
+    expect(apps.get('connector-plugin-studio-abc123-exchange')).toMatchObject({
+      groupMembershipClaims: 'SecurityGroup',
+    });
+    const may = (from: string, scope: string) => grants.filter((g) => g.clientId === from && g.scope === scope).length;
+    expect([may(studio.principalId, 'Tools.Call'), may(copilot.principalId, 'Tools.Call')]).toEqual([1, 1]);
+    expect(may(exchange.principalId, 'Tools.Call')).toBe(0);
+    expect(system.appId).not.toBe(exchange.appId);
   });
 
   it('keep the return addresses that connections run by Microsoft added since', async () => {
@@ -280,18 +303,23 @@ describe('app registrations', () => {
     expect(secretless.written[0]?.redirectUris).not.toContain(teams);
   });
 
-  it('no longer ask for API Management once it is gone', async () => {
+  it('lose the one that the first versions made for API Management, and no longer ask for it', async () => {
     const { azure, apps } = fakeGraph();
-    const { tools } = await ensureApps(azure, 'abc123', true, () => undefined);
-    await removeToolsApp(azure, 'abc123');
+    await ensureApps(azure, 'abc123', () => undefined);
+    const named = (key: string) => `connector-plugin-studio-abc123-${key}`;
+    await azure.graph('PATCH', `/v1.0/applications(uniqueName='${named('tools')}')`, { displayName: 'Tools' });
+    const { appId } = apps.get(named('tools')) as unknown as { appId: string };
+    const asks = () => apps.get(named('copilot'))!.requiredResourceAccess as { resourceAppId: string }[];
+    const before = asks().length;
+    asks().push({ resourceAppId: appId });
+    await removeFormerApp(azure, 'abc123');
     expect(apps.size).toBe(4);
-    const asked = [...apps.values()].flatMap((a) => a.requiredResourceAccess as { resourceAppId: string }[]);
-    expect(asked.length).toBeGreaterThan(0);
-    expect(asked.map((r) => r.resourceAppId)).not.toContain(tools!.appId);
+    expect(asks()).toHaveLength(before);
+    expect(asks().map((r) => r.resourceAppId)).not.toContain(appId);
   });
 });
 
-it('deletes API Management for good, and never an instance that belongs to someone else', async () => {
+it('deletes the costly API Management of the first versions for good, and never somebody else’s', async () => {
   vi.useFakeTimers();
   const name = `apim-studio-${suffixFor(choice.subscriptionId, choice.resourceGroup)}`;
   const at = '/subscriptions/s1/providers/Microsoft.ApiManagement/locations/eastus2/deletedservices';
@@ -312,10 +340,10 @@ it('deletes API Management for good, and never an instance that belongs to someo
     },
   } as unknown as Azure;
   try {
-    const done = removeApiManagement(azure, choice, () => undefined);
+    const done = removeFormer(azure, choice, () => undefined);
     await vi.runAllTimersAsync();
     await done;
-    expect(deleted).toEqual([apiManagementId(choice), `${at}/${name}`]);
+    expect(deleted).toEqual([formerId(choice), `${at}/${name}`]);
     expect(kept.map((s) => s.name)).toEqual(['payroll']);
   } finally {
     vi.useRealTimers();

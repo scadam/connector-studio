@@ -20,9 +20,10 @@ import {
   type Shared,
   type Workspace,
 } from '@studio/core';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { AreaIcon } from '../components/area.tsx';
+import { isOpen, StartTip } from '../components/start-tip.tsx';
 import { areaOf } from '../components/switcher.tsx';
 import { toast } from '../components/toast.tsx';
 import { Button, Loading, Menu, Note, Paged, PathTile, Pill, type Tone } from '../components/ui.tsx';
@@ -119,7 +120,7 @@ export function Workspaces() {
             )
           }
         />
-        <SharedRow shared={shared} helper={helper} />
+        <SharedRow shared={shared} pc={helper} />
       </div>
       {asking?.kind === 'build' ? <BuildDialog order={asking.order} onClose={close} /> : null}
       {asking?.kind === 'edit' ? (
@@ -280,9 +281,8 @@ function Ready({ order, area, onAsk }: { order: Order; area: string; onAsk: ((a:
 }
 
 /** What is there once for everybody. Setup makes these, never a workspace. */
-function SharedRow({ shared, helper }: { shared: Shared; helper: Helper | null }) {
-  const helping = helper && Date.now() - Date.parse(helper.seenAt) < 120_000;
-  const things: { on: boolean; label: string; title: string }[] = [
+function SharedRow({ shared, pc }: { shared: Shared; pc: Helper | null }) {
+  const things: { on: boolean; label: ReactNode; title: string }[] = [
     {
       on: shared.gateway !== null,
       label: 'Azure AI Gateway',
@@ -292,7 +292,11 @@ function SharedRow({ shared, helper }: { shared: Shared; helper: Helper | null }
           ? 'Registered in Agent 365.'
           : 'Not registered in Agent 365.',
     },
-    ...(shared.apim ? [{ on: true, label: 'API Management', title: 'The instance that setup created.' }] : []),
+    {
+      on: shared.apim,
+      label: 'API Management',
+      title: shared.apim ? "A second gateway, which Agent 365 doesn't know." : 'Setup can add it.',
+    },
     {
       on: shared.managed,
       label: "Microsoft's gateway",
@@ -309,16 +313,21 @@ function SharedRow({ shared, helper }: { shared: Shared; helper: Helper | null }
       title: shared.network ? 'With a private copy of each demo system.' : 'Setup can add it.',
     },
     {
-      on: Boolean(helping),
-      label: 'WIQD',
-      title: helping ? `Runs on ${helper.machine}.` : 'Open the Start-Studio window on your PC.',
+      on: shared.joined,
+      label: 'Joined to Cowork',
+      title: shared.joined ? "Cowork's environment reaches into your network." : 'Setup can do that.',
+    },
+    {
+      on: isOpen(pc),
+      label: isOpen(pc) ? 'WIQD' : <StartTip>Open the Start-Studio window</StartTip>,
+      title: isOpen(pc) ? `Runs on ${pc?.machine}.` : 'It runs WIQD, on your PC.',
     },
   ];
   return (
     <section className="card shared-row" aria-label="What all workspaces share">
       <b>There once, for all of them:</b>
-      {things.map((t) => (
-        <span key={t.label} className={t.on ? 'on' : 'off'} title={t.title}>
+      {things.map((t, i) => (
+        <span key={i} className={t.on ? 'on' : 'off'} title={t.title}>
           {t.on ? <Checkmark16Filled aria-label="Yes" /> : <Subtract16Regular aria-label="Not yet" />}
           {t.label}
         </span>
