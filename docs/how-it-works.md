@@ -7,37 +7,31 @@ What Copilot Connector Studio sets up, what it may do, and where its limits are.
 ## What runs where
 
 ```mermaid
-flowchart LR
-    SETUP["Start-Studio window on your PC<br/>with WIQD"]
+flowchart TB
     COPILOT["Copilot<br/>Chat, Cowork, Autopilot, Code"]
     subgraph azure["One resource group in your Azure"]
-        STUDIO["The Studio"]
-        APIM["API Management<br/>Agent 365 doesn't know it"]
-        GW["Azure AI Gateway<br/>registered in Agent 365"]
         PRIV["Private systems<br/>without a public address"]
-        LOG["Call log"]
-        DB[("Database")]
+        GW["Azure AI Gateway<br/>registered in Agent 365"]
+        APIM["API Management<br/>Agent 365 doesn't know it"]
     end
     ATG["Agent 365<br/>Tooling Gateway"]
     CHECK["Purview and Defender"]
     SYS["Systems on the internet<br/>demo systems, MCP servers, REST APIs"]
 
-    SETUP -- "deploys plugins" --> COPILOT
-    SETUP -- "creates and updates" --> STUDIO
-    COPILOT -- "path 1" --> SYS
-    COPILOT -- "path 2" --> APIM --> SYS
-    COPILOT -- "path 3" --> GW --> SYS
+    COPILOT -- "path 3" --> GW
+    COPILOT -- "path 2" --> APIM
     COPILOT -- "paths 4 and 5" --> ATG
-    ATG -- "path 4" --> SYS
-    ATG -- "path 5, from inside your network" --> PRIV
-    STUDIO -- "publishes approved tools" --> APIM
-    STUDIO -- "publishes approved tools" --> GW
-    STUDIO --> DB
-    GW -- "each call" --> CHECK
-    ATG -- "each call" --> CHECK
+    COPILOT -- "path 1" --> SYS
     GW --> PRIV
-    GW --> LOG
+    GW --> SYS
+    APIM --> SYS
+    ATG -- "path 5" ---> PRIV
+    ATG -- "path 4" --> SYS
+    GW -. "each call" .-> CHECK
+    ATG -. "each call" .-> CHECK
 ```
+
+The Studio itself is on none of these ways. It publishes approved tools to both gateways, and the Start-Studio window on your PC deploys the plugins.
 
 | Part | Runs as | Holds |
 | --- | --- | --- |
@@ -146,30 +140,25 @@ Use your own gateway, unless not even that may face the internet.
 **The subnet makes the difference.** Power Platform runs Cowork's connections in an environment that Microsoft manages. [Subnet delegation](https://learn.microsoft.com/en-us/azure/virtual-network/subnet-delegation-overview) gives Microsoft one subnet of your network, and a policy joins the environment to it. From then on, Microsoft's containers get an address there, and calls start inside your network.
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph m365["Microsoft 365"]
-        CW["Copilot"]
-        ENV["Cowork's environment"]
+        direction LR
+        CW["Copilot"] --> ENV["Cowork's environment<br/>Microsoft runs it"]
     end
     subgraph yours["Your private network"]
-        subgraph cowork["One network in each region of the pair"]
-            SUB["Delegated subnet<br/>Microsoft.PowerPlatform/enterprisePolicies"]
-        end
-        subgraph studio["The Studio's network"]
-            RULES["Network rules<br/>TCP 443 to this system only"]
-            SYS["Contoso HR and CRM<br/>10.50.1.0/26, no public address"]
-        end
+        SUB["Delegated subnet<br/>one in each region of the pair"]
+        RULES["Network rules<br/>TCP 443 to this system only"]
+        SYS["Contoso HR and CRM<br/>10.50.1.0/26, no public address"]
         DNS["Private DNS zone"]
     end
-    POLICY["Enterprise policy<br/>kind NetworkInjection"]
+    POLICY["Enterprise policy<br/>offers the subnet, and joins the environment to it"]
     NET["Internet"]
 
-    CW --> ENV
     ENV == "the call starts here" ==> SUB
     SUB -- "peering" --> RULES --> SYS
-    DNS -. "knows the name" .-> SUB
-    POLICY -. "offers the subnets" .-> SUB
-    POLICY -. "joins" .-> ENV
+    DNS -. "knows the system's name" .-> SUB
+    POLICY -.-> ENV
+    POLICY -.-> SUB
     NET -. "doesn't know the name" .-x SYS
 ```
 
