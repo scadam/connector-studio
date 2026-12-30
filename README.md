@@ -2,7 +2,7 @@
 
 **Connect Microsoft 365 Copilot to your business systems, and see what that means for observability, security, governance and privacy.**
 
-![The home page: four steps, and a picture of how one plugin connects Copilot to every system on one of five paths](docs/images/home.png)
+![The home page: find a system, open or create a workspace, and see how one plugin connects Copilot to every system on one of five paths](docs/images/home.png)
 
 There are five paths from Copilot to a system, and 12 ways to take them. They differ in what you can see, what you can stop, and who decides. The Studio lets you connect systems on each of them, in your own demo tenant. Then it shows you the difference with real questions, and with what Purview, Defender and the admin center really have about them.
 
@@ -17,7 +17,9 @@ It's for customers and for Microsoft's solution engineers who want to get from *
 
 ## What you do with it
 
-**1. Choose a system.** 171 MCP servers, 74 REST APIs and all 1,647 connectors of Power Platform, each with what it needs and what stops it. Or your own, by its address. Or your gateway, which brings many at once.
+**1. Choose a system.** Type its name on the home page, and you see every way to it. The Studio knows 171 MCP servers, 74 REST APIs and all 1,647 connectors of Power Platform, and says what each one needs and what stops it. You can also connect your own system by its address, or your gateway, which brings many at once.
+
+![ServiceNow, with four ways to connect it: what each one takes, and the workspace that it goes into](docs/images/find.png)
 
 **2. Connect it.** Five short steps: the path, the sign-in, the people, the tools, and an approval. The Studio advises a path, and says what each one gives you.
 
@@ -30,6 +32,8 @@ It's for customers and for Microsoft's solution engineers who want to get from *
 **Compare** puts all your connections next to each other, with what each portal has about them.
 
 ![Compare: for each connection, what the admin center, Purview and Defender have about it, and who the system sees](docs/images/compare.png)
+
+**Workspaces** keep a demo together: its systems, its plugins and what to ask. Seven are ready-made, each with a story to tell, and you can make your own. When you connect a system, you choose which workspace it goes into.
 
 **The Guide** answers what comes before a decision: which way fits best, what it takes, how people sign in, which addresses to let in, where data goes, and what each role in the room asks.
 

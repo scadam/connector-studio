@@ -326,7 +326,7 @@ POST /default/toolservers/contoso-hr-and-crm/mcp   the request: who, which progr
 A workspace is one demo: a name, a story, things to ask, and the connections and plugins that it needs. It's a selection, not a copy. Gateways, networks and demo systems exist once, for all workspaces.
 
 - **Creating one** looks for what is there first. Only what's missing is made, on the path that you choose.
-- **What you make while you are in a workspace** belongs to it.
+- **What you connect goes into the workspace that you choose.** You can add it to others later.
 - **Removing one** can also remove what was made for it. Whatever another workspace or plugin still uses stays.
 - **A workspace never decides who may do what.** It only changes what you see.
 

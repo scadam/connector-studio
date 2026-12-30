@@ -66,18 +66,18 @@ You haven't set up path 5? Take **SAP S/4HANA (demo, private)**. There, your own
 
 | They ask | Show them |
 | --- | --- |
+| "Can we do this with SAP, ServiceNow, Workday?" | Type the name into the search on the home page. It shows every way to that system, and you can connect it right there |
 | "Who approves this?" | **Connections**, **To decide**. A request says what Copilot could do, who gets it, and what watches over it |
 | "Does it work with our own gateway?" | **Systems**, **Gateways**, or the plugins **HubSpot (demo, Kong)** and **Zendesk (demo, LiteLLM)** |
 | "Can we use all the connectors of Power Platform?" | **Systems**, **Connectors**, **The whole answer** |
 | "How do people sign in? Do we have to register an app?" | **Guide**, **Sign-in**. Enter the address of their own MCP server, and the Studio says what it wants |
 | "Which addresses do we have to let in?" | **Guide**, **Network**. The list is current, and so is the rule to paste |
 | "Where does our data go?" | **Guide**, **Privacy** |
-| "Can we do this with SAP, ServiceNow, Workday?" | **Systems** has 171 MCP servers, 74 REST APIs and 1,647 connectors |
 | Something for security, compliance, network or developers | **Guide**, **Questions** has four for each role, with an answer and something to show |
 
 ## For a business audience
 
-Leave out steps 4 and 5, and tell a story instead. On the home page, press **Choose a demo**, and take one:
+Leave out steps 4 and 5, and tell one of these stories instead. All of them are on the home page, under **Workspaces**. The plus sign creates one, and the arrow opens it:
 
 | Story | It connects | The first question |
 | --- | --- | --- |
@@ -88,4 +88,4 @@ Leave out steps 4 and 5, and tell a story instead. On the home page, press **Cho
 | **An office moves** | Asana, ServiceNow, Coupa, Docusign | Is the move on track? |
 | **A small company's day** | Shopify, QuickBooks Online, HubSpot, BambooHR | What needs my attention today? |
 
-A story is ready two or three minutes after you press **Create**. Its page lists the questions in their order. The system opens next to it, and you see a record change right after Copilot changed it.
+A story is ready two or three minutes after you press **Create it**. Its page lists the questions in their order. The system opens next to it, and you see a record change right after Copilot changed it.

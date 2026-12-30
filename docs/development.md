@@ -32,7 +32,7 @@ npm run test:ui    # opens every screen in six sizes. Fails on scrolling, overla
 
 **To run it without a tenant,** for work on the pages, build it, then set `STUDIO_MODE=sample`, `WEB_ROOT=apps/web/dist` and `PORT=8080`, and run `node apps/api/dist/server.mjs`. Everything is made up then, and nothing leaves your PC.
 
-The screen test uses Microsoft Edge. Set `BROWSER_CHANNEL` to `chrome` for Chrome.
+The screen test uses Microsoft Edge. Set `BROWSER_CHANNEL` to `chrome` for Chrome. To test a few screens, or another window, run it with the start of their names and a size, such as `node e2e/run.mjs --only home,workspaces --size 1330x1110`. With `--shots <folder>` it keeps the pictures.
 
 ## The demo systems
 

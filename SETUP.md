@@ -106,6 +106,8 @@ Press **Try them all**. Every plugin gets a question, and after two or three min
 
 That's it. Your Studio is ready for [the demo](DEMO.md).
 
+**To connect a system of your own,** type its name on the home page. You see every way to it, and choose the workspace that it goes into. **New workspace** makes one for you.
+
 **To let colleagues in,** open **Enterprise applications** in the Microsoft Entra admin center, choose **Copilot Connector Studio**, then **Users and groups**. Give them a role: *Viewer*, *Builder*, *Approver* or *Administrator*. A colleague who wants to create plugins and servers of their own runs setup once with their own account.
 
 ## If something doesn't work
