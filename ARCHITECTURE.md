@@ -153,23 +153,13 @@ Use your own gateway, unless not even that may face the internet.
 flowchart TB
     subgraph m365["Microsoft 365"]
         direction LR
-        CW["Copilot"] --> ENV["Cowork's environment<br/>Microsoft runs it"]
+        CW["Copilot"] --> ENV["Cowork's environment, which Microsoft runs"]
     end
     subgraph yours["Your private network"]
-        SUB["Delegated subnet<br/>one in each region of the pair"]
-        RULES["Network rules<br/>TCP 443 to this system only"]
-        SYS["Contoso HR and CRM<br/>10.50.1.0/26, no public address"]
-        DNS["Private DNS zone"]
+        direction LR
+        SUB["Delegated subnet"] -- "port 443 only" --> SYS["Contoso HR and CRM, without a public address"]
     end
-    POLICY["Enterprise policy<br/>offers the subnet, and joins the environment to it"]
-    NET["Internet"]
-
-    ENV == "the call starts here" ==> SUB
-    SUB -- "peering" --> RULES --> SYS
-    DNS -. "knows the system's name" .-> SUB
-    POLICY -.-> ENV
-    POLICY -.-> SUB
-    NET -. "doesn't know the name" .-x SYS
+    m365 == "An enterprise policy joins them, so the call starts in your subnet" ==> yours
 ```
 
 A private connection from Copilot to a system on Azure is in preview. **It takes a module from Microsoft** that joins Cowork's environment, and that isn't published yet. [The `vendor` folder](vendor/README.md) says how to get it and where to put it. Without it, setup leaves this option out, and everything else works.
