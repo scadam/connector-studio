@@ -7,20 +7,16 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AxeBuilder } from '@axe-core/playwright';
 import { chromium } from 'playwright-core';
-import { serve } from '../apps/local/src/server.ts';
+import { serve } from '../apps/setup/src/server.ts';
 import {
   connectorKeys,
-  CONTROLS,
-  controlsOn,
   exampleOf,
-  GATEWAY_FACTS,
-  GATEWAY_KINDS,
-  isOwnGateway,
   leftoversOf,
-  METHODS_ON,
-  PATHS,
+  OPTIONS,
   RECIPES,
+  ROLES,
   securityHash,
+  SIGN_IN_WAYS,
   takeDown,
   WISHES,
 } from '../packages/core/src/index.ts';
@@ -74,16 +70,6 @@ const SIZES = [
 ];
 
 const click = (name) => (page) => page.getByRole('button', { name, exact: false }).first().click();
-/** Opens the first item with this name, on whichever page of its list it is. */
-const turnTo = (name) => async (page) => {
-  const item = page.getByRole('button', { name }).first();
-  await page
-    .getByRole('button', { name: /^(Ran|Stopped|Failed)/ })
-    .first()
-    .waitFor();
-  while (!(await item.count())) await page.getByRole('button', { name: 'Next page' }).click();
-  await item.click();
-};
 /** Goes on from a system that was picked from the list, the way a newcomer would. */
 const goOn =
   (steps, sensitive, then = async () => undefined) =>
@@ -95,7 +81,6 @@ const goOn =
     await page.locator('.steps [aria-current="step"]', { hasText: String(steps + 1) }).waitFor();
     await then(page);
   };
-/** Looks into one numbered stop on the route of a call. */
 /** Goes on with an MCP server from the list, which wants a sign-in before it lists its tools. */
 const onServer =
   (steps, then = async () => undefined) =>
@@ -122,13 +107,6 @@ const buildServer = (steps) => async (page) => {
   for (let i = 0; i < steps; i++) await click('Continue')(page);
 };
 const stopAt = (n) => (page) => page.getByRole('button', { name: `Stop ${n}:` }).click();
-/** Follows the newest call that ended a certain way. */
-const follow = async (page, words) => {
-  const calls = page.getByLabel('Call to follow');
-  const option = calls.locator('option', { hasText: words }).first();
-  await option.waitFor({ state: 'attached' });
-  await calls.selectOption(await option.getAttribute('value'));
-};
 /** Creates a demo from nothing: by somebody who may approve it alone, or who has to ask. */
 const createDemo = (alone, words) => async (page) => {
   if (!alone) {
@@ -167,19 +145,6 @@ const withEveryRight = async (page) => {
     const rules = await (await route.fetch()).json();
     await route.fulfill({ json: { ...rules, separateApprover: false } });
   });
-};
-/** Shows the main connection as if somebody had refused its changed tool. The other window sizes still need it. */
-const afterRefusal = async (page) => {
-  await page.route('**/api/connections', async (route) => {
-    const all = await (await route.fetch()).json();
-    const refuse = (t) => (t.held ? { ...t, held: false, enabled: false, mark: 'refused' } : { ...t, mark: '' });
-    await route.fulfill({
-      json: all.map((c) => (c.id === MAIN ? { ...c, pending: [], tools: c.tools.map(refuse) } : c)),
-    });
-  });
-  await page.reload({ waitUntil: 'networkidle' });
-  await page.getByText('1 tool refused').waitFor();
-  await page.unroute('**/api/connections');
 };
 /** Each ready-made demo as a workspace, and one that uses all the room that the Studio allows. */
 const STORIES = [
@@ -228,26 +193,22 @@ const withStories =
       await route.fulfill({ json: { ...overview, workspaces } });
     });
   };
-/** As if the Start-Studio window were closed, on a PC that the Studio knows or not. */
-const withClosedWindow = (pc) => async (page) => {
-  await page.route('**/api/overview', async (route) => {
-    const overview = await (await route.fetch()).json();
-    await route.fulfill({ json: { ...overview, helper: null, pc } });
-  });
-};
+/** As if nobody had given WIQD a sign-in yet, or as if it had ended. */
+const withoutWiqd =
+  (until = '') =>
+  async (page) => {
+    await page.route('**/api/overview', async (route) => {
+      const overview = await (await route.fetch()).json();
+      const deployment = { ...overview.deployment, ready: false, account: '', by: '', at: '', until };
+      await route.fulfill({ json: { ...overview, deployment } });
+    });
+  };
 /** As if setup hadn't joined the network to Cowork's environment, because this PC has no module from Microsoft. */
 const withoutModule = async (page) => {
   await page.route('**/api/settings', async (route) => {
     const settings = await (await route.fetch()).json();
     await route.fulfill({ json: { ...settings, extended: false } });
   });
-};
-const PC = { machine: 'ADELE-PC', start: 'C:\\Users\\adele\\source\\repos\\connector-studio\\Start-Studio.cmd' };
-/** Opens the tip about that window, and sees that it has found its place. */
-const openTip = (name) => async (page) => {
-  await page.getByRole('button', { name }).first().click();
-  await page.locator('.tip:popover-open').waitFor();
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('.tip:popover-open')).opacity === '1');
 };
 /** Lets every answer come from a newer version, as after an update. */
 const afterUpdate = async (page) => {
@@ -265,13 +226,11 @@ const loadedAgain = (page) => page.waitForFunction(() => !window.before);
 const slowSearch = (page) =>
   page.route('**/api/audit/*', (route) => route.fulfill({ json: { state: 'running', records: [], next: '' } }));
 const endSearch = (page) => page.unroute('**/api/audit/*');
-const searchAudit = async (page) => {
-  await page.locator('.empty').getByRole('button', { name: 'Search the audit log' }).click();
-  await page.getByText('Purview is looking through the last day').waitFor();
-};
-const leaveAudit = async (page) => {
-  await page.getByRole('link', { name: 'Connections', exact: true }).click();
-  await page.getByRole('img', { name: 'Searching the audit log' }).waitFor();
+const SEARCHING = { name: 'Searching Purview' };
+const leaveSearch = async (page) => {
+  await page.getByRole('button', { name: 'Searching Purview' }).first().waitFor();
+  await page.getByRole('link', { name: 'Plugins', exact: true }).click();
+  await page.getByRole('img', SEARCHING).waitFor();
 };
 /** A Studio in which nobody has done anything yet. */
 const withNothing = async (page) => {
@@ -321,44 +280,57 @@ const ownWorkspace = async (page) => {
   }
   await page.getByLabel('Find one').fill('');
 };
-/** The answer with the most to say, on each path, with each kind of gateway, and on each way to Microsoft. */
-const ANSWERS = PATHS.flatMap((path, i) => {
-  const kinds = GATEWAY_KINDS.filter((k) => path === 'gateway' || GATEWAY_FACTS[k].registers);
-  const ways = METHODS_ON[path] ?? [''];
-  return (isOwnGateway(path) ? kinds : ways).map((kind) => {
-    const said = isOwnGateway(path) ? controlsOn(path, kind) : controlsOn(path, undefined, kind || undefined);
-    const words = ({ id }) => said[id].note.length + (said[id].seen ?? '').length;
-    const [{ id }] = CONTROLS.toSorted((a, b) => words(b) - words(a));
-    return {
-      name: `paths-answer-${i + 1}${kind ? `-${kind}` : ''}`,
-      path: `/paths?on=${path}&ask=${id}${kind ? `&${path}=${kind}` : ''}`,
-    };
-  });
-});
-/** Walks through the table with the arrow keys. */
-const walk = async (page) => {
-  await page.locator('.control-head button[aria-pressed]').first().focus();
-  for (const key of ['ArrowDown', 'ArrowDown', 'ArrowRight', 'ArrowRight', 'ArrowDown']) {
-    await page.keyboard.press(key);
-    await page.waitForTimeout(60);
-  }
-  await page.waitForFunction(() =>
-    document.activeElement?.matches('.control-row.on .registered [aria-pressed="true"]'),
-  );
+/** Picks something that waits for a decision, on whichever page of the list it is. */
+const decideAbout = (name) => async (p) => {
+  const item = p.locator('.decide-list').getByRole('button', { name });
+  await p.locator('.decide-list .item').first().waitFor();
+  while (!(await item.count())) await p.locator('.decide-list').getByRole('button', { name: 'Next page' }).click();
+  await item.first().click();
 };
-/** Opens what there is to say about one thing, from the page that lists it. */
+/** Opens what there is to say about one thing, from the topic of the Guide that has it. */
 const openProof = (id) => async (p) => {
-  const { proofOf } = await import('../packages/core/src/index.ts');
-  const { goal, title } = proofOf(id);
-  await p.goto(new URL(`/${goal}`, p.url()).href, { waitUntil: 'networkidle' });
-  await p.locator('.board-proof', { hasText: title }).click();
+  const role = ROLES.find((r) => r.asks.some((a) => a.proof === id));
+  const at = role.asks.findIndex((a) => a.proof === id);
+  await p.goto(new URL(`/guide?topic=questions&role=${role.id}`, p.url()).href, { waitUntil: 'networkidle' });
+  await p.locator('.room-asks').getByRole('button', { name: 'Show it' }).nth(at).click();
   await p.getByText('You can say it like this').waitFor();
 };
+/** The first plugin with these connections and no others, so that the map shows the route to the first of them. */
+const withRoute =
+  (...ids) =>
+  async (page) => {
+    await page.route('**/api/overview', async (route) => {
+      const overview = await (await route.fetch()).json();
+      const [first] = overview.plugins;
+      const connections = overview.connections.map((c) =>
+        ids.includes(c.id) && c.state !== 'live' ? { ...c, state: 'live' } : c,
+      );
+      await route.fulfill({
+        json: { ...overview, connections, plugins: [{ ...first, connections: ids }], workspaces: [] },
+      });
+    });
+  };
+/** One connection for each kind of route. */
+const ROUTES = {
+  gateway: MAIN,
+  private: PRIVATE,
+  direct: '40000000-0000-4000-8000-000000000002',
+  rest: PRICES,
+  managed: '40000000-0000-4000-8000-000000000005',
+  joined: JOINED,
+  other: OTHER,
+  known: KNOWN,
+  second: SECOND,
+  ready: WORKDAYS,
+  visit: VISIT,
+  safety: SAFETY,
+};
+const CASES_ASKED = '/show?with=Employee+desk&q=Which+of+my+cases+are+still+open%3F';
 
 /** Asks the made-up Copilot what is in the box, and waits for what this question shows. */
 const askCopilot = (until) => async (p) => {
   await click('Ask Copilot')(p);
-  await p.locator('.happened').getByText(until).first().waitFor();
+  await p.locator('.stop-panel').getByText(until).first().waitFor();
 };
 
 /** As somebody who never connected their account to a plugin. The made-up Copilot knows everybody otherwise. */
@@ -397,24 +369,6 @@ const withPlugins = async (page) => {
     }));
     await route.fulfill({ json: { ...overview, plugins, workspaces: [] } });
   });
-};
-
-/** As if WIQD had connected every system. Then no single call is recorded, checked or limited. */
-const withWiqd = async (page) => {
-  const change = (list) =>
-    list.map((c) => ({
-      ...c,
-      path: 'managed',
-      gateway: null,
-      system: { ...c.system, url: 'https://hr.contoso.com/mcp', builtFrom: [] },
-    }));
-  await page.route('**/api/overview', async (route) => {
-    const overview = await (await route.fetch()).json();
-    await route.fulfill({ json: { ...overview, connections: change(overview.connections) } });
-  });
-  await page.route('**/api/connections', async (route) =>
-    route.fulfill({ json: change(await (await route.fetch()).json()) }),
-  );
 };
 
 /** As if a system of this plugin were registered in Agent 365, and no administrator had approved it yet. */
@@ -461,12 +415,12 @@ const withWaiting = async (page) => {
 const askThemAll = async (p) => {
   await p.getByLabel('Another question').fill('Which deals does Fourth Coffee have?');
   await click('Add')(p);
-  await p.locator('.try-list').getByRole('button', { name: /^Ask/ }).click();
   await p
-    .getByText(/used this plugin/)
-    .first()
-    .waitFor();
-  await p.waitForFunction(() => !document.querySelector('.try-row .spin'));
+    .locator('.question-list')
+    .getByRole('button', { name: /^Ask (all|it)/ })
+    .click();
+  await p.getByText(/answers came through this plugin/).waitFor();
+  await p.waitForFunction(() => !document.querySelector('.question .spin'));
 };
 
 const SCREENS = [
@@ -523,7 +477,7 @@ const SCREENS = [
       await p.getByRole('tab', { name: /Plugins/ }).click()
     ),
   },
-  ...['connections', 'plugins', 'show', 'observe', 'secure', 'govern', 'paths'].map((page) => ({
+  ...['systems', 'connections', 'plugins', 'show', 'guide'].map((page) => ({
     name: `within-${page}`,
     path: `/${page}?workspace=${WORKSPACE}`,
     act: (p) => p.locator('.switcher-button', { hasText: 'Employee services' }).waitFor(),
@@ -558,40 +512,78 @@ const SCREENS = [
     },
   },
   { name: 'home-over', path: '/', act: (p) => p.getByRole('link', { name: /Microsoft's gateway, private/ }).hover() },
+  { name: 'home-without-wiqd', path: '/', before: withoutWiqd() },
+  // The Guide
+  { name: 'guide', path: '/guide' },
+  { name: 'guide-find-one', path: '/guide?want=private' },
+  { name: 'guide-find-many', path: '/guide?want=api,nothing,record,checked,person,approved' },
+  { name: 'guide-find-all', path: `/guide?want=${WISHES.map((w) => w.id).join(',')}` },
   {
-    name: 'paths',
-    path: '/',
-    act: async (p) => (await p.getByText('What each lets you do').click(), await p.getByText('In short').waitFor()),
-  },
-  { name: 'paths-by-product', path: '/paths?by=product' },
-  { name: 'paths-keys', path: '/paths?view=compare', act: walk },
-  { name: 'choose', path: '/paths' },
-  { name: 'choose-one', path: '/paths?want=private' },
-  { name: 'choose-many', path: '/paths?want=api,nothing,record,checked,person,approved' },
-  { name: 'choose-all', path: `/paths?want=${WISHES.map((w) => w.id).join(',')}` },
-  {
-    name: 'choose-other',
-    path: '/paths?want=nothing,released',
+    name: 'guide-find-other',
+    path: '/guide?want=nothing,released',
     act: async (p) => (
       await p.locator('.wish-row').nth(3).click(),
       await p.getByRole('button', { name: 'We limit the number of calls' }).click()
     ),
   },
-  ...PATHS.flatMap((path, i) =>
-    (METHODS_ON[path] ?? ['']).map((way) => ({
-      name: `paths-about-${i + 1}${way ? `-${way}` : ''}`,
-      path: `/paths?on=${path}${way ? `&${path}=${way}` : ''}`,
-    })),
-  ),
+  ...OPTIONS.flatMap(({ id }) => [
+    { name: `guide-option-${id}`, path: `/guide?topic=options&id=${id}` },
+    { name: `guide-answers-${id}`, path: `/guide?topic=options&id=${id}&view=answers` },
+  ]),
+  { name: 'guide-beside', path: '/guide?topic=options&id=direct&view=beside' },
   {
-    name: 'paths-options',
-    path: '/paths',
+    name: 'guide-beside-other',
+    path: '/guide?topic=options&id=connected-mcp&view=beside',
     act: async (p) => (
-      await p.getByRole('tab', { name: 'Every option' }).click(),
-      await p.locator('.option-live').first().waitFor()
+      await p.getByLabel('The other way').selectOption('private-registered'),
+      await p.locator('.beside-row').nth(4).click()
     ),
   },
-  ...ANSWERS,
+  ...SIGN_IN_WAYS.map((w) => ({
+    name: `guide-signin-${w.id}`,
+    path: '/guide?topic=signin',
+    act: (p) => p.getByRole('radio', { name: w.name }).click(),
+  })),
+  {
+    name: 'guide-signin-asked',
+    path: '/guide?topic=signin',
+    act: async (p) => (
+      await p.getByLabel('Address of a server').fill('hr-crm.contoso.com/mcp'),
+      await p.getByRole('button', { name: 'Ask it' }).click(),
+      await p.getByText('Can an app register itself?').waitFor()
+    ),
+  },
+  // From a system on the list: the Studio asks that server right away.
+  {
+    name: 'guide-signin-listed',
+    path: '/systems?q=calendly',
+    act: async (p) => (
+      await p.getByRole('link', { name: 'What that means' }).click(),
+      await p.getByText('Does that app get a secret?').waitFor()
+    ),
+  },
+  { name: 'guide-network', path: '/guide?topic=network' },
+  {
+    name: 'guide-network-both',
+    path: '/guide?topic=network',
+    act: async (p) => (
+      await p.getByRole('checkbox', { name: 'Cowork' }).click(),
+      await p.getByRole('radio', { name: 'Container Apps' }).click()
+    ),
+  },
+  {
+    name: 'guide-network-tag',
+    path: '/guide?topic=network',
+    act: (p) => p.getByRole('radio', { name: 'Service tag' }).click(),
+  },
+  { name: 'guide-privacy', path: '/guide?topic=privacy' },
+  ...ROLES.map((r) => ({ name: `guide-questions-${r.id}`, path: `/guide?topic=questions&role=${r.id}` })),
+  // Settings
+  { name: 'settings', path: '/settings' },
+  { name: 'settings-renew', path: '/settings', act: click('Give it a new one') },
+  { name: 'settings-missing', path: '/settings', before: withoutWiqd() },
+  { name: 'settings-rules', path: '/settings?view=rules' },
+  { name: 'settings-history', path: '/settings?view=history' },
   {
     name: 'home-guess',
     path: '/',
@@ -621,6 +613,7 @@ const SCREENS = [
   },
   { name: 'import', path: '/', act: click('Import a list') },
   { name: 'systems-mcp', path: '/systems' },
+  { name: 'systems-mcp-later', path: '/systems?q=bigcommerce' },
   { name: 'systems-api', path: '/systems?view=api' },
   { name: 'systems-api-later', path: '/systems?view=api&q=salesforce' },
   { name: 'systems-blanks', path: '/systems?q=snowflake', act: click('Connect it') },
@@ -682,37 +675,13 @@ const SCREENS = [
     path: '/systems/workday?create',
     act: async (p) => (
       await p.getByRole('radio', { name: /Microsoft's gateway, private/ }).click(),
-      await p.getByText('The Start-Studio window on your PC').waitFor()
+      await p.getByText('WIQD creates it').waitFor()
     ),
   },
-  // How to open the Start-Studio window, wherever something needs it.
-  {
-    name: 'tip-demo',
-    path: '/systems/workday?create',
-    before: withClosedWindow(PC),
-    act: async (p) => (
-      await p.getByRole('radio', { name: /Microsoft's gateway For/ }).click(),
-      await openTip(/How to open it/)(p)
-    ),
-  },
-  {
-    name: 'tip-plugin',
-    path: `/plugins/${PLUGIN}?view=deploy`,
-    before: withClosedWindow(null),
-    act: openTip('How to open it'),
-  },
-  {
-    name: 'tip-plan',
-    path: '/workspaces?create=standard',
-    before: withClosedWindow({ machine: 'megans-mac', start: '/Users/megan/connector-studio/start-studio.sh' }),
-    act: openTip('How to open it'),
-  },
-  {
-    name: 'tip-shared',
-    path: '/workspaces',
-    before: withClosedWindow(PC),
-    act: openTip('Open the Start-Studio window'),
-  },
+  // Without its sign-in, WIQD can't deploy anything.
+  { name: 'wiqd-plugin', path: `/plugins/${PLUGIN}?view=deploy`, before: withoutWiqd() },
+  { name: 'wiqd-plan', path: '/workspaces?create=standard', before: withoutWiqd('2026-10-01T00:00:00.000Z') },
+  { name: 'wiqd-shared', path: '/workspaces', before: withoutWiqd() },
   // Another gateway, and an administrator's approval, on the way to the same system.
   {
     name: 'demo-create-second',
@@ -943,159 +912,6 @@ const SCREENS = [
   { name: 'connection-other-tools', path: `/connections/${OTHER}?view=tools` },
   { name: 'connection-known', path: `/connections/${KNOWN}` },
   { name: 'connection-second', path: `/connections/${SECOND}` },
-  {
-    name: 'route-private',
-    path: `/connections/${PRIVATE}?view=route`,
-    act: (p) => p.locator('.told-ms').first().waitFor(),
-  },
-  {
-    name: 'route-private-1',
-    path: `/connections/${PRIVATE}?view=route`,
-    act: async (p) => (await stopAt(1)(p), await p.getByText('To see those, send a call').waitFor()),
-  },
-  {
-    name: 'route-private-2',
-    path: `/connections/${PRIVATE}?view=route`,
-    act: async (p) => (await stopAt(2)(p), await p.getByText('Your gateway asks Microsoft').waitFor()),
-  },
-  {
-    name: 'route-private-3',
-    path: `/connections/${PRIVATE}?view=route`,
-    act: async (p) => (
-      await p.getByRole('button', { name: 'Your gateway asks' }).last().click(),
-      await p.getByText('x-forwarded-for').first().waitFor()
-    ),
-  },
-  {
-    name: 'route-private-5',
-    path: `/connections/${PRIVATE}?view=route`,
-    act: async (p) => (await stopAt(5)(p), await p.getByText('Answer from').waitFor()),
-  },
-  {
-    name: 'route-sent',
-    path: `/connections/${PRIVATE}?view=route`,
-    act: async (p) => (await click('Send a call')(p), await p.locator('.told .spin').first().waitFor()),
-  },
-  {
-    name: 'route-sent-1',
-    path: `/connections/${PRIVATE}?view=route`,
-    act: async (p) => (
-      await click('Send a call')(p),
-      await p.locator('.told .spin').first().waitFor(),
-      await stopAt(1)(p),
-      await p.getByText('exactly as it left').waitFor()
-    ),
-  },
-  {
-    name: 'route-sent-answer',
-    path: `/connections/${PRIVATE}?view=route`,
-    act: async (p) => (
-      await click('Send a call')(p),
-      await p.locator('.told .spin').first().waitFor(),
-      await stopAt(5)(p),
-      await p.getByRole('radio', { name: 'Content' }).click(),
-      await p.waitForFunction(() => !document.querySelector('.wire.waiting'))
-    ),
-  },
-  { name: 'route-gateway', path: `/connections/${MAIN}?view=route`, act: stopAt(3) },
-  {
-    name: 'route-stopped-by-checks',
-    path: `/connections/${MAIN}?view=route`,
-    act: async (p) => (await follow(p, 'Create case'), await p.getByText('Purview and Defender say no').waitFor()),
-  },
-  {
-    name: 'route-stopped-by-gateway',
-    path: `/connections/${PRIVATE}?view=route`,
-    act: async (p) => (
-      await follow(p, 'Export accounts'),
-      await p.getByText('Your gateway says no').waitFor(),
-      await stopAt(1)(p)
-    ),
-  },
-  { name: 'route-direct', path: '/connections/40000000-0000-4000-8000-000000000002?view=route' },
-  {
-    name: 'route-direct-sent',
-    path: '/connections/40000000-0000-4000-8000-000000000002?view=route',
-    act: async (p) => (
-      await click('Send a call')(p),
-      await p.getByText('This Studio asks').waitFor(),
-      await stopAt(1)(p),
-      await p.getByText('exactly as it left').waitFor()
-    ),
-  },
-  { name: 'route-rest', path: '/connections/40000000-0000-4000-8000-000000000003?view=route' },
-  {
-    name: 'route-api-management',
-    path: '/connections/40000000-0000-4000-8000-000000000008?view=route',
-    act: async (p) => (
-      await click('Send a call')(p),
-      await p.getByText('This Studio asks').waitFor(),
-      await stopAt(1)(p),
-      await p.getByText('exactly as it left').waitFor(),
-      await p.getByRole('radio', { name: 'Arrived' }).click()
-    ),
-  },
-  {
-    name: 'route-api-management-rules',
-    path: '/connections/40000000-0000-4000-8000-000000000008?view=route',
-    act: async (p) => (
-      await click('Send a call')(p),
-      await p.getByText('This Studio asks').waitFor(),
-      await stopAt(1)(p),
-      await p.getByText('exactly as it left').waitFor(),
-      await p.getByRole('radio', { name: 'Rules' }).click()
-    ),
-  },
-  // The second path: what the system recorded about Copilot's calls, and the sign-in swap of one sent from here.
-  {
-    name: 'route-second',
-    path: `/connections/${SECOND}?view=route`,
-    act: (p) => p.locator('.told-ms').first().waitFor(),
-  },
-  {
-    name: 'route-second-1',
-    path: `/connections/${SECOND}?view=route`,
-    act: async (p) => (await stopAt(1)(p), await p.getByText('keeps no log by itself').waitFor()),
-  },
-  {
-    name: 'route-second-rules',
-    path: `/connections/${SECOND}?view=route`,
-    act: async (p) => (
-      await click('Send a call')(p),
-      await p.getByText('This Studio asks').waitFor(),
-      await stopAt(1)(p),
-      await p.getByText('exactly as it left').waitFor(),
-      await p.getByRole('radio', { name: 'Rules' }).click(),
-      await p.getByText('send-request').waitFor()
-    ),
-  },
-  { name: 'route-draft', path: '/connections/40000000-0000-4000-8000-000000000004?view=route' },
-  { name: 'route-managed', path: '/connections/40000000-0000-4000-8000-000000000005?view=route' },
-  { name: 'route-other', path: `/connections/${OTHER}?view=route` },
-  { name: 'route-known', path: `/connections/${KNOWN}?view=route` },
-  { name: 'route-ready', path: `/connections/${WORKDAYS}?view=route` },
-  { name: 'route-visit', path: `/connections/${VISIT}?view=route` },
-  { name: 'route-safety', path: `/connections/${SAFETY}?view=route` },
-  {
-    name: 'route-joined',
-    path: `/connections/${JOINED}?view=route`,
-    act: (p) => p.locator('.told-ms').first().waitFor(),
-  },
-  {
-    name: 'route-joined-1',
-    path: `/connections/${JOINED}?view=route`,
-    act: async (p) => (await stopAt(1)(p), await p.getByText('Microsoft.PowerPlatform/enterprisePolicies').waitFor()),
-  },
-  {
-    name: 'route-joined-2',
-    path: `/connections/${JOINED}?view=route`,
-    act: async (p) => (await stopAt(2)(p), await p.getByText('x-forwarded-for').first().waitFor()),
-  },
-  {
-    name: 'route-joined-testing',
-    path: `/connections/${JOINED}?view=route`,
-    act: async (p) => (await click('Test the way in')(p), await p.locator('.wire.waiting').first().waitFor()),
-  },
   { name: 'connection-ready', path: `/connections/${WORKDAYS}` },
   { name: 'connection-visit', path: `/connections/${VISIT}` },
   { name: 'connection-visit-tools', path: `/connections/${VISIT}?view=tools` },
@@ -1145,12 +961,12 @@ const SCREENS = [
     },
   },
   {
-    name: 'connection-test-route',
+    name: 'connection-test-deep',
     path: `/connections/${MAIN}?view=test`,
     act: async (p) => (
       await click('Run')(p),
-      await p.getByRole('link', { name: 'See its route' }).click(),
-      await p.getByText('This Studio asks').waitFor()
+      await p.getByRole('button', { name: 'Details' }).click(),
+      await p.getByText('Recorded by this Studio').first().waitFor()
     ),
   },
   { name: 'connection-history', path: `/connections/${MAIN}?view=history` },
@@ -1159,65 +975,62 @@ const SCREENS = [
   { name: 'plugin-connections', path: `/plugins/${PLUGIN}?view=connections` },
   { name: 'plugin-skills', path: `/plugins/${PLUGIN}?view=skills` },
   { name: 'plugin-deploy', path: `/plugins/${PLUGIN}?view=deploy` },
-  { name: 'plugin-try', path: `/plugins/${PLUGIN}?view=try` },
-  { name: 'plugin-try-asked', path: `/plugins/${PLUGIN}?view=try`, act: askThemAll },
-  { name: 'plugin-try-unconnected', path: `/plugins/${PLUGIN}?view=try`, act: unconnected },
+  { name: 'plugin-questions', path: `/plugins/${PLUGIN}?view=questions` },
+  { name: 'plugin-questions-asked', path: `/plugins/${PLUGIN}?view=questions`, act: askThemAll },
+  { name: 'plugin-questions-unconnected', path: `/plugins/${PLUGIN}?view=questions`, act: unconnected },
   {
-    name: 'plugin-try-connect',
-    path: `/plugins/${PLUGIN}?view=try`,
-    act: async (p) => (await unconnected(p), await p.locator('.try-row .item').first().click()),
-  },
-  {
-    name: 'plugin-try-one',
-    path: `/plugins/${PLUGIN}?view=try`,
-    act: async (p) => {
-      await p.locator('.try-row .item').first().click();
-      await p.locator('.happened').getByText('Copilot sent').waitFor();
-    },
-  },
-  {
-    name: 'plugin-try-choice',
-    path: `/plugins/${PLUGIN}?view=try`,
-    act: async (p) => (await askThemAll(p), await p.getByRole('radio', { name: 'The choice' }).click()),
-  },
-  {
-    name: 'plugin-try-wiqd',
-    path: `/plugins/${PLUGIN}?view=try`,
+    name: 'plugin-questions-wiqd',
+    path: `/plugins/${PLUGIN}?view=questions`,
     act: async (p) => (await askThemAll(p), await click('Use them in WIQD')(p)),
   },
-  { name: 'govern', path: '/govern' },
+  // What waits for a decision
+  { name: 'decide', path: '/connections?view=decide' },
+  { name: 'decide-send-back', path: '/connections?view=decide', act: click('Send back') },
+  { name: 'decide-changed', path: '/connections?view=decide', act: decideAbout(/Changed$/) },
+  { name: 'decide-new', path: '/connections?view=decide', act: decideAbout(/New$/) },
+  { name: 'decide-nothing', path: '/connections?view=decide', before: withNothing },
   // The addresses that these pages had before.
-  { name: 'governance-overview', path: '/governance', act: (p) => p.getByText('The life of a connection').waitFor() },
-  { name: 'observe', path: '/observe' },
-  { name: 'secure', path: '/secure' },
-  { name: 'observe-portals', path: '/observe', act: click('Open a portal of Microsoft') },
-  ...['signins', 'words', 'dlp', 'audit', 'inventory', 'sent', 'data-policy', 'label', 'private'].map((id) => ({
+  {
+    name: 'moved-govern',
+    path: '/govern?view=approvals',
+    act: (p) => p.getByRole('tab', { name: 'To decide' }).waitFor(),
+  },
+  { name: 'moved-observe', path: '/observe?view=audit', act: (p) => p.locator('.compare-table').waitFor() },
+  { name: 'moved-paths', path: '/paths?on=direct', act: (p) => p.getByText('What matters to you?').waitFor() },
+  ...['signins', 'words', 'dlp', 'audit', 'inventory', 'sent', 'usage', 'dashboard', 'private'].map((id) => ({
     name: `proof-${id}`,
-    path: '/show',
+    path: '/guide',
     act: openProof(id),
   })),
+  // Show: a question on its way. First every kind of route before anybody asks, then what happened.
   { name: 'show', path: '/show' },
-  { name: 'show-more-questions', path: '/show', act: click(/^All \d/) },
+  { name: 'show-nothing', path: '/show', before: withNothing },
+  { name: 'show-questions', path: '/show', act: click('Questions') },
+  ...Object.entries(ROUTES).flatMap(([kind, id]) => [
+    { name: `show-route-${kind}`, path: '/show', before: withRoute(id) },
+    { name: `show-route-${kind}-4`, path: '/show', before: withRoute(id), act: stopAt(4) },
+  ]),
+  { name: 'show-route-several', path: '/show', before: withRoute(MAIN, PRICES, JOINED), act: stopAt(3) },
   { name: 'show-unconnected', path: '/show', act: unconnected },
   {
     name: 'show-connect',
-    path: '/show?q=Which+of+my+cases+are+still+open%3F',
-    act: async (p) => (await unconnected(p), await click('Ask Copilot')(p), await p.getByRole('dialog').waitFor()),
+    path: CASES_ASKED,
+    act: async (p) => (await unconnected(p), await click('Connect and ask')(p), await p.getByRole('dialog').waitFor()),
   },
   {
     name: 'show-connect-many',
     path: '/show?with=Contoso+Connection+Lab+(every+path)',
     before: withPlugins,
-    act: async (p) => (await unconnected(p), await click('Connect your account')(p)),
+    act: async (p) => (await unconnected(p), await click('Connect and ask')(p)),
   },
   {
     name: 'show-left-out',
-    path: '/show?q=What+is+the+meaning+of+life%3F',
+    path: '/show?with=Employee+desk&q=What+is+the+meaning+of+life%3F',
     act: async (p) => (await click('Ask Copilot')(p), await p.getByText('out.').first().waitFor()),
   },
   {
     name: 'show-gave-up',
-    path: '/show?q=Which+of+my+cases+are+still+open%3F',
+    path: CASES_ASKED,
     before: (p) =>
       p.route('**/copilot/ask', (route) => {
         const { question } = route.request().postDataJSON();
@@ -1227,98 +1040,140 @@ const SCREENS = [
       }),
     act: async (p) => (await click('Ask Copilot')(p), await p.getByText('That can pass').waitFor()),
   },
-  { name: 'show-stops', path: '/show', act: (p) => p.getByRole('radio', { name: /^The call/ }).click() },
-  { name: 'show-asked', path: '/show?q=Which+of+my+cases+are+still+open%3F', act: askCopilot('Copilot sent') },
-  ...[1, 2, 3, 5, 6].map((n) => ({
+  { name: 'show-asked', path: CASES_ASKED, act: askCopilot('Copilot sent') },
+  ...[1, 2, 4, 5, 6].map((n) => ({
     name: `show-asked-${n}`,
-    path: '/show?q=Which+of+my+cases+are+still+open%3F',
+    path: CASES_ASKED,
+    act: async (p) => (await askCopilot('Copilot sent')(p), await stopAt(n)(p)),
+  })),
+  // What the logs know about the same question, a few seconds later
+  ...[1, 3, 4, 5].map((n) => ({
+    name: `show-details-${n}`,
+    path: CASES_ASKED,
     act: async (p) => (
       await askCopilot('Copilot sent')(p),
-      await p
-        .locator('.way-stop')
-        .nth(n - 1)
-        .click()
+      await stopAt(n)(p),
+      await p.getByRole('radio', { name: 'Details' }).click({ timeout: 30_000 })
     ),
   })),
   {
-    name: 'show-not-here',
-    path: '/show?q=Which+of+my+cases+are+still+open%3F',
-    before: withWiqd,
-    act: askCopilot('Copilot sent'),
-  },
-  {
-    name: 'show-not-here-why',
-    path: '/show?q=Which+of+my+cases+are+still+open%3F',
-    before: withWiqd,
+    name: 'show-found',
+    path: CASES_ASKED,
     act: async (p) => (
       await askCopilot('Copilot sent')(p),
-      await p.locator('.proof-row', { hasText: 'Each single call' }).click(),
-      await p.getByText('Tooling Gateway. We looked').waitFor()
+      await stopAt(1)(p),
+      await click('Is it in Purview yet?')(p),
+      await p.locator('.seen-here .there').first().waitFor()
+    ),
+  },
+  {
+    name: 'show-why-not',
+    path: '/show',
+    before: withRoute(ROUTES.managed),
+    act: async (p) => (
+      await stopAt(4)(p),
+      await p.locator('.seen-here .missing').first().click(),
+      await p.getByText('Not here').first().waitFor()
     ),
   },
   {
     name: 'show-large',
-    path: '/show?q=Which+of+my+cases+are+still+open%3F',
+    path: CASES_ASKED,
     act: async (p) => (await askCopilot('Copilot sent')(p), await click('Show it large')(p)),
   },
   {
     name: 'show-running',
-    path: '/show?q=Which+of+my+cases+are+still+open%3F',
+    path: CASES_ASKED,
     act: async (p) => (
       await p.route('**/api/copilot/ask', () => {}),
       await click('Ask Copilot')(p),
       await p.getByText('Copilot is working on it').waitFor()
     ),
   },
-  { name: 'show-card', path: '/show?ask=card', act: askCopilot('stopped here') },
-  { name: 'show-trick', path: '/show?ask=trick', act: askCopilot('own check stopped it') },
-  { name: 'show-sign-in', path: '/show?q=May+I+spend+240+dollars+on+a+hotel%3F', act: askCopilot('wants to know who') },
-  { name: 'show-confirm', path: '/show?q=Raise+a+case%3A+my+badge+is+dead', act: askCopilot('asks you first') },
+  { name: 'show-card', path: '/show?with=Employee+desk&ask=card', act: askCopilot('A rule in Purview stopped it') },
+  { name: 'show-trick', path: '/show?with=Employee+desk&ask=trick', act: askCopilot('own check stopped it') },
+  {
+    name: 'show-sign-in',
+    path: '/show?with=Travel+desk&q=May+I+spend+240+dollars+on+a+hotel%3F',
+    act: askCopilot('wants to know who'),
+  },
+  {
+    name: 'show-confirm',
+    path: '/show?with=Employee+desk&q=Raise+a+case%3A+my+badge+is+dead',
+    act: askCopilot('asks you first'),
+  },
   {
     name: 'show-allowed',
-    path: '/show?q=Raise+a+case%3A+my+badge+is+dead',
+    path: '/show?with=Employee+desk&q=Raise+a+case%3A+my+badge+is+dead',
     act: async (p) => (
       await askCopilot('asks you first')(p),
       await click('Allow it')(p),
       await p.getByText('allowed by you').first().waitFor()
     ),
   },
+  // Compare: what each portal has about each connection
   {
-    name: 'show-other-plugin',
-    path: '/show?with=&q=Which+deals+does+Fourth+Coffee+have%3F',
-    act: async (p) => (await askCopilot('Copilot sent')(p), await p.locator('.way-stop').nth(2).click()),
+    name: 'compare',
+    path: '/show?tab=compare',
+    act: (p) =>
+      p
+        .getByText(/^\d+ (question|call)s?$/)
+        .first()
+        .waitFor(),
   },
-  {
-    name: 'show-record',
-    path: '/show?q=How+many+vacation+days+do+I+have%3F',
-    act: async (p) => (
-      await askCopilot('Copilot sent')(p),
-      await p.locator('.way-stop').nth(1).click(),
-      await click('Search Purview')(p),
-      await p.getByText('Purview has it').waitFor()
-    ),
-  },
-  ...['leadership', 'admin', 'security', 'compliance', 'network', 'developer'].map((role) => ({
-    name: `show-role-${role}`,
-    path: `/show?view=people&role=${role}`,
+  { name: 'compare-many', path: '/show?tab=compare', before: withPlugins },
+  ...['Admin center', 'Defender', 'Access'].map((portal) => ({
+    name: `compare-${portal.split(' ')[0].toLowerCase()}`,
+    path: '/show?tab=compare',
+    act: (p) => p.getByRole('radio', { name: portal }).click(),
   })),
-  { name: 'show-ready', path: '/show?view=ready' },
   {
-    name: 'show-ready-tried',
-    path: '/show?view=ready',
+    name: 'compare-record',
+    path: '/show?tab=compare',
+    act: async (p) => (await p.locator('.record-line').first().click(), await p.getByText('As in Purview').waitFor()),
+  },
+  // A search goes on while somebody does something else, or loads the page again.
+  { name: 'search-running', path: '/show?tab=compare', before: slowSearch },
+  { name: 'search-away', path: '/show?tab=compare', before: slowSearch, act: leaveSearch },
+  {
+    name: 'search-news',
+    path: '/show?tab=compare',
+    before: slowSearch,
+    act: async (p) => (await leaveSearch(p), await endSearch(p), await p.getByText('for you').waitFor()),
+  },
+  {
+    name: 'search-reloaded',
+    path: '/show?tab=compare',
+    before: slowSearch,
+    act: async (p) => {
+      await leaveSearch(p);
+      await p.goto(new URL('/plugins', p.url()).href, { waitUntil: 'networkidle' });
+      await p.getByRole('img', SEARCHING).waitFor();
+      await endSearch(p);
+      await p.getByRole('img', { name: 'Purview has answered' }).waitFor();
+      await p.getByRole('link', { name: 'Show' }).click();
+      await p.locator('.record-line').first().waitFor();
+      if (await p.getByRole('img', { name: 'Purview has answered' }).count()) throw new Error('It is still news.');
+    },
+  },
+  // Get ready
+  { name: 'ready', path: '/show?tab=ready' },
+  {
+    name: 'ready-tried',
+    path: '/show?tab=ready',
     before: onlyFirstPlugin,
     act: async (p) => (await click('Try them all')(p), await p.getByText('Everything works').waitFor()),
   },
-  { name: 'show-ready-many', path: '/show?view=ready', before: withPlugins, act: unconnected },
+  { name: 'ready-many', path: '/show?tab=ready', before: withPlugins, act: unconnected },
   {
-    name: 'show-ready-tour',
-    path: '/show?view=ready',
+    name: 'ready-tour',
+    path: '/show?tab=ready',
     before: withPlugins,
     act: async (p) => (await unconnected(p), await click('Connect them all')(p)),
   },
   {
-    name: 'show-ready-tour-next',
-    path: '/show?view=ready',
+    name: 'ready-tour-next',
+    path: '/show?tab=ready',
     before: withPlugins,
     act: async (p) => {
       // Microsoft's own page opens in a new tab. Here, an empty one is enough.
@@ -1332,8 +1187,13 @@ const SCREENS = [
       await p.bringToFront();
     },
   },
+  {
+    name: 'ready-tenant',
+    path: '/show?tab=ready&of=tenant',
+    act: (p) => p.getByText('things are in place').waitFor(),
+  },
   // A system that an administrator still has to approve, wherever somebody meets it.
-  { name: 'waits-show', path: '/show?with=Employee+desk', before: withWaiting, act: click('Waits for approval') },
+  { name: 'waits-show', path: '/show?with=Employee+desk', before: withWaiting, act: click('Get it approved') },
   {
     name: 'waits-show-looked',
     path: '/show?with=Employee+desk',
@@ -1346,135 +1206,29 @@ const SCREENS = [
           json: { error: 'connect_first', message: 'Connect first.', link: 'https://make.powerapps.com/x' },
         }),
       ),
-      await click('Waits for approval')(p),
+      await click('Get it approved')(p),
       await click('Look now')(p),
       await p.getByText('Now connect to it once').waitFor()
     ),
   },
-  { name: 'waits-ready', path: '/show?view=ready', before: withWaiting },
-  { name: 'waits-tenant', path: '/show?view=ready&of=tenant', before: withWaiting },
+  { name: 'waits-ready', path: '/show?tab=ready', before: withWaiting },
+  { name: 'waits-tenant', path: '/show?tab=ready&of=tenant', before: withWaiting },
   {
     name: 'waits-litellm',
-    path: '/show?view=ready&of=tenant',
+    path: '/show?tab=ready&of=tenant',
     act: async (p) => (
       await p.locator('.ready', { hasText: 'LiteLLM' }).getByRole('button', { name: 'Show how' }).click(),
       await p.getByText('sk-made').waitFor()
     ),
   },
-  { name: 'waits-try', path: `/plugins/${PLUGIN}?view=try`, before: withWaiting },
+  { name: 'waits-questions', path: `/plugins/${PLUGIN}?view=questions`, before: withWaiting },
   { name: 'waits-connection', path: `/connections/${KNOWN}`, before: withWaiting },
   { name: 'waits-test', path: `/connections/${KNOWN}?view=test`, before: withWaiting },
-  {
-    name: 'show-ready-tenant',
-    path: '/show?view=ready&of=tenant',
-    act: (p) => p.getByText('things are in place').waitFor(),
-  },
-  { name: 'governance-approvals', path: '/govern?view=approvals' },
-  { name: 'governance-send-back', path: '/govern?view=approvals', act: click('Send back') },
-  { name: 'governance-refused', path: '/govern?view=connections', act: afterRefusal },
-  { name: 'governance-changes', path: '/govern?view=changes' },
-  { name: 'governance-new-tools', path: '/govern?view=changes', act: click('1 new tool') },
-  { name: 'governance-rules', path: '/govern?view=rules' },
-  { name: 'governance-activity', path: '/govern?view=activity' },
-  {
-    name: 'purview-overview',
-    path: '/purview',
-    act: (p) => p.getByText('stopped:').first().waitFor({ state: 'attached' }),
-  },
-  { name: 'purview-features', path: '/purview?view=features', act: (p) => p.getByText('Checked against').waitFor() },
-  {
-    name: 'purview-checks',
-    path: '/secure?view=checks&try=unapproved',
-    act: async (p) => (await click('Send it')(p), await p.getByText('not approved').first().waitFor()),
-  },
-  {
-    name: 'purview-journey',
-    path: '/secure?view=checks',
-    act: turnTo(/^Ran/),
-  },
-  {
-    name: 'purview-journey-stopped',
-    path: '/secure?view=checks',
-    act: turnTo(/^Stopped/),
-  },
-  {
-    name: 'purview-other-system',
-    path: '/secure?view=checks',
-    act: async (p) => (
-      await p.getByRole('radio', { name: /A made-up password/ }).click(),
-      await p.getByText('so this one goes to').waitFor()
-    ),
-  },
-  { name: 'purview-what-stops', path: '/secure?view=checks', act: click('What stops a call?') },
-  {
-    name: 'purview-audit',
-    path: '/observe?view=audit',
-    act: async (p) => (
-      await click('Search the audit log')(p),
-      await p.getByText('List my expenses on Expenses').waitFor()
-    ),
-  },
-  {
-    name: 'purview-audit-record',
-    path: '/observe?view=audit',
-    act: async (p) => (
-      await click('Search the audit log')(p),
-      await p.getByRole('radio', { name: 'Tool calls' }).click(),
-      await p.getByText(`List my cases on ${LONG_NAME}`).click(),
-      await p.getByText('Everything that Purview kept').waitFor()
-    ),
-  },
-  // A search goes on while somebody does something else, or loads the page again.
-  { name: 'audit-running', path: '/observe?view=audit', before: slowSearch, act: searchAudit },
-  {
-    name: 'audit-away',
-    path: '/observe?view=audit',
-    before: slowSearch,
-    act: async (p) => (await searchAudit(p), await leaveAudit(p)),
-  },
-  {
-    name: 'audit-news',
-    path: '/observe?view=audit',
-    before: slowSearch,
-    act: async (p) => (
-      await searchAudit(p),
-      await leaveAudit(p),
-      await endSearch(p),
-      await p.getByText('for you').waitFor()
-    ),
-  },
-  {
-    name: 'audit-back',
-    path: '/observe?view=audit',
-    before: slowSearch,
-    act: async (p) => (
-      await searchAudit(p),
-      await leaveAudit(p),
-      await endSearch(p),
-      await p.getByRole('button', { name: 'Look at them' }).click(),
-      await p.locator('.audit').first().waitFor()
-    ),
-  },
-  {
-    name: 'audit-reloaded',
-    path: '/observe?view=audit',
-    before: slowSearch,
-    act: async (p) => {
-      await searchAudit(p);
-      await p.goto(new URL('/plugins', p.url()).href, { waitUntil: 'networkidle' });
-      await p.getByRole('img', { name: 'Searching the audit log' }).waitFor();
-      await endSearch(p);
-      await p.getByRole('img', { name: 'The audit log is ready' }).waitFor();
-      await p.getByRole('link', { name: 'Observe' }).click();
-      await p.locator('.audit').first().waitFor();
-      if (await p.getByRole('img', { name: 'The audit log is ready' }).count()) throw new Error('It is still news.');
-    },
-  },
   // The address that this page had before.
   { name: 'gateways', path: '/gateways', act: (p) => p.getByText('can block single tools').waitFor() },
   {
     name: 'gateways-second',
-    path: '/paths?view=gateways',
+    path: '/systems?view=gateways',
     act: async (p) => {
       const second = p.getByRole('button', { name: /apim-contoso/ });
       while (!(await second.count())) await p.getByRole('button', { name: 'Next page' }).first().click();
@@ -1578,7 +1332,8 @@ function inspect() {
   }
   // Neighbours that sit on top of each other.
   for (const parent of document.querySelectorAll('#root *')) {
-    if (parent.closest('svg, .sr, .found, [aria-hidden="true"]')) continue;
+    // Text in columns has parts in several of them, and its box goes around all of them.
+    if (parent.closest('svg, .sr, .found, .flowing-text, [aria-hidden="true"]')) continue;
     const boxes = [...parent.children]
       .filter((el) => /static|relative/.test(getComputedStyle(el).position) && !el.matches('.petal, .sr, .window'))
       .map((el) => ({ el, box: el.getBoundingClientRect() }))

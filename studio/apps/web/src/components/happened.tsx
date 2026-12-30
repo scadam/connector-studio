@@ -10,35 +10,33 @@ import {
   gaveUp,
   heldAt,
   heldBy,
-  numberOf,
-  PATH_FACTS,
+  isInAgent365,
+  isInside,
+  isOwnGateway,
+  isPublished,
   recordedTool,
+  reportsItself,
   type RunCall,
   type RunPause,
   spansOf,
   type StopId,
+  tellStop,
   toolTitle,
+  WHOSE,
 } from '@studio/core';
 import { type ReactNode, useEffect, useState } from 'react';
-import { Link } from 'react-router';
-import { api, type Pass } from '../lib/api.ts';
-import { searchAudit, useAudit } from '../lib/audit.ts';
+import { api, type Pass, type ToolCall } from '../lib/api.ts';
+import { connectionOf, type Followed } from '../lib/follow.ts';
 import { count } from '../lib/format.ts';
 import { messageOf, useQuery } from '../lib/query.ts';
 import { type Asked, goOn } from '../lib/runs.ts';
 import { useStudio } from '../lib/studio.ts';
 import { Flowing, Prose, Words } from './flowing.tsx';
-import { CopyButton } from './proof.tsx';
-import { Button, Dialog, Name, Note, Pager, PathTile, Pill } from './ui.tsx';
-
-/** Which connection a call went to. A plugin names the address that the connection was published with. */
-export const connectionOf = (call: Pick<RunCall, 'url' | 'system'>, all: Connection[]): Connection | undefined =>
-  call.url
-    ? (all.find((c) => c.deployed?.endpoint === call.url) ?? all.find((c) => c.system.url === call.url))
-    : all.find((c) => c.displayName === call.system);
+import type { Said } from './route-map.tsx';
+import { Button, Dialog, Loading, Note, Paged, Pager, Pill } from './ui.tsx';
 
 const seconds = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`);
-const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { timeStyle: 'medium' });
+export const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { timeStyle: 'medium' });
 
 /** Counts the seconds since something started. */
 export function useSeconds(since: number): number {
@@ -50,52 +48,65 @@ export function useSeconds(since: number): number {
   return Math.max(0, Math.round((now - since) / 1000));
 }
 
-/** What a stop says about the last question in a few words, and how it went there. */
-export function gist(stop: StopId, asked: Asked | undefined, all: Connection[]): { text: string; tone: string } | null {
+/** What a stop says about the last question in a few words, and how it went there. Null before anybody asked. */
+export function gist(
+  stop: StopId,
+  asked: Asked | undefined,
+  c: Connection,
+  all: Connection[],
+  log?: ToolCall | null,
+): Said | null {
   if (!asked) return null;
   if (asked.state === 'failed')
-    return stop === 'person' ? { text: 'Asked', tone: 'ok' } : { text: 'No answer', tone: 'off' };
+    return stop === 'question' ? { text: 'Asked', tone: 'ok' } : { text: 'No answer', tone: 'off' };
   const { run } = asked;
   if (!run) return null;
   const held = heldAt(run);
-  const stopped = { text: 'Stopped here', tone: 'stop' };
-  const never = { text: 'Never got here', tone: 'off' };
-  const { calls, pause } = run;
+  const stopped: Said = { text: 'Stopped here', tone: 'stop' };
+  const never: Said = { text: 'Never got here', tone: 'off' };
+  const { pause } = run;
+  const calls = run.calls.filter((x) => connectionOf(x, all)?.id === c.id);
+  const elsewhere = !calls.length && run.calls.length > 0;
   switch (stop) {
-    case 'person':
-      return { text: `Asked at ${clock(run.at)}`, tone: 'ok' };
     case 'question':
-      return held === 'question' ? stopped : { text: 'Went through', tone: 'ok' };
+      return held === 'question' ? stopped : { text: `Asked at ${clock(run.at)}`, tone: 'ok' };
     case 'copilot':
       if (held === 'question') return never;
       if (held === 'copilot') return stopped;
-      // Two plugins can bring the same system. Then the system says more than the plugin that Copilot went through.
-      if (calls[0]) {
-        const { plugin, system } = calls[0];
-        return { text: `Chose ${asked.plugin && asked.plugin !== plugin ? system || plugin : plugin}`, tone: 'ok' };
-      }
+      if (elsewhere) return { text: `Chose ${run.calls[0]!.system || run.calls[0]!.plugin}`, tone: 'wait' };
+      if (calls[0]) return { text: `Chose ${titleOf(calls[0], all)}`, tone: 'ok' };
       if (pause) return { text: `Chose ${pause.name || 'a tool'}`, tone: 'ok' };
       if (gaveUp(run)) return { text: 'Gave up', tone: 'stop' };
-      return asked.plugin ? { text: 'Left your plugin out', tone: 'wait' } : { text: 'Needed no tool', tone: 'ok' };
+      return asked.plugin ? { text: 'Left this plugin out', tone: 'wait' } : { text: 'Needed no tool', tone: 'ok' };
     case 'call':
-      if (held === 'question' || held === 'copilot') return never;
-      if (pause && pause.kind !== 'sign-in') return { text: 'Waits for your yes', tone: 'wait' };
+      if (held === 'question' || held === 'copilot') return { text: 'Not sent', tone: 'off' };
+      if (pause && pause.kind !== 'sign-in') return { text: 'Needs your yes', tone: 'wait' };
       if (!calls.length) return { text: pause ? 'Waits' : 'No call', tone: 'off' };
-      return calls.some((c) => c.failed || c.status >= 400)
-        ? { text: `${count(calls.length, 'call')}, with an error`, tone: 'stop' }
-        : calls.some((c) => c.confirmed)
-          ? { text: `${count(calls.length, 'call')}, allowed by you`, tone: 'ok' }
-          : { text: `${count(calls.length, 'call')} in ${seconds(calls.reduce((n, c) => n + c.ms, 0))}`, tone: 'ok' };
+      return { text: count(calls.length, 'call'), tone: 'ok' };
+    case 'gateway':
+      if (!calls.length) return pause ? { text: 'Waits', tone: 'off' } : never;
+      if (log?.outcome === 'stopped') return stopped;
+      return {
+        text:
+          c.path === 'extended' && !isInAgent365(c)
+            ? 'Called from in here'
+            : isPublished(c) || isInAgent365(c)
+              ? 'Let it through'
+              : 'Passed it on',
+        tone: 'ok',
+      };
     case 'system': {
-      if (pause?.kind === 'sign-in') return { text: 'Waits for your sign-in', tone: 'wait' };
-      const [first] = calls;
-      if (!first) return { text: 'Heard nothing', tone: 'off' };
-      return { text: connectionOf(first, all)?.displayName ?? (first.system || first.plugin), tone: 'ok' };
+      if (pause?.kind === 'sign-in') return { text: 'Wants your sign-in', tone: 'wait' };
+      if (!calls.length || log?.outcome === 'stopped') return { text: 'Heard nothing', tone: 'off' };
+      if (calls.some((x) => x.failed || x.status >= 400)) return { text: 'Reported a problem', tone: 'stop' };
+      if (calls[0]!.confirmed) return { text: 'Did what you allowed', tone: 'ok' };
+      // Copilot only knows how long the whole call took. The log has the system's own part of that.
+      const own = log?.stages.find((s) => s.id === 'system')?.ms;
+      return { text: own === undefined ? 'Answered' : `Answered in ${seconds(own)}`, tone: 'ok' };
     }
     case 'answer':
       if (held === 'answer') return { text: 'Held back', tone: 'stop' };
-      if (held) return never;
-      if (pause || gaveUp(run)) return { text: pause ? 'Not yet' : 'No answer', tone: 'off' };
+      if (held || pause || gaveUp(run)) return { text: pause ? 'Not yet' : 'No answer', tone: 'off' };
       return { text: `After ${seconds(run.ms)}`, tone: 'ok' };
   }
 }
@@ -107,7 +118,19 @@ export function telling({ run, plugin }: Pick<Asked, 'plugin'> & { run: CopilotR
 }
 
 /** What passed one stop: what was asked, sent, and answered. */
-export function Happened({ stop, asked, connections }: { stop: StopId; asked: Asked; connections: Connection[] }) {
+export function Happened({
+  stop,
+  asked,
+  c,
+  connections,
+  followed,
+}: {
+  stop: StopId;
+  asked: Asked;
+  c: Connection;
+  connections: Connection[];
+  followed: Followed;
+}) {
   const { me } = useStudio();
   const { run, plugin } = asked;
   if (asked.state === 'failed') return <Note tone="stop">{asked.error}</Note>;
@@ -115,22 +138,11 @@ export function Happened({ stop, asked, connections }: { stop: StopId; asked: As
   const { pause } = run;
   if (pause && stop === telling({ run, plugin })) return <Waits asked={asked} pause={pause} />;
   const held = heldAt(run);
+  const calls = run.calls.filter((x) => connectionOf(x, connections)?.id === c.id);
   switch (stop) {
-    case 'person':
-      return (
-        <>
-          <h2>{me.name} asks</h2>
-          <p>
-            Copilot works in the name of <b>{me.upn}</b>, and never gets more rights than that. For each system it asks
-            Entra for a pass:
-          </p>
-          <Trail at={run.at} />
-        </>
-      );
     case 'question':
       return (
         <>
-          <h2>{held === 'question' ? 'The question stopped here' : 'The question went through'}</h2>
           <blockquote>
             <span className="clip-3" title={asked.sent}>
               {asked.sent}
@@ -144,35 +156,42 @@ export function Happened({ stop, asked, connections }: { stop: StopId; asked: As
           {held === 'question' ? (
             <StoppedBy run={run}>No tool was called, so no system ever heard of it.</StoppedBy>
           ) : (
-            <p className="small muted">Neither Copilot nor a rule in Purview objected to it.</p>
+            <p>
+              Neither Copilot nor a rule in Purview objected to it. From here on, everything happens in the name of{' '}
+              <b>{me.upn}</b>, and with no more rights than that.
+            </p>
           )}
-          <OnRecord run={run} />
         </>
       );
     case 'copilot':
       return <Chosen asked={asked} run={run} />;
     case 'call':
       return run.calls.length ? (
-        <Calls calls={run.calls} connections={connections} />
+        <Calls calls={calls.length ? calls : run.calls} connections={connections} />
       ) : (
-        <>
-          <h2>No call</h2>
-          <p>
-            {held
-              ? 'It stopped before Copilot could call anything. The system never heard of it.'
-              : gaveUp(run)
-                ? 'Copilot gave up before it called anything. The system never heard of it.'
-                : 'Copilot answered from what it knows, or from your files and mail. No system was needed.'}
-          </p>
-        </>
+        <p>
+          {held
+            ? 'It stopped before Copilot could call anything. The system never heard of it.'
+            : gaveUp(run)
+              ? 'Copilot gave up before it called anything. The system never heard of it.'
+              : 'Copilot answered from what it knows, or from your files and mail. No system was needed.'}
+        </p>
       );
+    case 'gateway':
+      return calls.length ? <Passed c={c} followed={followed} /> : <p>No call came by here.</p>;
     case 'system':
-      return <Reached calls={run.calls} connections={connections} />;
+      return calls.length ? (
+        <Reached c={c} followed={followed} />
+      ) : (
+        <p>No call went out to it, so there is no line about this question in its log.</p>
+      );
     case 'answer':
       return (
         <>
           <div className="row">
-            <h2 className="grow">{held ? 'The answer was held back' : 'The answer'}</h2>
+            <span className="grow small muted">
+              {held ? 'It was held back.' : `It took ${seconds(run.ms)}, from the question to the answer.`}
+            </span>
             {run.label ? <Pill tone="info">{run.label}</Pill> : null}
             <Whole title="The answer">
               <div className="prose">
@@ -192,6 +211,91 @@ export function Happened({ stop, asked, connections }: { stop: StopId; asked: As
         </>
       );
   }
+}
+
+const STAGE: Record<ToolCall['stages'][number]['id'], string> = {
+  gateway: 'It checked who asks, and which tool',
+  before: 'Purview and Defender read what was sent',
+  system: 'The system worked',
+  after: 'Purview and Defender read the answer',
+};
+
+/** What whoever stands in between did with the call. */
+function Passed({ c, followed: { call, looking } }: { c: Connection; followed: Followed }) {
+  const { text } = tellStop('gateway', c);
+  if (!isPublished(c)) return <p>{text}</p>;
+  if (!call)
+    return looking ? (
+      <Loading label="Waiting for the log of your gateway. That takes about ten seconds." />
+    ) : (
+      <p>{text}</p>
+    );
+  if (c.gateway?.kind === 'api-management') {
+    return (
+      <>
+        <p>{text}</p>
+        <p className="small muted">
+          API Management keeps a log of its own. What you see here comes from the system, which got the call from your
+          gateway.
+        </p>
+      </>
+    );
+  }
+  return (
+    <>
+      <ul className="stages">
+        {call.stages.map((s) => (
+          <li key={s.id} className={s.verdict === 'stopped' ? 'against' : ''}>
+            <CheckmarkCircle20Filled />
+            <span className="grow">{STAGE[s.id]}</span>
+            {s.verdict ? (
+              <Pill tone={s.verdict === 'stopped' ? 'stop' : 'ok'}>
+                {s.verdict === 'stopped' ? 'Stopped' : 'Allowed'}
+              </Pill>
+            ) : null}
+            <small className="muted">{s.ms.toLocaleString()} ms</small>
+          </li>
+        ))}
+      </ul>
+      {call.reason ? <Note tone="stop">{call.reason}</Note> : null}
+    </>
+  );
+}
+
+/** Who the system saw, and where the call came from. */
+function Reached({ c, followed: { route, looking } }: { c: Connection; followed: Followed }) {
+  const { me } = useStudio();
+  const { text } = tellStop('system', c, me.name);
+  const arrived = route?.exchanges.findLast((x) => x.point === 'system')?.capture;
+  const { from = '', whose = '' } = arrived ?? {};
+  return (
+    <>
+      <p>{text}</p>
+      {from ? (
+        <p className="came-from">
+          <b className="mono">{from}</b>
+          <span className="small">
+            {whose
+              ? `${WHOSE[whose]}, so a firewall can let in only that.`
+              : isInside(c)
+                ? 'A private address. Nobody reaches it from the internet.'
+                : isOwnGateway(c.path)
+                  ? 'Your gateway. The system can refuse everybody else.'
+                  : 'The address that the call came from.'}
+          </span>
+        </p>
+      ) : looking ? (
+        <p className="row small muted" role="status">
+          <span className="spin" /> The system is about to say where the call came from.
+        </p>
+      ) : null}
+      {reportsItself(c) ? (
+        <p className="small muted">
+          It told Purview about this call by itself: who, which tool, when and from where. Never what was asked.
+        </p>
+      ) : null}
+    </>
+  );
 }
 
 function Working({ asked }: { asked: Asked }) {
@@ -304,7 +408,7 @@ const trails = new Map<string, Pass[]>();
 /** So long does Entra need until Defender has a sign-in. */
 const DELAY = 130;
 
-function Trail({ at }: { at: string }) {
+export function Trail({ at }: { at: string }) {
   const [found, setFound] = useState(trails.get(at) ?? null);
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
@@ -359,47 +463,6 @@ function Trail({ at }: { at: string }) {
   );
 }
 
-/** The same question in Purview. A search goes on in the background, and finds it by Copilot's own number. */
-function OnRecord({ run }: { run: CopilotRun }) {
-  const audit = useAudit();
-  const hit = audit?.state === 'done' ? audit.records.find((r) => r.conversation === run.conversation) : undefined;
-  const searching = audit?.state === 'running';
-  const past = useSeconds(Date.parse(run.at));
-  return (
-    <>
-      <div className="row number-row">
-        <span className="small grow clip">
-          <span className="muted">Conversation</span> <code>{run.conversation}</code>
-        </span>
-        <CopyButton text={run.conversation} label="Copy the number of the conversation" compact />
-      </div>
-      {hit ? (
-        <Note tone="ok">
-          Purview has it: {hit.tools[0] ? `the tool ${hit.tools[0].tool} on ${hit.tools[0].server}` : 'no tool'}
-          {hit.tricked ? ', and that somebody tried to trick Copilot' : ''}.{' '}
-          <Link to="/observe?view=audit">See the record</Link>
-        </Note>
-      ) : (
-        <div className="row">
-          {searching ? <span className="spin" /> : null}
-          <span className="small muted grow">
-            {searching
-              ? 'Purview is searching. You can go on, and the Studio tells you when it is done.'
-              : audit?.state === 'done' && audit.started > Date.parse(run.at)
-                ? 'Purview did not have it yet. Try again later.'
-                : `Purview has it under the same number, 10 to 90 minutes after the question. That was ${past < 60 ? 'just now' : `${Math.floor(past / 60)} min ago`}.`}
-          </span>
-          {searching ? null : (
-            <Button kind="ghost" size="compact" onClick={() => void searchAudit('24')}>
-              Search Purview
-            </Button>
-          )}
-        </div>
-      )}
-    </>
-  );
-}
-
 /** Who stopped it, what that means, and Copilot's own words for it. */
 const StoppedBy = ({ run, children }: { run: CopilotRun; children: ReactNode }) => (
   <Note tone="stop">
@@ -416,7 +479,6 @@ function Chosen({ asked, run }: { asked: Asked; run: CopilotRun }) {
   const looked = [...run.looked].sort(
     (a, b) => Number(used.has(b.name)) - Number(used.has(a.name)) || b.tools - a.tools,
   );
-  const shown = looked.slice(0, 5);
   const [call] = run.calls;
   const foreign = call && !call.confirmed && plugins && !plugins.some((p) => p.titleId && p.titleId === call.titleId);
   // Through another plugin of the Studio, which has the same connection.
@@ -424,7 +486,6 @@ function Chosen({ asked, run }: { asked: Asked; run: CopilotRun }) {
   if (held === 'question') {
     return (
       <>
-        <h2>Copilot never saw it</h2>
         <p>The question stopped before Copilot started, so it didn't look at a single tool.</p>
       </>
     );
@@ -432,23 +493,15 @@ function Chosen({ asked, run }: { asked: Asked; run: CopilotRun }) {
   if (gaveUp(run)) {
     return (
       <>
-        <h2>Copilot gives no reason</h2>
-        <p>Most often, a plugin has several systems, and more than one of them still waits for your account.</p>
+        <p>
+          <b>Copilot gives no reason.</b> Most often, a plugin has several systems, and more than one of them still
+          waits for your account.
+        </p>
       </>
     );
   }
   return (
     <>
-      <h2>{looked.length ? `Copilot looked at ${count(looked.length, 'system')}` : 'Nothing fitted'}</h2>
-      <ul className="looked">
-        {shown.map((l) => (
-          <li key={l.name} className={used.has(l.name) ? 'on' : ''}>
-            {used.has(l.name) ? <CheckmarkCircle20Filled /> : <i />}
-            <span className="grow clip">{l.name}</span>
-            <small className="muted">{count(l.tools, 'tool')}</small>
-          </li>
-        ))}
-      </ul>
       {held === 'copilot' ? (
         <StoppedBy run={run}>It called no tool.</StoppedBy>
       ) : foreign && !asked.plugin ? (
@@ -458,8 +511,8 @@ function Chosen({ asked, run }: { asked: Asked; run: CopilotRun }) {
       ) : through ? (
         <p className="small muted">It went through “{call.plugin}”, which has the same connection.</p>
       ) : (
-        <p className="small muted">
-          {looked.length > shown.length ? `And ${looked.length - shown.length} more. ` : ''}
+        <p>
+          <b>{looked.length ? `It looked at ${count(looked.length, 'system')}.` : 'Nothing fitted.'}</b>{' '}
           {run.calls.length || run.pause
             ? 'It reads what each tool says about itself, and chooses the one that fits.'
             : asked.plugin
@@ -467,6 +520,21 @@ function Chosen({ asked, run }: { asked: Asked; run: CopilotRun }) {
               : 'It needed none of them.'}
         </p>
       )}
+      <Paged
+        className="looked"
+        label="What Copilot looked at"
+        items={looked}
+        height={24}
+        gap={4}
+        keyOf={(l) => l.name}
+        render={(l) => (
+          <p className={used.has(l.name) ? 'on' : ''}>
+            {used.has(l.name) ? <CheckmarkCircle20Filled /> : <i />}
+            <span className="grow clip">{l.name}</span>
+            <small className="muted">{count(l.tools, 'tool')}</small>
+          </p>
+        )}
+      />
     </>
   );
 }
@@ -527,48 +595,6 @@ function Calls({ calls, connections }: { calls: RunCall[]; connections: Connecti
         </Whole>
       </div>
       <div className="payloads">{both}</div>
-    </>
-  );
-}
-
-function Reached({ calls, connections }: { calls: RunCall[]; connections: Connection[] }) {
-  const { me } = useStudio();
-  const places = [...new Map(calls.map((c) => [c.url, c])).values()];
-  if (!places.length) {
-    return (
-      <>
-        <h2>The system heard nothing</h2>
-        <p>No call went out, so there is no line about it in the log of any system.</p>
-      </>
-    );
-  }
-  return (
-    <>
-      <h2>It saw {me.name}</h2>
-      <p>Not a robot, and not an account for everybody: the system can apply the same rights as always.</p>
-      <ul className="reached">
-        {places.slice(0, 3).map((call) => {
-          const c = connectionOf(call, connections);
-          return (
-            <li key={call.url}>
-              {c ? <PathTile path={c.path} size="s" /> : null}
-              <span className="grow">
-                <b className="clip">{c ? <Name of={c.displayName} /> : call.system || call.plugin}</b>
-                <small className="muted clip" title={call.url}>
-                  {c ? `Path ${numberOf(c.path)}: ${PATH_FACTS[c.path].title}` : call.url}
-                </small>
-              </span>
-              {c ? (
-                <Link className="small" to={`/connections/${c.id}?view=route`}>
-                  See its route
-                </Link>
-              ) : (
-                <Pill>Not from here</Pill>
-              )}
-            </li>
-          );
-        })}
-      </ul>
     </>
   );
 }

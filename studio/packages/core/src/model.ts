@@ -213,17 +213,22 @@ export type ConnectionInput = z.infer<typeof ConnectionInput>;
 
 /**
  * Brings a stored connection up to date. A private system behind the customer's gateway used to be a path of its own.
- * Whether Agent 365 knows that gateway is found out later. A sign-in used to know only the name of its header, and no
- * server used to be built from others.
+ * Whether Agent 365 knows that gateway is found out later. A sign-in used to know only the name of its header, no server
+ * used to be built from others, and nothing used to say that a system is a demo.
  */
 export function upgrade<T>(stored: T): T {
-  const old = stored as { path?: string; system?: { builtFrom?: Piece[] }; signIn?: { headerName?: string } };
+  const old = stored as {
+    path?: string;
+    system?: { builtFrom?: Piece[] };
+    signIn?: { headerName?: string };
+    demo?: string;
+  };
   const { headerName, ...signIn } = old.signIn ?? {};
   const keys: SecretHeader[] = headerName ? [{ name: headerName, format: '{}', asks: ['API key'] }] : [];
   const system = { builtFrom: [], ...old.system };
   return {
     ...stored,
-    ...(old.system ? { system } : {}),
+    ...(old.system ? { system, demo: old.demo ?? '' } : {}),
     ...(old.path === 'private' ? { path: 'gateway', system: { ...system, reachable: 'private' } } : {}),
     ...(old.signIn ? { signIn: { keys, headers: [], tokenParameters: [], ...signIn } } : {}),
   };
@@ -401,7 +406,7 @@ export const JOB_KINDS = [
   'server.open',
   'server.close',
   'network.test',
-  'catalog.sync',
+  'studio.clear',
 ] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
@@ -424,7 +429,9 @@ export const Job = z.object({
   state: z.enum(['queued', 'running', 'succeeded', 'failed', 'cancelled']),
   requestedBy: Person,
   requestedAt: z.iso.datetime(),
+  /** Which copy of the Studio does it, and when that one last showed a sign of life. */
   runner: text(200).default(''),
+  seenAt: z.iso.datetime().nullable().default(null),
   startedAt: z.iso.datetime().nullable().default(null),
   finishedAt: z.iso.datetime().nullable().default(null),
   steps: z.array(JobStep).max(30).default([]),

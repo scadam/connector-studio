@@ -128,11 +128,6 @@
     font-size: 44px;
   }
 
-  .home-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
-  }
-
   .thirds {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1.3fr) minmax(0, 1.1fr) minmax(0, 0.76fr);
@@ -207,81 +202,9 @@
     margin-top: 5px;
   }
 
-  /* Whole sentences matter more here. */
-  :is(.fit-3, .fit-4) .path-card :is(.meters, .misses) {
+  .people-do .small,
+  .pipeline:has(> .note.warn) .people-do {
     display: none;
-  }
-
-  /* What each path lets you do: signs only, and the chosen answer in words below. */
-  .purpose-key > .grow {
-    flex: 1 0 100%;
-  }
-
-  .people-do .small {
-    display: none;
-  }
-
-  .controls-view {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) 366px;
-    gap: 14px;
-  }
-
-  .control-table {
-    --lead: 72px;
-    --across: minmax(0, 2.5fr) repeat(5, minmax(0, 1fr));
-  }
-
-  .control-by .tabs button {
-    padding-inline: 8px;
-    font-size: 12.5px;
-  }
-
-  .control-path {
-    padding-inline: 1px;
-  }
-
-  .control-path > button {
-    flex-direction: column;
-    gap: 5px;
-    font-size: 11.5px;
-    line-height: 14px;
-    text-align: center;
-  }
-
-  .control-path > .kind-picker,
-  .control-path > small,
-  .control-total small {
-    display: none;
-  }
-
-  .control-ask .clip {
-    white-space: normal;
-  }
-
-  .control-cell button {
-    justify-content: center;
-  }
-
-  .control-cell button > .clip {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    clip-path: inset(50%);
-  }
-
-  .control-total .control-cell {
-    justify-content: center;
-    padding-inline: 0;
-  }
-
-  .control-proof .narrow-only {
-    display: grid;
-  }
-
-  .in-short {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px 20px;
   }
 
   .copilot-parts {
@@ -311,10 +234,6 @@
     gap: 14px;
   }
 
-  .route.single {
-    grid-template-rows: minmax(0, 1fr);
-  }
-
   .route > .pad {
     padding-block: 13px;
   }
@@ -329,14 +248,13 @@
       '. . down . .' 50px
       'net net net net net' minmax(0, 1fr)
       'web web web web web' auto
-      / minmax(0, 1fr) 46px minmax(0, 1.1fr) 46px minmax(0, 1fr);
+      / minmax(0, 1fr) 62px minmax(0, 1.1fr) 40px minmax(0, 1fr);
   }
 
   .route-map .hop.wall,
-  .route-map .zone.m365 .host,
-  .route-map .zone.azure .host,
-  .route-map .zone.m365 .does,
-  .route-map .zone.azure .does {
+  .route-map .zone:is(.m365, .azure, .own) :is(.host, .does, small),
+  .route-map .zone.clear .does,
+  .route-map .zone:is(.m365, .clear) .numbered .tile {
     display: none;
   }
 
@@ -344,21 +262,24 @@
     gap: 8px;
   }
 
-  .route-map .zone.m365 .place > .row,
-  .route-map .zone.azure .place > .row {
+  .route-map .zone:is(.m365, .azure, .own) .place:not(.numbered) > .row {
     flex-direction: column;
     align-items: start;
     gap: 4px;
   }
 
+  .route-map .zone:is(.azure, .own) .numbered > .row {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+
+  .route-map .zone:is(.azure, .own) .numbered h3 {
+    flex-basis: 100%;
+  }
+
   .route-map .place .tile {
     width: 28px;
     height: 28px;
-  }
-
-  /* There is only room for one of the two, and this one matters more. */
-  .route-map .halted .zone-label .grow {
-    display: none;
   }
 
   .route-map .place h3 {
@@ -420,6 +341,257 @@
     padding-block: 7px;
   }
 
+  /* The four steps in two rows, without the arrows between them. */
+  .home-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .home-steps li:not(:last-child)::after {
+    display: none;
+  }
+
+  .home-steps a {
+    min-height: 62px;
+  }
+
+  /* The question has a line of its own, above everything else. */
+  .ask-bar {
+    flex-wrap: wrap;
+    row-gap: 2px;
+    padding-left: 10px;
+  }
+
+  .ask-bar > svg {
+    display: none;
+  }
+
+  .ask-bar input {
+    flex: 1 0 100%;
+    order: -1;
+    height: 38px;
+    padding-left: 8px;
+  }
+
+  .ask-bar select {
+    flex: 1;
+    max-width: none;
+  }
+
+  .ask-bar .btn {
+    min-height: 38px;
+    padding-block: 6px;
+  }
+
+  .ask-bar .menu > .sheet {
+    width: 440px;
+  }
+
+  /* The list of headers gets every line that something else can spare. */
+  .stop-panel .details {
+    gap: 7px;
+  }
+
+  .stop-panel .wire-facts > div {
+    line-height: 22px;
+  }
+
+  .stop-panel .header-full {
+    min-height: 44px;
+    padding-top: 6px;
+  }
+
+  .seen-here li:nth-child(n + 4) {
+    display: none;
+  }
+
+  .fact-full .fact-note,
+  .stop-body blockquote .clip-3 {
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  /* The table keeps its columns, and what they say gets shorter. */
+  .compare-bar {
+    flex-wrap: wrap;
+  }
+
+  .compare-bar > .grow {
+    flex-basis: 100%;
+  }
+
+  .compare-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 0.94fr);
+  }
+
+  .compare-row {
+    grid-template-columns: minmax(0, 1.1fr) repeat(4, minmax(0, 1fr));
+    gap: 2px;
+  }
+
+  .compare-name .tile {
+    display: none;
+  }
+
+  .compare-name,
+  .compare-cell {
+    padding-inline: 6px;
+  }
+
+  .compare-head > * {
+    padding-inline: 6px;
+  }
+
+  .compare-fact {
+    gap: 5px;
+    font-size: 12px;
+  }
+
+  /* The Guide: what somebody chooses is above, and what it means below. */
+  .options-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 292px minmax(0, 1fr);
+  }
+
+  .options-split > .pad {
+    padding-block: 10px;
+  }
+
+  .option-about {
+    gap: 8px;
+  }
+
+  .option-about > p {
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  .option-about > .row {
+    flex-wrap: wrap;
+  }
+
+  .option-about > .row > .grow {
+    flex-basis: 70%;
+  }
+
+  .option-facts {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 7px;
+  }
+
+  .option-facts dd {
+    font-size: 13.5px;
+    line-height: 18px;
+  }
+
+  .option-picture,
+  .option-about > .tall-only,
+  .option-facts > .rare {
+    display: none;
+  }
+
+  .option-answers ul {
+    columns: 2;
+  }
+
+  .option-answers button {
+    min-height: 23px;
+    padding-block: 0;
+  }
+
+  .signins {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: 14px;
+  }
+
+  .signin-list > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: 62px;
+  }
+
+  .signin-way .rare {
+    display: none;
+  }
+
+  .signin-list > p,
+  .signin-list > h2,
+  .signin-check > p {
+    display: none;
+  }
+
+  .signin-way,
+  .signin-check {
+    gap: 9px;
+  }
+
+  .signin-way .facts > div {
+    grid-template-columns: 104px minmax(0, 1fr);
+    padding-block: 5px;
+    font-size: 14px;
+    line-height: 19px;
+  }
+
+  .signin-check form,
+  .signin-answer {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  /* The way on is next to the server's name. */
+  .signin-answer > :is(ul, .note) {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+
+  .addresses-page {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .data-row {
+    grid-template-columns: minmax(96px, 0.5fr) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.1fr);
+    gap: 12px;
+    font-size: 12.5px;
+    line-height: 17px;
+  }
+
+  .data-row > .row {
+    flex-direction: column;
+    align-items: start;
+    gap: 5px;
+  }
+
+  .privacy-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .privacy-steps li {
+    padding: 11px 12px 8px 48px;
+  }
+
+  .privacy-steps i {
+    top: 11px;
+  }
+
+  /* Two forms with a height of their own */
+  .split.even:has(.wiqd-steps) {
+    grid-template-rows: auto auto;
+    align-content: start;
+  }
+
+  .tabs:has(> :nth-child(5)) .count {
+    display: none;
+  }
+
+  .path-card .apart {
+    grid-template-columns: repeat(2, minmax(0, auto));
+    justify-content: start;
+    column-gap: 18px;
+  }
+
   .effects {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -432,14 +604,8 @@
     grid-template-columns: 92px minmax(0, 0.8fr) minmax(0, 1fr) minmax(0, 1.4fr);
   }
 
-  .audit {
-    grid-template-columns: 92px minmax(0, 0.9fr) minmax(0, 1.8fr);
-  }
-
   /* The kind of record is in the filter above the list, and in the record itself. */
-  .activity-row > :nth-child(5),
-  .audit > :nth-child(3),
-  .audit > :nth-child(5) {
+  .activity-row > :nth-child(5) {
     display: none;
   }
 
@@ -468,7 +634,7 @@
 
   /* The longest entry needs this much. */
   .systems .split {
-    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 0.93fr) minmax(0, 1fr);
   }
 
   /* The system above, and what to ask it below. */

@@ -17,6 +17,7 @@
     "@fastify/rate-limit": "11.3.0",
     "@fastify/static": "11.0.0",
     "@studio/core": "*",
+    "@studio/microsoft": "*",
     "fastify": "5.12.10",
     "ipaddr.js": "2.5.0",
     "jose": "6.3.1",

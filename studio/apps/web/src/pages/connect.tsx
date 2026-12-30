@@ -507,9 +507,9 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
     (n) => `Read ${count(n, 'tool')} through your gateway. Nothing can run yet.`,
   );
 
-  /** Has Agent 365 build the server, or let the Studio use a ready-made one. The helper on a PC does what takes an administrator. */
+  /** Has Agent 365 build the server, or let the Studio use a ready-made one. */
   const prepare = async () => {
-    setFinding({ state: 'opening', message: 'Waiting for your PC', warnings: [] });
+    setFinding({ state: 'opening', message: 'Asking Agent 365', warnings: [] });
     try {
       const { system, displayName } = draft;
       let next: Partial<Draft> = {};
@@ -526,7 +526,7 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
         const now = (await api.jobs()).find((j) => j.id === job.id);
         if (!now || now.state === 'succeeded') break;
         if (now.state === 'failed' || now.state === 'cancelled') throw new Error(now.error || 'It stopped.');
-        const doing = now.steps.find((s) => s.state === 'running')?.title ?? 'Waiting for your PC';
+        const doing = now.steps.find((s) => s.state === 'running')?.title ?? 'Asking Agent 365';
         setFinding((f) => (f.message === doing ? f : { state: 'opening', message: doing, warnings: [] }));
       }
       const fresh = await api.connection(c.id);

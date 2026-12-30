@@ -1,116 +1,79 @@
 import {
   Apps24Regular,
+  ArrowRight16Regular,
   ArrowRight20Regular,
   ArrowUpload20Regular,
-  ClipboardTask20Regular,
   Globe24Regular,
-  PlugConnected20Regular,
   Search24Regular,
-  ShieldCheckmark20Regular,
-  Sparkle24Regular,
   Wand24Regular,
-  Warning20Regular,
 } from '@fluentui/react-icons';
-import { azureGateway, HttpsUrl, openDecisions } from '@studio/core';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { HttpsUrl, needsUpdate } from '@studio/core';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { About } from '../components/about.tsx';
 import { AreaIcon, NeedPill } from '../components/area.tsx';
 import { ConnectionMap } from '../components/map.tsx';
-import { WorkspaceStory } from '../components/workspace-story.tsx';
 import { Button, Loading, Note } from '../components/ui.tsx';
-import { api, type CallTotal, type RegistryServer } from '../lib/api.ts';
-import { tally } from '../lib/format.ts';
+import { useWiqd, WiqdLine } from '../components/wiqd.tsx';
+import { WorkspaceStory } from '../components/workspace-story.tsx';
+import { api, type Overview, type RegistryServer } from '../lib/api.ts';
+import { ago, count } from '../lib/format.ts';
 import { useQuery } from '../lib/query.ts';
-import type { Known, lookUp } from '../lib/systems.ts';
+import { useAsked } from '../lib/runs.ts';
 import { useStudio } from '../lib/studio.ts';
+import type { Known, lookUp } from '../lib/systems.ts';
 import { useWorkspace } from '../lib/workspace.ts';
+import { waitingIn } from './decide.tsx';
 import { ImportDialog } from './import.tsx';
 
 export function Home() {
   const overview = useQuery('overview', api.overview, 20_000);
-  const calls = useQuery('calls-24', () => api.calls(24), 60_000);
   const [importing, setImporting] = useState(false);
   const [about, setAbout] = useState(false);
   const { me } = useStudio();
+  const { deployment, ready: deploys, soon } = useWiqd();
+  const ready = !deployment || deploys;
   const { all: workspaces, now, shows } = useWorkspace();
-  /** Somebody just set the Studio up, and nothing is connected yet. */
-  const empty = overview.data?.connections.length === 0 && me.rights.includes('build');
   const connections = (overview.data?.connections ?? []).filter((c) => c.state !== 'retired' && shows(c));
-  const live = connections.filter((c) => c.state === 'live').length;
-  const waiting = connections.filter((c) => c.review.state === 'waiting').length;
-  const changed = connections.reduce((n, c) => n + openDecisions(c), 0);
-  const servers = new Set(connections.map((c) => azureGateway(c)?.server));
-  const totals = (calls.data?.totals ?? []).filter((t) => !now || servers.has(t.server));
-  const { all, stopped, why } = tally(totals);
-
+  const plugins = (overview.data?.plugins ?? []).filter(shows);
   return (
     <div className="screen home">
       <section className="home-start">
         {now ? (
-          <WorkspaceStory
-            key={now.id}
-            workspace={now}
-            connections={connections}
-            plugins={(overview.data?.plugins ?? []).filter(shows)}
-          />
+          <WorkspaceStory key={now.id} workspace={now} connections={connections} plugins={plugins} />
         ) : (
           <div className="stack home-copy">
             <h1>
               Connect Copilot to the systems you <em>run on</em>
             </h1>
             <p className="lead">
-              One way for IT teams to connect HR, sales and finance systems. People ask in plain words, and you decide
-              what Copilot may do.
+              Choose a system, connect it, and see what happens when people ask Copilot about it: what it may do, where
+              the data goes, and what your administrators see.
             </p>
             <ConnectBox />
             <div className="row home-more">
-              {empty ? (
-                <Link className="chip on" to="/workspaces?create=standard">
-                  <Wand24Regular /> Create the standard demo
-                </Link>
-              ) : null}
               <Link className="chip" to="/systems">
                 <Apps24Regular /> Browse systems
               </Link>
-              {empty ? null : (
-                <>
-                  <Link className="chip" to="/workspaces">
-                    <Wand24Regular /> {workspaces.length ? 'Choose a demo' : 'Create a demo'}
-                  </Link>
-                  <Link className="chip" to="/show">
-                    <Sparkle24Regular /> Show it live
-                  </Link>
-                </>
-              )}
+              {me.rights.includes('build') ? (
+                <Link className="chip" to={workspaces.length ? '/workspaces' : '/workspaces?create=standard'}>
+                  <Wand24Regular /> {workspaces.length ? 'Choose a demo' : 'Create the standard demo'}
+                </Link>
+              ) : null}
               <button type="button" className="chip" onClick={() => setImporting(true)}>
                 <ArrowUpload20Regular /> Import a list
               </button>
             </div>
-            <ol className="how" aria-label="How it works">
-              <li>
-                <b>Connect</b>
-                <small>a system</small>
-              </li>
-              <li>
-                <b>Approve</b>
-                <small>what it may do</small>
-              </li>
-              <li>
-                <b>Bundle</b>
-                <small>it in a plugin</small>
-              </li>
-              <li>
-                <b>Ask</b>
-                <small>in plain words</small>
-              </li>
-            </ol>
-            <p className="small muted">
-              A working example, not a Microsoft product.{' '}
-              <button type="button" className="textual" onClick={() => setAbout(true)}>
-                What Microsoft has released
-              </button>
-            </p>
+            {ready && !soon ? (
+              <p className="small muted">
+                A working example, not a Microsoft product.{' '}
+                <button type="button" className="textual" onClick={() => setAbout(true)}>
+                  What Microsoft has released
+                </button>
+              </p>
+            ) : (
+              <WiqdLine quiet />
+            )}
           </div>
         )}
       </section>
@@ -118,104 +81,67 @@ export function Home() {
         {overview.error && !overview.data ? <Note tone="stop">{overview.error.message}</Note> : null}
         {overview.data ? <ConnectionMap connections={connections} /> : overview.error ? null : <Loading />}
       </section>
-      <section className="home-stats">
-        <Stat
-          icon={<PlugConnected20Regular />}
-          to="/connections"
-          value={live}
-          label={live === 1 ? 'live connection' : 'live connections'}
-          note={connections.length > live ? `${connections.length - live} not live yet` : 'All of them'}
-        />
-        <Stat
-          icon={<ClipboardTask20Regular />}
-          to="/govern?view=approvals"
-          value={waiting}
-          label="waiting for approval"
-          note={waiting ? 'Review now' : 'All clear'}
-          alert={waiting > 0}
-        />
-        <Stat
-          icon={<Warning20Regular />}
-          to="/govern?view=changes"
-          value={changed}
-          label={changed === 1 ? 'supplier change' : 'supplier changes'}
-          note={changed ? 'Accept or refuse' : 'No surprises'}
-          alert={changed > 0}
-        />
-        <Stat
-          icon={<ShieldCheckmark20Regular />}
-          to="/observe?view=connections"
-          value={all}
-          label="calls to systems"
-          note={stopped ? `${stopped.toLocaleString()} stopped in 24 h` : 'In 24 h, none stopped'}
-          title={why}
-        >
-          <span className="spark-room">
-            <Spark totals={totals} />
-          </span>
-        </Stat>
-      </section>
+      {overview.data ? <Way connections={connections} plugins={plugins} /> : <div className="home-steps" />}
       {importing ? <ImportDialog onClose={() => setImporting(false)} /> : null}
       {about ? <About onClose={() => setAbout(false)} /> : null}
     </div>
   );
 }
 
-function Stat({
-  icon,
-  to,
-  value,
-  label,
-  note,
-  title,
-  alert,
-  children,
-}: {
-  icon: ReactNode;
-  to: string;
-  value: number;
-  label: string;
-  note: string;
-  title?: string;
-  alert?: boolean;
-  children?: ReactNode;
-}) {
+/** The four steps with what is there already. The next one stands out, so nobody has to look for it. */
+function Way({ connections, plugins }: Pick<Overview, 'connections' | 'plugins'>) {
+  const [last] = useAsked();
+  const live = connections.filter((c) => c.state === 'live');
+  const waiting = waitingIn(connections);
+  const deployed = plugins.filter((p) => p.state === 'deployed');
+  const stale = plugins.filter((p) => p.state !== 'deployed' || needsUpdate(p)).length;
+  const loose = live.filter((c) => !plugins.some((p) => p.connections.includes(c.id))).length;
+  const steps = [
+    { to: '/systems', title: 'Choose a system', text: 'MCP servers, REST APIs, connectors and gateways' },
+    {
+      to: waiting ? '/connections?view=decide' : '/connections',
+      title: 'Connect it',
+      text: waiting
+        ? `${count(waiting, 'decision waits', 'decisions wait')} for you`
+        : live.length
+          ? `${count(live.length, 'connection')} live`
+          : 'Nothing is connected yet',
+    },
+    {
+      to: '/plugins',
+      title: 'Put it in a plugin',
+      text: loose
+        ? `${count(loose, 'connection is', 'connections are')} in no plugin yet`
+        : stale
+          ? `${count(stale, 'plugin')} to deploy`
+          : deployed.length
+            ? `${count(deployed.length, 'plugin')} in Copilot`
+            : 'People switch it on in Copilot',
+    },
+    {
+      to: '/show',
+      title: 'See it work',
+      text: last
+        ? `Last question ${ago(new Date(last.since).toISOString())}`
+        : 'Ask, and follow the question all the way',
+    },
+  ];
+  const next = !connections.length ? 0 : waiting || !live.length ? 1 : !deployed.length ? 2 : 3;
   return (
-    <Link to={to} className={`card stat ${alert ? 'alert' : ''}`} title={title}>
-      <span className="stat-icon">{icon}</span>
-      <b>{value.toLocaleString()}</b>
-      <span className="stat-text">
-        <span>{label}</span>
-        <small className="muted">{note}</small>
-      </span>
-      {children}
-    </Link>
-  );
-}
-
-/** Calls in each of the last 24 hours. */
-function Spark({ totals }: { totals: CallTotal[] }) {
-  const hours = Array.from({ length: 24 }, () => 0);
-  const hourOf = (ms: number) => Math.floor(ms / 3_600_000);
-  for (const t of totals) {
-    // The window starts part-way through an hour, so that one joins the first bar.
-    const h = Math.max(0, 23 - hourOf(Date.now()) + hourOf(Date.parse(t.at)));
-    if (h < 24) hours[h] = (hours[h] ?? 0) + t.count;
-  }
-  const top = Math.max(1, ...hours);
-  return (
-    <svg className="spark" viewBox="0 0 96 32" preserveAspectRatio="none" aria-hidden="true">
-      {hours.map((n, i) => (
-        <rect
-          key={i}
-          x={i * 4}
-          width="3"
-          rx="1"
-          y={32 - Math.max(2, (n / top) * 32)}
-          height={Math.max(2, (n / top) * 32)}
-        />
+    <ol className="home-steps" aria-label="From a system to an answer">
+      {steps.map((s, i) => (
+        <li key={s.to}>
+          <Link to={s.to} className={`card ${i === next ? 'next' : ''}`}>
+            <i>{i + 1}</i>
+            <span className="grow">
+              <b>{s.title}</b>
+              <small className="clip-2">{s.text}</small>
+            </span>
+            <ArrowRight16Regular />
+          </Link>
+        </li>
       ))}
-    </svg>
+    </ol>
   );
 }
 

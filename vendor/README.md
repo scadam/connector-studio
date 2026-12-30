@@ -11,6 +11,6 @@ On that path, the environment that Microsoft runs for Cowork joins your own netw
 
 > **This changes Cowork for your whole tenant.** Every connection that Microsoft runs for Cowork then leaves through your network. Joining can disrupt those connections for up to 30 minutes. So use a demo or test tenant.
 
-[How your network reaches into Cowork](../docs/how-it-works.md#how-your-network-reaches-into-cowork) says what setup does, step by step, and how it undoes it.
+[How your network reaches into Cowork](../ARCHITECTURE.md#how-your-network-reaches-into-cowork) says what setup does, step by step, and how it undoes it.
 
 Git ignores everything in this folder except this page. So nobody can publish the module by accident.

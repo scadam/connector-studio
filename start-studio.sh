@@ -11,4 +11,4 @@ if ! node -e "const [a,b]=process.versions.node.split('.').map(Number);process.e
   exit 1
 fi
 
-exec node apps/local/src/main.ts "$@"
+exec node apps/setup/src/main.ts "$@"

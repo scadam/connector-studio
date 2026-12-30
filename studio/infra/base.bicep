@@ -22,11 +22,15 @@ param contactEmail string = 'studio@example.com'
 @description('Creates a second, internal-only environment for systems on a private path.')
 param privateSystem bool = true
 
+@description('Brings back the key vault of a Studio that was deleted a short time ago, where Azure still holds its name.')
+param recoverVault bool = false
+
 param tags object = {}
 
 var acrPullRole = '7f951dda-4ed3-4680-a7ca-43fe172d538d'
 var logReaderRole = '73c42c96-874c-492b-b04d-ab87d138a893'
 var cosmosContributorRole = '00000000-0000-0000-0000-000000000002'
+var secretsOfficerRole = 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7'
 var appsDelegation = [
   {
     name: 'apps'
@@ -82,7 +86,7 @@ resource pullIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-
   tags: tags
 }
 
-// Lets the demo systems keep their own records and add their side of a call to the call log, and nothing else.
+// Lets the demo systems keep their own records and report each call, to the call log and to Microsoft Purview.
 resource demoIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
   name: 'id-studio-demo-${suffix}'
   location: location
@@ -302,6 +306,85 @@ resource cosmosEndpoint 'Microsoft.Network/privateEndpoints@2024-05-01' = {
   }
 }
 
+// ---- The one secret: WIQD's own sign-in. Only the Studio can read it, and only from the network. ----------------------
+
+resource vault 'Microsoft.KeyVault/vaults@2023-07-01' = {
+  name: 'kv-studio-${suffix}'
+  location: location
+  tags: tags
+  properties: {
+    createMode: recoverVault ? 'recover' : 'default'
+    tenantId: tenant().tenantId
+    sku: { family: 'A', name: 'standard' }
+    enableRbacAuthorization: true
+    enableSoftDelete: true
+    softDeleteRetentionInDays: 7
+    publicNetworkAccess: 'Disabled'
+    networkAcls: { defaultAction: 'Deny', bypass: 'None' }
+  }
+}
+
+resource keepSignIn 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: vault
+  name: guid(vault.id, appIdentity.id, secretsOfficerRole)
+  properties: {
+    principalId: appIdentity.properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', secretsOfficerRole)
+  }
+}
+
+resource vaultLogs 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
+  scope: vault
+  name: 'studio'
+  properties: { workspaceId: logs.id, logs: [ { category: 'AuditEvent', enabled: true } ] }
+}
+
+resource vaultZone 'Microsoft.Network/privateDnsZones@2020-06-01' = {
+  name: 'privatelink.vaultcore.azure.net'
+  location: 'global'
+  tags: tags
+
+  resource link 'virtualNetworkLinks' = {
+    name: 'studio'
+    location: 'global'
+    properties: {
+      registrationEnabled: false
+      virtualNetwork: { id: vnet.id }
+    }
+  }
+}
+
+resource vaultEndpoint 'Microsoft.Network/privateEndpoints@2024-05-01' = {
+  name: 'pe-vault-${suffix}'
+  location: location
+  tags: tags
+  properties: {
+    subnet: { id: '${vnet.id}/subnets/snet-endpoints' }
+    privateLinkServiceConnections: [
+      {
+        name: 'vault'
+        properties: {
+          privateLinkServiceId: vault.id
+          groupIds: [ 'vault' ]
+        }
+      }
+    ]
+  }
+
+  resource dns 'privateDnsZoneGroups' = {
+    name: 'default'
+    properties: {
+      privateDnsZoneConfigs: [
+        {
+          name: 'vault'
+          properties: { privateDnsZoneId: vaultZone.id }
+        }
+      ]
+    }
+  }
+}
+
 // ---- Where the apps run ---------------------------------------------------------------------------------------------
 
 resource environment 'Microsoft.App/managedEnvironments@2024-03-01' = {
@@ -404,6 +487,7 @@ output demoIdentityPrincipalId string = demoIdentity.properties.principalId
 output gatewayIdentityClientId string = gatewayIdentity.properties.clientId
 output gatewayIdentityPrincipalId string = gatewayIdentity.properties.principalId
 output cosmosEndpoint string = cosmos.properties.documentEndpoint
+output vaultUrl string = vault.properties.vaultUri
 output logWorkspaceId string = logs.properties.customerId
 output insightsId string = insights.id
 output environmentId string = environment.id

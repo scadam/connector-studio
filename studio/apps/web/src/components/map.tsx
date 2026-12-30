@@ -1,5 +1,14 @@
 import { Box24Regular, Sparkle24Filled } from '@fluentui/react-icons';
-import { type Connection, COPILOT_PARTS, nameParts, noteOf, PATH_FACTS, type PathId, PATHS } from '@studio/core';
+import {
+  type Connection,
+  COPILOT_PARTS,
+  nameParts,
+  noteOf,
+  OPTIONS,
+  PATH_FACTS,
+  type PathId,
+  PATHS,
+} from '@studio/core';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { PartIcon, WherePluginsWork } from './parts.tsx';
@@ -173,12 +182,16 @@ export function ConnectionMap({ connections }: { connections: Connection[] }) {
           </Link>
           <p className="map-head" style={{ left: hubX, top: hubY(0) - hubHeight / 2 - HEAD + 4 }}>
             <b>Five paths</b>
-            <Link to="/paths?view=compare">What each lets you do</Link>
+            <Link to="/guide?topic=options">What each lets you do</Link>
           </p>
           {PATHS.map((path, i) => (
             <Link
               key={path}
-              to={used.has(path) ? `/connections?path=${path}` : `/paths?on=${path}`}
+              to={
+                used.has(path)
+                  ? `/connections?path=${path}`
+                  : `/guide?topic=options&id=${OPTIONS.find((o) => o.path === path)!.id}`
+              }
               className={`map-hub ${used.has(path) ? '' : 'idle'} ${faint(path)}`}
               style={{ left: hubX, top: hubY(i), width: hubWidth, minHeight: hubHeight }}
               title={PATH_FACTS[path].line}

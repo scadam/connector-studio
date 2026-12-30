@@ -44,8 +44,8 @@ import { messageOf, reload, useAction, useQuery } from '../lib/query.ts';
 import { useStudio } from '../lib/studio.ts';
 import { useNames, useShared } from '../lib/workspace.ts';
 import { AreaIcon } from './area.tsx';
-import { isOpen, StartTip } from './start-tip.tsx';
 import { Button, Dialog, Field, Loading, Name, Note, Paged, PathTile, Pill, Switch, Tabs } from './ui.tsx';
+import { useWiqd, WiqdLine } from './wiqd.tsx';
 
 // ---- From a plan to a workspace -------------------------------------------------------------------------------------
 
@@ -65,7 +65,7 @@ export function BuildDialog({ order, onClose }: { order: Order; onClose: () => v
 function Plan({ order, onClose }: { order: Order; onClose: () => void }) {
   const shared = useShared();
   const building = useBuilding();
-  const pc = useQuery('overview', api.overview, 15_000).data?.helper;
+  const { ready } = useWiqd();
   const [parts, setParts] = useState(order.parts);
   if (!shared) return null;
   const possible = parts.filter((p) => p.have || !p.why);
@@ -116,19 +116,14 @@ function Plan({ order, onClose }: { order: Order; onClose: () => void }) {
             {plugins > 1
               ? `${plugins} plugins for Copilot, shared with you alone.`
               : `One plugin for Copilot, “${order.plugins[0]?.name}”, shared with you alone.`}{' '}
-            <span className="muted">
-              {isOpen(pc) ? `WIQD on ${pc!.machine} brings it there, in a few minutes.` : ''}
-            </span>
+            <span className="muted">{ready ? 'WIQD brings it there, in a few minutes.' : ''}</span>
           </span>
         </p>
       ) : null}
       {busy ? (
         <Note>“{building.order.name}” is being created. This one can follow after that.</Note>
-      ) : plugins && !isOpen(pc) ? (
-        <Note tone="warn">
-          The Start-Studio window on your PC is closed. Until somebody opens it, whatever needs WIQD waits in line.{' '}
-          <StartTip />
-        </Note>
+      ) : plugins ? (
+        <WiqdLine quiet />
       ) : null}
     </Dialog>
   );
@@ -224,7 +219,7 @@ function Progress({ onClose }: { onClose: () => void }) {
                   Look at it
                 </Button>
               ) : null}
-              {workspace && plugin ? <Button onClick={() => show('/show?view=ready')}>Get ready</Button> : null}
+              {workspace && plugin ? <Button onClick={() => show('/show?tab=ready')}>Get ready</Button> : null}
             </span>
           </>
         )

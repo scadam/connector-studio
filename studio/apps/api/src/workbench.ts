@@ -6,8 +6,15 @@ import type { Store, Stored } from './store.ts';
 
 export const person = (user: Person): Person => ({ id: user.id, name: user.name, upn: user.upn });
 
-/** What every part of the Studio shares: the activity log, the organization's rules and the queue for WIQD work. */
+/** Takes up work that is longer than a request. */
+export interface Starter {
+  start(user: User, job: Stored<'job'>): void;
+}
+
+/** What every part of the Studio shares: the activity log, the organization's rules and the line for longer work. */
 export class Workbench {
+  /** Whoever does the work. It is there before the first request. */
+  starter: Starter | null = null;
   private readonly store: Store;
   constructor(store: Store) {
     this.store = store;
@@ -54,7 +61,7 @@ export class Workbench {
     const open = (await this.store.list('job')).find(
       (j) => j.subjectId === subjectId && (j.state === 'queued' || j.state === 'running'),
     );
-    if (open) throw conflict('WIQD is already working on this.');
+    if (open) throw conflict('The Studio is already working on this.');
     const job: Job = {
       id: randomUUID(),
       kind,
@@ -64,11 +71,14 @@ export class Workbench {
       requestedBy: person(user),
       requestedAt: new Date().toISOString(),
       runner: '',
+      seenAt: null,
       startedAt: null,
       finishedAt: null,
       steps: [],
       error: '',
     };
-    return this.store.put('job', job);
+    const saved = await this.store.put('job', job);
+    this.starter?.start(user, saved);
+    return saved;
   }
 }

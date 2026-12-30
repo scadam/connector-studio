@@ -1,22 +1,6 @@
-import {
-  ArrowSwap24Regular,
-  Chat24Regular,
-  Checkmark16Regular,
-  Copy16Regular,
-  Eye20Regular,
-  Gavel20Regular,
-  Open16Regular,
-  Open20Regular,
-  Person24Regular,
-  Server24Regular,
-  ShieldLock20Regular,
-  Sparkle24Regular,
-  TextBulletListSquareSparkle24Regular,
-} from '@fluentui/react-icons';
+import { Checkmark16Regular, Copy16Regular, Open16Regular, Open20Regular } from '@fluentui/react-icons';
 import {
   type Code,
-  type Goal,
-  GOALS,
   huntingLink,
   numberOf,
   OPENS,
@@ -26,40 +10,13 @@ import {
   pathsOf,
   type Proof,
   proofOf,
-  PROOFS,
-  STOP_TEXT,
-  type StopId,
-  STOPS,
   type Trace,
 } from '@studio/core';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { day } from '../lib/format.ts';
 import { HAS_LABEL } from './controls.tsx';
-import { Button, Dialog, StatusPill, Tabs, Tile } from './ui.tsx';
-
-export const STOP_ICON: Record<StopId, ReactNode> = {
-  person: <Person24Regular />,
-  question: <Chat24Regular />,
-  copilot: <Sparkle24Regular />,
-  call: <ArrowSwap24Regular />,
-  system: <Server24Regular />,
-  answer: <TextBulletListSquareSparkle24Regular />,
-};
-/** Each stop keeps its color wherever it appears. */
-export const STOP_TONE: Record<StopId, string> = {
-  person: 'plain',
-  question: 'direct',
-  copilot: 'gateway',
-  call: 'registered',
-  system: 'private',
-  answer: 'managed',
-};
-export const GOAL_ICON: Record<Goal, ReactNode> = {
-  observe: <Eye20Regular />,
-  secure: <ShieldLock20Regular />,
-  govern: <Gavel20Regular />,
-};
+import { Button, Dialog, StatusPill, Tabs } from './ui.tsx';
 
 /** The product that somebody opens for it. */
 export const OwnerTag = ({ of }: { of: Pick<Proof, 'owner'> }) => (
@@ -84,52 +41,6 @@ export function PathMarks({ of }: { of: Proof }) {
 
 /** What somebody opens, and why it has nothing to show for the question that was just asked. */
 export type OpenProof = (id: string, missing?: string) => void;
-
-/** One thing to show, as a row that opens everything about it. */
-export const ProofRow = ({ of, missing, onOpen }: { of: Proof; missing: string; onOpen: OpenProof }) => (
-  <button
-    type="button"
-    className={`proof-row ${missing ? 'missing' : ''}`}
-    {...(missing ? { title: missing } : {})}
-    onClick={() => onOpen(of.id, missing)}
-  >
-    <span className="row">
-      <OwnerTag of={of} />
-      {missing ? <small>Not here</small> : null}
-    </span>
-    <b className="clip-2">{of.title}</b>
-  </button>
-);
-
-/** Everything for one goal, along the way of a question. */
-export const Board = ({ goal, onOpen }: { goal: Goal; onOpen: (id: string) => void }) => (
-  <div className="board fill">
-    {STOPS.map((stop) => (
-      <section key={stop} aria-label={STOP_TEXT[stop].title}>
-        <header>
-          <Tile tone={STOP_TONE[stop]} size="s">
-            {STOP_ICON[stop]}
-          </Tile>
-          <span className="grow">
-            <h2 className="clip">{STOP_TEXT[stop].title}</h2>
-            <small className="muted clip-2">{STOP_TEXT[stop].text}</small>
-          </span>
-        </header>
-        {PROOFS.filter((p) => p.goal === goal && p.stop === stop).map((p) => (
-          <button key={p.id} type="button" className="card tap board-proof" onClick={() => onOpen(p.id)}>
-            <span className="row">
-              <OwnerTag of={p} />
-              {p.status === 'released' ? null : <small className="muted">Preview</small>}
-            </span>
-            <b className="clip-3">{p.title}</b>
-            {p.open ? <span className="where-to clip-2">{p.open.path}</span> : null}
-            <PathMarks of={p} />
-          </button>
-        ))}
-      </section>
-    ))}
-  </div>
-);
 
 /** Copies something, and says so for a moment. */
 export function CopyButton({ text, label, compact = false }: { text: string; label: string; compact?: boolean }) {
@@ -268,9 +179,6 @@ export function ProofDialog({
     >
       <div className="row wrap proof-tags">
         <OwnerTag of={proof} />
-        <span className="small muted">
-          {GOALS[proof.goal].title}: {STOP_TEXT[proof.stop].title.toLowerCase()}
-        </span>
         <StatusPill status={proof.status} />
       </div>
       <div className={`proof-body ${code ? 'coded' : ''}`}>

@@ -27,9 +27,10 @@ import {
   type SystemEntry,
   type Use,
   USES,
+  WAY_TEXT,
 } from '@studio/core';
 import { type ReactNode, useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { AreaIcon, NeedIcon, NeedPill, needTone } from '../components/area.tsx';
 import { Button, Dialog, Empty, Field, Paged, Tabs } from '../components/ui.tsx';
 import { api as studio } from '../lib/api.ts';
@@ -38,20 +39,23 @@ import { useQuery } from '../lib/query.ts';
 import { API, MCP } from '../lib/systems.ts';
 import { ConnectorAnswer, ConnectorList, connectorsFor, Fact } from './connectors.tsx';
 import { DemoList } from './demos.tsx';
+import { YourGateways } from './gateways.tsx';
 
-type View = 'mcp' | 'api' | 'connectors' | 'demos';
+type View = 'mcp' | 'api' | 'connectors' | 'gateways' | 'demos';
 
 /** Why each tab is there, in one line below the title. */
 const PURPOSE: Record<View, ReactNode> = {
   mcp: 'Ready-made connections that suppliers run for AI assistants, called MCP servers. Pick one to see what you need first.',
   api: 'Systems with an ordinary REST API. A gateway, yours or that of Microsoft, turns the API into tools for Copilot.',
   connectors: <ConnectorAnswer />,
+  gateways:
+    'A gateway brings many systems at once. It is your own checkpoint: every call stops here first, and only approved tools get through.',
   demos: 'Stand-ins for well-known systems, filled with made-up data. Copilot can look things up and change them.',
 };
 
 export function Systems() {
   const [params, setParams] = useSearchParams();
-  const view = (['api', 'connectors', 'demos'] as const).find((v) => v === params.get('view')) ?? 'mcp';
+  const view = (['api', 'connectors', 'gateways', 'demos'] as const).find((v) => v === params.get('view')) ?? 'mcp';
   const need = (NEEDS as readonly string[]).includes(params.get('need') ?? '') ? (params.get('need') as Need) : 'all';
   const area = params.get('area') ?? '';
   const how = USES.find((u) => u === params.get('how')) ?? 'all';
@@ -103,23 +107,26 @@ export function Systems() {
             { id: 'mcp', label: 'MCP servers', count: found.mcp.length },
             { id: 'api', label: 'REST APIs', count: found.api.length },
             { id: 'connectors', label: 'Connectors', count: connectors },
+            { id: 'gateways', label: 'Gateways' },
             { id: 'demos', label: 'Demo systems', count: demos.length },
           ]}
         />
         <span className="end">
-          <span className="search">
-            <Search20Regular />
-            <input
-              className="input"
-              aria-label="Find a system"
-              placeholder="Find a system"
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-            />
-          </span>
+          {view === 'gateways' ? null : (
+            <span className="search">
+              <Search20Regular />
+              <input
+                className="input"
+                aria-label="Find a system"
+                placeholder="Find a system"
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+              />
+            </span>
+          )}
         </span>
         <p className="purpose muted">
-          {guessed && view !== 'connectors'
+          {guessed && view !== 'connectors' && view !== 'gateways'
             ? `Nothing is called “${text.trim()}”. Did you mean one of these?`
             : PURPOSE[view]}
         </p>
@@ -127,6 +134,8 @@ export function Systems() {
 
       {view === 'demos' ? (
         <DemoList text={text} chosen={chosen} onChoose={setChosen} />
+      ) : view === 'gateways' ? (
+        <YourGateways />
       ) : view === 'connectors' ? (
         <ConnectorList
           text={text}
@@ -304,6 +313,16 @@ function Details({ entry, tested, onOther }: { entry: SystemEntry; tested: strin
           </>
         ) : entry.url ? (
           <>
+            {!api && entry.way ? (
+              <Fact label="Sign-in">
+                {WAY_TEXT[entry.way].say}{' '}
+                <Link
+                  to={`/guide?${new URLSearchParams({ topic: 'signin', way: WAY_TEXT[entry.way].way, url: entry.url })}`}
+                >
+                  What that means
+                </Link>
+              </Fact>
+            ) : null}
             <Fact label="Its tools">{entry.changes ? 'Can also change data.' : 'Only look things up.'}</Fact>
             <Fact label="Our test">{testOf(entry, tested)}</Fact>
           </>

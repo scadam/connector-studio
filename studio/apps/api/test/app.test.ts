@@ -28,6 +28,8 @@ import { Problem } from '../src/problem.ts';
 import { sampleCloud, sampleConnections } from '../src/sample.ts';
 import type { ToolCall } from '../src/services/signals.ts';
 import { fromDocument, MemoryStore, toDocument } from '../src/store.ts';
+import { MemoryVault } from '../src/work/vault.ts';
+import { ByHand, signedIn } from './by-hand.ts';
 
 const people: Record<string, { name: string; rights: Right[] }> = {
   maker: { name: 'Maker', rights: ['view', 'build'] },
@@ -41,7 +43,7 @@ const auth: Auth = {
     const key = header?.replace('Bearer ', '') ?? '';
     const found = people[key];
     if (!found) throw new Problem(401, 'sign_in', 'Sign in to continue.');
-    return { id: key, name: found.name, upn: `${key}@contoso.com`, rights: found.rights, token: key };
+    return { id: key, name: found.name, upn: `${key}@contoso.com`, rights: found.rights, token: key, origin: '' };
   },
   tokenFor: async () => 'token',
 };
@@ -70,6 +72,7 @@ const draft = {
 let app: FastifyInstance;
 let store: MemoryStore;
 let cloud: Cloud;
+let work: ByHand;
 
 const SENT: Sent = {
   trace: 'a'.repeat(32),
@@ -116,7 +119,15 @@ beforeEach(async () => {
       route: null,
     })),
   };
-  app = await buildApp({ config: readConfig({ STUDIO_MODE: 'sample' }), store, auth, cloud });
+  await signedIn(store);
+  app = await buildApp({
+    config: readConfig({ STUDIO_MODE: 'sample' }),
+    store,
+    auth,
+    cloud,
+    vault: new MemoryVault(),
+    worker: (parts) => (work = new ByHand(parts)),
+  });
 });
 
 const create = async (body: object = draft) =>
@@ -192,7 +203,7 @@ describe('a system that is registered in Agent 365', () => {
   });
 });
 
-it('has the helper take out a system that the Studio registered, once its connection goes', async () => {
+it('takes out a system that it registered, once its connection goes', async () => {
   const url = 'https://agent365.svc.cloud.microsoft/agents/servers/ext_trips/tenants/t';
   const ref = 'https://trips.contoso.com/mcp';
   const builtFrom = [{ id: 'server', kind: 'mcp', name: 'Trips', ref, accounts: ['work'] }];
@@ -202,15 +213,13 @@ it('has the helper take out a system that the Studio registered, once its connec
   expect(await store.list('job')).toEqual([]);
 
   const c = await create(input);
-  await call('maker', 'POST', `/connections/${c.id}/registered`, { name: 'ext_trips_123', appId: SENT_BY });
+  const user = { ...people.maker!, id: 'maker', upn: '', token: '', origin: '' };
+  await work.parts.connections.registered(user, c.id, { name: 'ext_trips_123', appId: SENT_BY });
   expect((await call('maker', 'DELETE', `/connections/${c.id}`)).status).toBe(204);
-  const { body } = await call('maker', 'POST', '/jobs/claim', { machine: 'PC', wiqd: '1.4.0' });
-  expect(body).toMatchObject({
+  expect(await work.take()).toMatchObject({
     job: { kind: 'server.close', subjectName: c.displayName },
     close: { name: 'ext_trips_123', environmentId: '' },
   });
-  const finished = await call('maker', 'POST', `/jobs/${body.job.id}/finish`, { machine: 'PC', ok: true, steps: [] });
-  expect(finished.status).toBeLessThan(300);
 });
 
 it("leaves another vendor's gateway alone, and doesn't pretend to test what is behind it", async () => {
@@ -560,7 +569,13 @@ it('introduces itself to suppliers that look it up, who have no account here', a
 it('opens at every address of a page, also at one that names a system', async () => {
   const web = mkdtempSync(join(tmpdir(), 'studio-web-'));
   writeFileSync(join(web, 'index.html'), 'the page');
-  const site = await buildApp({ config: readConfig({ STUDIO_MODE: 'sample', WEB_ROOT: web }), store, auth, cloud });
+  const site = await buildApp({
+    config: readConfig({ STUDIO_MODE: 'sample', WEB_ROOT: web }),
+    store,
+    auth,
+    cloud,
+    vault: new MemoryVault(),
+  });
   const status = async (url: string) => (await site.inject({ method: 'GET', url })).statusCode;
   expect(await status('/connect?kind=api&system=ukg-pro&in-hostname=service5.ultipro.com')).toBe(200);
   expect(await status('/connections/1?view=test')).toBe(200);
@@ -693,28 +708,28 @@ describe('a private path without a gateway', () => {
     found: ['10.50.1.12'],
     connected: true,
     tls: 'TLS 1.3',
+    nameServers: [],
+    issuer: '',
+    problem: '',
   };
-  /** Takes a connection to the point where the helper has work, and hands that work over. */
+  /** Takes a connection to the point where WIQD has work. */
   const claim = async () => {
     const c = await create(inside);
     await call('maker', 'POST', `/connections/${c.id}/submit`);
     await call('approver', 'POST', `/connections/${c.id}/approve`);
     await call('maker', 'POST', `/connections/${c.id}/publish`);
-    const { body } = await call('maker', 'POST', '/jobs/claim', { machine: 'PC1' });
-    return { id: c.id, work: body };
+    return { id: c.id, job: (await work.take())! };
   };
-  const finish = (job: string, body: object) =>
-    call('maker', 'POST', `/jobs/${job}/finish`, { machine: 'PC1', ...body });
 
   it('publishes nothing on a gateway, and goes live once WIQD has created it', async () => {
-    const { id, work } = await claim();
-    expect(work).toMatchObject({
+    const { id, job } = await claim();
+    expect(job).toMatchObject({
       network: { region: 'westus', host: 'hr.internal.contoso.com' },
       connector: { serverUrl: 'https://hr.internal.contoso.com/mcp' },
     });
     expect(cloud.publish).not.toHaveBeenCalled();
     const until = '2027-06-25T10:00:00.000Z';
-    await finish(work.job.id, { ok: true, result: { connectorId: 'shared_1', until, networkTest: found } });
+    await job.done({ connectorId: 'shared_1', until, networkTest: found });
     expect((await call('maker', 'GET', `/connections/${id}`)).body).toMatchObject({
       state: 'live',
       reference: { id: 'shared_1', until },
@@ -724,19 +739,20 @@ describe('a private path without a gateway', () => {
   });
 
   it('leaves nothing at Microsoft once it is retired, although WIQD cannot delete it', async () => {
-    const { id, work } = await claim();
-    await finish(work.job.id, { ok: true, result: { connectorId: 'shared_1', networkTest: found } });
+    const { id, job } = await claim();
+    await job.done({ connectorId: 'shared_1', networkTest: found });
     await call('maker', 'POST', `/connections/${id}/retire`);
-    const { body } = await call('maker', 'POST', '/jobs/claim', { machine: 'PC1' });
-    expect(body.job.kind).toBe('server.close');
-    expect(body.close).toEqual({ name: 'shared_1', environmentId: expect.stringMatching(/./) });
+    expect(await work.take()).toMatchObject({
+      job: { kind: 'server.close' },
+      close: { name: 'shared_1', environmentId: expect.stringMatching(/./) },
+    });
   });
 
   it('stays unpublished when the environment cannot reach the system, and says why', async () => {
-    const { id, work } = await claim();
+    const { id, job } = await claim();
     const problem = 'Nothing answered at 10.50.1.12.';
     const networkTest = { ...found, connected: false, problem };
-    await finish(work.job.id, { ok: false, error: problem, result: { networkTest } });
+    await job.done({ networkTest }, problem);
     expect((await call('maker', 'GET', `/connections/${id}`)).body).toMatchObject({
       state: 'approved',
       deployed: null,
@@ -805,6 +821,20 @@ it('warns when two people edit the same connection', async () => {
 });
 
 describe('WIQD work', () => {
+  it('has to wait until an administrator gave WIQD its sign-in, and says so', async () => {
+    const { id } = await approved();
+    await call('maker', 'POST', `/connections/${id}/publish`);
+    const { body: p } = await call('maker', 'POST', '/plugins', plugin([id]));
+    await store.remove('signing', 'current');
+    const refused = await call('maker', 'POST', `/plugins/${p.id}/deploy`);
+    expect(refused).toMatchObject({ status: 409, body: { error: 'wiqd_sign_in' } });
+    expect(await work.take()).toBeNull();
+    const given = { signIn: 'x'.repeat(400), terms: true };
+    expect((await call('maker', 'PUT', '/deployment', given)).status).toBe(403);
+    // Nobody can hand it over without agreeing to WIQD's terms.
+    expect((await call('admin', 'PUT', '/deployment', { signIn: given.signIn })).status).toBe(400);
+  });
+
   const plugin = (connections: string[]) => ({
     name: 'Case desk',
     summary: 'Raise and follow IT cases.',
@@ -818,29 +848,25 @@ describe('WIQD work', () => {
     connections,
   });
 
-  it('goes to one runner, which reports back what it created', async () => {
+  it('is done once, and the plugin and its connection know what came out of it', async () => {
     const { id } = await approved();
     await call('maker', 'POST', `/connections/${id}/publish`);
     const { body: p } = await call('maker', 'POST', '/plugins', plugin([id]));
     expect((await call('maker', 'POST', `/plugins/${p.id}/deploy`)).status).toBe(202);
     expect((await call('maker', 'POST', `/plugins/${p.id}/deploy`)).status).toBe(409);
 
-    const claimed = await call('maker', 'POST', '/jobs/claim', { machine: 'PC1', wiqd: '1.4.0' });
-    expect(claimed.body.bundle).toMatchObject({
+    const job = (await work.take())!;
+    expect(job.bundle).toMatchObject({
       slug: 'case-desk',
       connectors: [{ auth: { type: 'oauth' } }],
       share: { emails: ['maker@contoso.com'] },
     });
-    expect((await call('admin', 'POST', '/jobs/claim', { machine: 'PC2' })).status).toBe(204);
-    expect(
-      (await call('maker', 'POST', `/jobs/${claimed.body.job.id}/finish`, { machine: 'PC2', ok: true })).status,
-    ).toBe(409);
-
-    const { hash } = claimed.body.bundle.connectors[0].auth;
-    await call('maker', 'POST', `/jobs/${claimed.body.job.id}/finish`, {
-      machine: 'PC1',
-      ok: true,
-      result: { titleId: 'T_1', appId: 'A_1', references: [{ connectionId: id, id: 'auth-1', hash }] },
+    const { auth: signIn } = job.bundle!.connectors[0]!;
+    const hash = signIn.type === 'oauth' ? signIn.hash : '';
+    await job.done({
+      titleId: 'T_1',
+      appId: 'A_1',
+      references: [{ connectionId: id, id: 'auth-1', hash, until: '' }],
     });
     expect((await call('maker', 'GET', `/plugins/${p.id}`)).body).toMatchObject({
       state: 'deployed',

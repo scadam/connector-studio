@@ -5,10 +5,10 @@ const base = {
   stage: 'prepare',
   busy: '',
   error: null,
-  pc: { node: '24.23.0', az: '2.94.1', wiqd: '1.4.0', terms: true, checked: true },
+  pc: { az: '2.94.1', wiqd: '1.4.0', terms: true, checked: true },
   azure: { upn: 'admin@contoso.onmicrosoft.com', tenantId: ID, tenant: 'contoso.onmicrosoft.com' },
   administrator: true,
-  wiqd: { account: 'admin@contoso.onmicrosoft.com', skipped: false },
+  wiqd: { account: 'admin@contoso.onmicrosoft.com', until: '2027-03-30T10:00:00Z', skipped: false },
   subscriptions: [{ id: ID, name: 'Contoso demo subscription with a long name', owner: true }],
   regions: [
     { id: 'eastus2', name: 'East US 2' },
@@ -34,8 +34,6 @@ const base = {
   problems: [],
   studioUrl: '',
   workspace: '',
-  sample: { busy: false, url: '' },
-  runner: { state: 'off', detail: '', steps: [], recent: [] },
   log: 'setup.log',
 };
 
@@ -66,22 +64,27 @@ export const SETUP_VIEWS = {
   'setup-1-missing': {
     ...base,
     pc: { ...base.pc, az: '', wiqd: '', terms: false },
-    error: { message: "WIQD didn't install. The network blocked the download.", fix: 'https://example.com' },
+    error: { message: "The Azure CLI didn't install. The network blocked the download.", fix: 'https://example.com' },
   },
   'setup-2-sign-in': {
     ...base,
     stage: 'sign-in',
     azure: null,
-    wiqd: { account: '', skipped: false },
-    sample: { busy: false, url: 'http://127.0.0.1:58123' },
+    pc: { ...base.pc, wiqd: '', terms: false },
+    wiqd: { account: '', until: '', skipped: false },
   },
-  'setup-2-half': {
+  'setup-2-terms': {
     ...base,
     stage: 'sign-in',
-    busy: 'wiqd',
+    pc: { ...base.pc, wiqd: '', terms: false },
+    wiqd: { account: '', until: '', skipped: false },
+  },
+  'setup-2-paste': {
+    ...base,
+    stage: 'sign-in',
     administrator: false,
-    wiqd: { account: '', skipped: false },
-    sample: { busy: true, url: '' },
+    wiqd: { account: '', until: '', skipped: false },
+    error: { message: "WIQD doesn't accept this sign-in.", fix: 'Open the window and make a new one.' },
   },
   'setup-3-choose': { ...base, stage: 'choose', error: { message: long, fix: 'Choose another region.' } },
   'setup-3-unfinished': {
@@ -112,36 +115,6 @@ export const SETUP_VIEWS = {
     added: ['private', 'extended', 'apim', 'managed', 'studio'],
     studioUrl: 'https://ca-studio.contoso-1a2b3c4d.eastus2.azurecontainerapps.io',
     problems: [`Salesforce (demo, via API Management): ${long}`],
-    runner: {
-      state: 'ready',
-      detail: '',
-      steps: [],
-      recent: [
-        { name: 'Contoso Employee Help', kind: 'plugin.deploy', ok: true, at: '', error: '' },
-        { name: 'Field Service', kind: 'plugin.package', ok: true, at: '', error: '' },
-        { name: 'Travel', kind: 'plugin.deploy', ok: false, at: '', error: 'No sign-in' },
-        { name: 'Microsoft Learn (via Microsoft)', kind: 'connector.create', ok: true, at: '', error: '' },
-      ],
-    },
-  },
-  'setup-5-working': {
-    ...base,
-    stage: 'ready',
-    studioUrl: 'https://ca-studio.contoso-1a2b3c4d.eastus2.azurecontainerapps.io',
-    runner: {
-      state: 'working',
-      detail: 'Contoso Employee Help',
-      steps: [
-        'Create the project',
-        'Add skills',
-        'Add connections',
-        'Check it',
-        'Set up sign-in',
-        'Deploy it',
-        'Share it',
-      ].map((title, i) => ({ id: title, title, state: i < 3 ? 'done' : i === 3 ? 'running' : 'waiting' })),
-      recent: [],
-    },
   },
   'setup-6-remove': {
     ...base,
@@ -149,8 +122,7 @@ export const SETUP_VIEWS = {
     busy: 'remove',
     startedAt: Date.now() - 95_000,
     tiles: [
-      { id: 'plugins', title: 'Plugins in Microsoft 365', state: 'done', detail: '' },
-      { id: 'servers', title: 'Systems in Agent 365', state: 'done', detail: '' },
+      { id: 'microsoft', title: 'Plugins, and systems in Agent 365', state: 'done', detail: '' },
       { id: 'azure', title: 'Everything in Azure', state: 'working', detail: 'Azure is deleting the resource group' },
       { id: 'apps', title: 'Sign-in apps', state: 'done', detail: '' },
     ],

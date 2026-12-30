@@ -1,6 +1,6 @@
 **/node_modules
 **/dist
-apps/local
+apps/setup
 e2e
 infra
 test-results

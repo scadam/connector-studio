@@ -81,20 +81,39 @@ describe('discoverMcp', () => {
     expect(signIn.tokenEndpoint).toContain('/oauth2/v2.0/token');
   });
 
-  it('recognizes a supplier that registers apps automatically', async () => {
+  // Copilot can register itself only where it also gets a secret: https://learn.microsoft.com/plugins/plugin-authentication-dynamic-client-registration
+  it.each([
+    ['hands out secrets', { registration_endpoint: 'https://id.example.com/register' }, 'oauth-dynamic'],
+    [
+      'also takes secrets',
+      {
+        registration_endpoint: 'https://id.example.com/register',
+        token_endpoint_auth_methods_supported: ['none', 'client_secret_post'],
+      },
+      'oauth-dynamic',
+    ],
+    [
+      'gives no secret',
+      {
+        registration_endpoint: 'https://id.example.com/register',
+        token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'],
+      },
+      'oauth',
+    ],
+    ['only looks an app up at its own address', { client_id_metadata_document_supported: true }, 'oauth'],
+  ])('knows what to do with a supplier that %s', async (_, metadata, kind) => {
     const { fetch } = fakeFetch({
       [URL_MCP]: () => new Response('', { status: 401, headers: { 'www-authenticate': 'Bearer' } }),
       'https://ess.example.com/.well-known/oauth-protected-resource': () =>
         json({ authorization_servers: ['https://id.example.com'] }),
       'https://id.example.com/.well-known/oauth-authorization-server': () =>
-        json({
-          token_endpoint: 'https://id.example.com/token',
-          registration_endpoint: 'https://id.example.com/register',
-          code_challenge_methods_supported: ['S256'],
-        }),
+        json({ token_endpoint: 'https://id.example.com/token', ...metadata }),
     });
     const { signIn } = await discoverMcp(URL_MCP, fetch);
-    expect(signIn).toMatchObject({ kind: 'oauth-dynamic', registrationEndpoint: 'https://id.example.com/register' });
+    expect(signIn.kind).toBe(kind);
+    expect(/secret/.test(signIn.evidence.join(' '))).toBe(
+      'token_endpoint_auth_methods_supported' in metadata && kind === 'oauth',
+    );
   });
 
   it('ignores sign-in addresses that are not https', async () => {

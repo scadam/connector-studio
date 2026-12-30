@@ -1,25 +1,17 @@
-import { type ControlId, controlsOf, controlsOn, type Goal, type Has, type Owner } from './controls.ts';
+import { type ControlId, controlsOf, controlsOn, type Has, type Owner } from './controls.ts';
 import { GATEWAY_FACTS, GATEWAY_KINDS, type GatewayKind, type Source, SOURCES, type Status } from './facts.ts';
 import type { Connection } from './model.ts';
 import { isOwnGateway, type Method, methodOf, METHODS_ON, type PathId, PATHS } from './paths.ts';
 
 /*
- * What somebody can observe, secure and govern while a question travels from a person to a system and back: in which
- * product, where to click, what to look for, and how long it takes. Whatever says "seen" was tried in a real tenant.
- * Every page that shows something in one of Microsoft's portals takes its words and links from here.
+ * What Microsoft's portals show while a question travels from a person to a system and back: in which product, where to
+ * click, what to look for, and how long it takes. Whatever says "seen" was tried in a real tenant. Every page that
+ * sends somebody to a portal takes its words and links from here.
  */
 
-/** The stops of a question on its way to a system and back. */
-export const STOPS = ['person', 'question', 'copilot', 'call', 'system', 'answer'] as const;
+/** The stops of a question on its way to a system and back. Without anybody in between, there is one less. */
+export const STOPS = ['question', 'copilot', 'call', 'gateway', 'system', 'answer'] as const;
 export type StopId = (typeof STOPS)[number];
-export const STOP_TEXT: Record<StopId, { title: string; text: string }> = {
-  person: { title: 'The person', text: 'Signs in with a work account' },
-  question: { title: 'The question', text: 'Is checked before Copilot starts' },
-  copilot: { title: 'Copilot', text: 'Chooses from what this person may use' },
-  call: { title: 'The call', text: 'Goes to the system, or through a gateway' },
-  system: { title: 'The system', text: 'Answers with what this person may see' },
-  answer: { title: 'The answer', text: 'Is checked, labeled and kept' },
-};
 
 /** What is known about the question that somebody follows, so that a search finds exactly this one. */
 export interface Trace {
@@ -38,7 +30,6 @@ export interface Code {
 /** One thing that somebody can show to others. */
 export interface Proof {
   id: string;
-  goal: Goal;
   stop: StopId;
   owner: Owner;
   title: string;
@@ -92,8 +83,7 @@ export const PROOFS: Proof[] = [
   // The person
   {
     id: 'signins',
-    goal: 'observe',
-    stop: 'person',
+    stop: 'question',
     owner: 'entra',
     title: 'Who signed in, and to which system',
     say: 'Copilot works in the name of the person who asks. For each system with a Microsoft sign-in, it gets a pass for exactly this person, and Microsoft Entra writes that down.',
@@ -120,8 +110,7 @@ export const PROOFS: Proof[] = [
   },
   {
     id: 'usage',
-    goal: 'observe',
-    stop: 'person',
+    stop: 'answer',
     owner: 'agent365',
     title: 'Who uses it, and what it costs',
     say: 'The admin center shows how many people use Cowork, for how many tasks, and how many credits that takes.',
@@ -134,8 +123,7 @@ export const PROOFS: Proof[] = [
   },
   {
     id: 'access',
-    goal: 'secure',
-    stop: 'person',
+    stop: 'question',
     owner: 'entra',
     title: 'Who gets in, and from which device',
     say: 'The rules that protect Microsoft 365 today protect Copilot as well: a second factor, a managed device, a known place. Your own system has an app in Entra, so the same rules can protect it too.',
@@ -149,8 +137,7 @@ export const PROOFS: Proof[] = [
   },
   {
     id: 'who-may',
-    goal: 'govern',
-    stop: 'person',
+    stop: 'question',
     owner: 'agent365',
     title: 'Who may use Cowork, and for how much',
     say: 'A spending policy decides who may use Cowork, and how many credits a person or a group may spend. Without such a policy, nobody gets in.',
@@ -163,7 +150,6 @@ export const PROOFS: Proof[] = [
   // The question
   {
     id: 'audit',
-    goal: 'observe',
     stop: 'question',
     owner: 'purview',
     title: 'Every question is on record',
@@ -196,7 +182,6 @@ export const PROOFS: Proof[] = [
   },
   {
     id: 'words',
-    goal: 'observe',
     stop: 'question',
     owner: 'purview',
     title: 'The words, for those who may read them',
@@ -226,7 +211,6 @@ export const PROOFS: Proof[] = [
   },
   {
     id: 'risky',
-    goal: 'observe',
     stop: 'question',
     owner: 'purview',
     title: 'Somebody notices risky use',
@@ -239,7 +223,6 @@ export const PROOFS: Proof[] = [
   },
   {
     id: 'dlp',
-    goal: 'secure',
     stop: 'question',
     owner: 'purview',
     title: 'Sensitive information stops here',
@@ -288,7 +271,6 @@ export const PROOFS: Proof[] = [
   },
   {
     id: 'web',
-    goal: 'govern',
     stop: 'question',
     owner: 'agent365',
     title: 'Whether a question may go to the web',
@@ -302,7 +284,6 @@ export const PROOFS: Proof[] = [
   // Copilot
   {
     id: 'inventory',
-    goal: 'observe',
     stop: 'copilot',
     owner: 'defender',
     title: 'Every plugin in one inventory',
@@ -331,7 +312,6 @@ export const PROOFS: Proof[] = [
   },
   {
     id: 'registry',
-    goal: 'observe',
     stop: 'copilot',
     owner: 'agent365',
     title: 'One list for administrators',
@@ -344,7 +324,6 @@ export const PROOFS: Proof[] = [
   },
   {
     id: 'own-data',
-    goal: 'secure',
     stop: 'copilot',
     owner: 'purview',
     title: 'Copilot sees only what the person may see',
@@ -359,7 +338,6 @@ export const PROOFS: Proof[] = [
   },
   {
     id: 'own-checks',
-    goal: 'secure',
     stop: 'copilot',
     owner: 'copilot',
     title: 'Copilot has checks of its own',
@@ -372,7 +350,6 @@ export const PROOFS: Proof[] = [
   },
   {
     id: 'who-gets',
-    goal: 'govern',
     stop: 'copilot',
     owner: 'agent365',
     title: 'Who gets a plugin',
@@ -389,20 +366,19 @@ export const PROOFS: Proof[] = [
   // The call
   {
     id: 'sent',
-    goal: 'observe',
     stop: 'call',
     owner: 'copilot',
     title: 'What was sent, and what came back',
     say: 'Copilot itself says how it found its answer: which tools it looked at, which one it called, what it sent, what came back, and how long that took.',
-    open: { url: '/plugins', path: 'A plugin, Try it' },
-    look: 'Ask a question on this page, then choose “The call”.',
+    open: { url: '/show', path: 'Show, then the stop “The call”' },
+    look: 'What was sent, what came back, and how long it took.',
     limit: 'Only the person who asks can see this. It is meant for tests.',
     code: [
       {
         with: 'WIQD',
         text: () =>
           lines(
-            '# The plugin page has a file with its questions. WIQD asks them all and gives each answer a score.',
+            '# Each plugin has a file with its questions. WIQD asks them all and gives each answer a score.',
             'wiqd plugin eval --config evals/plugin-evals.json --output .evals/results.html',
           ),
       },
@@ -413,8 +389,7 @@ export const PROOFS: Proof[] = [
   },
   {
     id: 'calls',
-    goal: 'observe',
-    stop: 'call',
+    stop: 'gateway',
     owner: 'purview',
     title: 'Each single call, with its result',
     say: 'At the Agent 365 Tooling Gateway, and at an Azure AI Gateway with its checks on, Purview also records the call itself: which tool, which server, for whom, and whether it worked.',
@@ -443,11 +418,10 @@ export const PROOFS: Proof[] = [
   },
   {
     id: 'danger',
-    goal: 'secure',
-    stop: 'call',
+    stop: 'gateway',
     owner: 'defender',
-    title: 'Defender stops a dangerous call',
-    say: 'Defender reads a call while it happens. It stops hidden instructions, secrets on their way out and suspicious addresses, and it raises an alert.',
+    title: 'Defender can stop a dangerous call',
+    say: 'Defender reads a call while it happens. With a rule of yours, it stops hidden instructions, secrets on their way out and suspicious addresses, and it raises an alert.',
     open: {
       url: `${DEFENDER}/securitysettings/security_for_ai?tabid=realTimeProtection`,
       path: 'Settings, Security for AI, Policies & rules, Real-time protection',
@@ -460,8 +434,7 @@ export const PROOFS: Proof[] = [
   },
   {
     id: 'approved',
-    goal: 'secure',
-    stop: 'call',
+    stop: 'gateway',
     owner: 'agent365',
     title: 'Only tools that you approved',
     say: 'Nobody can call a tool that is not approved, even if the system offers it. You can switch off a single tool, and leave the others alone.',
@@ -473,8 +446,21 @@ export const PROOFS: Proof[] = [
     source: SOURCES.manageServers,
   },
   {
+    id: 'addresses',
+    stop: 'call',
+    owner: 'own',
+    title: 'Only Copilot gets in',
+    say: 'Microsoft publishes the addresses that the calls of Copilot come from. A firewall or a gateway can let in only those, on top of the sign-in.',
+    open: { url: '/guide?topic=network', path: 'Guide, Network' },
+    look: 'The address of a call here, and the same address in the list from Microsoft.',
+    limit: 'The addresses are the same for every customer of Microsoft. So they never replace the sign-in.',
+    works: (path) => (path === 'extended' ? 'moot' : 'yes'),
+    status: 'released',
+    seen: 'On December 30, 2026: the address of a call from Copilot was on the list.',
+    source: SOURCES.egress,
+  },
+  {
     id: 'asks-first',
-    goal: 'secure',
     stop: 'call',
     owner: 'copilot',
     title: 'Copilot asks before it changes something',
@@ -486,8 +472,7 @@ export const PROOFS: Proof[] = [
   },
   {
     id: 'server-yes',
-    goal: 'govern',
-    stop: 'call',
+    stop: 'gateway',
     owner: 'agent365',
     title: 'An administrator approves each system',
     say: 'Whoever registers a system in Agent 365 sends a request. An administrator sees who runs it and what its tools do, and decides.',
@@ -501,8 +486,7 @@ export const PROOFS: Proof[] = [
   },
   {
     id: 'data-policy',
-    goal: 'govern',
-    stop: 'call',
+    stop: 'gateway',
     owner: 'power',
     title: 'The data policies that you already have',
     say: 'Many organizations have decided in Power Platform which connectors people may use. A server that you build from connectors follows the same data policies, so you don’t have to start again.',
@@ -517,12 +501,11 @@ export const PROOFS: Proof[] = [
   },
   {
     id: 'own-gateway',
-    goal: 'govern',
-    stop: 'call',
+    stop: 'gateway',
     owner: 'own',
     title: 'Your own gateway stays in charge',
     say: 'A call can go through a gateway of your own, in Azure or from another vendor. It decides, limits and writes a log. Agent 365 can list the systems behind it.',
-    open: { url: '/paths?view=gateways', path: 'Choose, Your gateways' },
+    open: { url: '/systems?view=gateways', path: 'Systems, Gateways' },
     look: 'Your gateway, and the systems behind it.',
     limit: 'Only for a system behind your gateway. On the other paths, no gateway of yours sees the call.',
     works: (path) => (isOwnGateway(path) ? 'yes' : 'no'),
@@ -534,12 +517,11 @@ export const PROOFS: Proof[] = [
   // The system
   {
     id: 'system-log',
-    goal: 'observe',
     stop: 'system',
     owner: 'own',
     title: 'The system knows who asked',
     say: 'The log of the system itself shows the name of the person, and not that of a robot. So it fits into the audits that you do already.',
-    open: { url: '/connections', path: 'A connection, Route' },
+    open: { url: '/show', path: 'Show, then the stop “The system”' },
     look: 'The address that a call came from, and the person in it.',
     control: 'person',
     status: 'released',
@@ -547,8 +529,32 @@ export const PROOFS: Proof[] = [
     source: SOURCES.coworkPlugins,
   },
   {
+    id: 'reported',
+    stop: 'system',
+    owner: 'purview',
+    title: 'The system reports each call itself',
+    say: 'A system of your own can tell Purview about each call: who, which tool, when and from where. So Purview has the call on every route, even where no gateway records it.',
+    open: AUDIT,
+    look: 'The activity ConnectedAIAppInteraction. Person, tool, system, address and program are all filled in. Microsoft says that DSPM shows it too: Activity explorer, “AI activities”, enterprise AI apps.',
+    wait: 'Less than 40 minutes.',
+    limit: 'It never holds what was asked or answered. Only systems that you run yourself can do this.',
+    code: [
+      { with: 'PowerShell', text: searchAudit('ConnectedAIAppInteraction') },
+      {
+        with: 'Microsoft Graph',
+        text: () =>
+          lines(
+            '# The system sends this after each call. It needs the permission ContentActivity.Write.',
+            'POST https://graph.microsoft.com/v1.0/users/{person}/dataSecurityAndGovernance/activities/contentActivities',
+          ),
+      },
+    ],
+    status: 'released',
+    seen: 'On December 30, 2026, in the audit log: calls from Copilot to the demo systems, within 35 minutes.',
+    source: SOURCES.contentActivities,
+  },
+  {
     id: 'own-account',
-    goal: 'secure',
     stop: 'system',
     owner: 'entra',
     title: 'Everybody keeps their own permissions',
@@ -561,7 +567,6 @@ export const PROOFS: Proof[] = [
   },
   {
     id: 'private',
-    goal: 'secure',
     stop: 'system',
     owner: 'own',
     title: 'No address on the internet',
@@ -575,7 +580,6 @@ export const PROOFS: Proof[] = [
   },
   {
     id: 'reviews',
-    goal: 'govern',
     stop: 'system',
     owner: 'entra',
     title: 'Somebody looks again, regularly',
@@ -589,7 +593,6 @@ export const PROOFS: Proof[] = [
   // The answer
   {
     id: 'case',
-    goal: 'observe',
     stop: 'answer',
     owner: 'purview',
     title: 'Everything in one case',
@@ -601,7 +604,6 @@ export const PROOFS: Proof[] = [
   },
   {
     id: 'dashboard',
-    goal: 'observe',
     stop: 'answer',
     owner: 'defender',
     title: 'All AI risks on one page',
@@ -613,7 +615,6 @@ export const PROOFS: Proof[] = [
   },
   {
     id: 'label',
-    goal: 'secure',
     stop: 'answer',
     owner: 'purview',
     title: 'The answer keeps the label',
@@ -624,7 +625,6 @@ export const PROOFS: Proof[] = [
   },
   {
     id: 'retention',
-    goal: 'govern',
     stop: 'answer',
     owner: 'purview',
     title: 'How long questions and answers are kept',
@@ -723,7 +723,7 @@ export const ROLES: Role[] = [
       {
         question: 'Can our data end up in the wrong hands?',
         answer:
-          'Copilot sees only what the person may see anyway. And a question with sensitive information can be stopped before any system hears of it.',
+          'If people sign in as themselves, Copilot sees only what they may see anyway. And a question with sensitive information can be stopped before any system hears of it.',
         proof: 'dlp',
       },
       {
@@ -751,7 +751,8 @@ export const ROLES: Role[] = [
     asks: [
       {
         question: 'Which plugins and systems do we have?',
-        answer: 'One list in the admin center has them all, with their publisher and their status.',
+        answer:
+          'The admin center lists every plugin, and each system that is registered there, with its publisher and its status.',
         proof: 'registry',
       },
       {
@@ -761,7 +762,8 @@ export const ROLES: Role[] = [
       },
       {
         question: 'How do I switch something off, right now?',
-        answer: 'A plugin, a server or a single tool: each has a switch of its own.',
+        answer:
+          'Block a plugin or a single tool in the admin center. Allow some minutes. At your own gateway, it takes seconds.',
         proof: 'approved',
       },
       {
@@ -789,7 +791,7 @@ export const ROLES: Role[] = [
       {
         question: 'What if a system answers with a trap?',
         answer:
-          'Copilot looks for hidden instructions itself. At the gateway, Defender checks each call once more, and stops it.',
+          'Copilot looks for hidden instructions itself. At the gateway, Defender reads each call once more. With a rule of yours, it also stops one.',
         proof: 'danger',
       },
       {
@@ -840,7 +842,7 @@ export const ROLES: Role[] = [
       },
       {
         question: 'As whom does Copilot sign in?',
-        answer: 'As the person who asks. There is no robot account with too many rights.',
+        answer: 'As the person who asks. Only a system that takes a shared key sees one account for everybody.',
         proof: 'own-account',
       },
       {
@@ -850,7 +852,8 @@ export const ROLES: Role[] = [
       },
       {
         question: 'What do we see of a request?',
-        answer: 'Its address, its headers and the person in it, at each stop that is yours.',
+        answer:
+          'At your system, its address, its headers and the person in it. Your gateway logs who used which tool, and when.',
         proof: 'system-log',
       },
     ],

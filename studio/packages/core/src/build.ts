@@ -21,7 +21,7 @@ import { partName, planOf, type PlanPart, sharedOf } from './workspaces.ts';
 
 /*
  * Turns a plan into a workspace, through the same API that the Studio's pages use. The Studio runs this in the browser,
- * and setup runs it on somebody's PC. It can stop anywhere: the next run finds what is there and carries on.
+ * and setup does it once. It can stop anywhere: the next run finds what is there and carries on.
  */
 
 export interface Client {
@@ -151,6 +151,8 @@ export async function buildWorkspace(
       try {
         return set('done', await work((detail) => set('running', detail)));
       } catch (error) {
+        // WIQD can't do anything yet. Everything else goes on.
+        if ((error as { code?: string }).code === 'wiqd_sign_in') return set('skipped', (error as Error).message);
         // An earlier run was still busy with it, or somebody else is. So it looks again.
         if (again && (error as { status?: number }).status === 409) {
           await client.pause(2000);
@@ -173,23 +175,17 @@ export async function buildWorkspace(
   /** Whether WIQD has something about this in hand or in line, perhaps from an earlier run. */
   const inLine = async (subject: string) =>
     (await call<Job[]>('GET', '/jobs')).some((j) => j.subjectId === subject && /queued|running/.test(j.state));
-  /** Waits for the PC that runs WIQD. */
-  const finished = async (subject: string, say: (detail: string) => void, what: string) => {
-    let idle = 0;
-    for (let i = 0; i < 300; i++) {
-      const jobs = await call<Job[]>('GET', '/jobs');
-      const job = jobs.find((j) => j.subjectId === subject);
+  /** Waits for something that the Studio does in the background. */
+  const finished = async (subject: string, say: (detail: string) => void) => {
+    for (let i = 0; i < 700; i++) {
+      const job = (await call<Job[]>('GET', '/jobs')).find((j) => j.subjectId === subject);
       if (!job || job.state === 'succeeded') return;
-      if (job.state === 'failed' || job.state === 'cancelled') throw new Error(job.error || 'WIQD stopped.');
-      // Work that nobody takes stays in line. It is done as soon as somebody opens the window. One that just opened
-      // needs a few seconds before it asks for work.
-      idle = job.state === 'queued' && !(await helped(client, jobs)) ? idle + 1 : 0;
-      if (idle > 3) skip(`${what} as soon as the Start-Studio window is open on your PC.`);
+      if (job.state === 'failed' || job.state === 'cancelled') throw new Error(job.error || 'The Studio stopped.');
       const step = job.steps.find((s) => s.state === 'running');
-      say(step ? [step.title, step.detail].filter(Boolean).join('. ') : 'Waiting for WIQD');
+      say(step ? [step.title, step.detail].filter(Boolean).join('. ') : 'Waiting in line');
       await client.pause(3000);
     }
-    throw new Error('WIQD took too long. The Studio shows where it stopped.');
+    throw new Error('It took too long. The Studio shows where it stopped.');
   };
 
   /** Every connection that works, by its part. */
@@ -228,7 +224,7 @@ export async function buildWorkspace(
     if (needsOpening(c)) {
       say('Waiting for Agent 365');
       if (!(await inLine(id))) await call('POST', `/connections/${id}/open`, {});
-      await finished(id, say, isRegistered(c) ? 'Agent 365 takes it in' : 'Agent 365 gets it ready');
+      await finished(id, say);
       c = await call<Connection>('GET', `/connections/${id}`);
     }
     if (c.state === 'draft') {
@@ -247,7 +243,7 @@ export async function buildWorkspace(
       say(made ? 'Waiting for WIQD' : 'Publishing it');
       if (!made || !(await inLine(id))) c = await call<Connection>('POST', `/connections/${id}/publish`, {});
       if (made) {
-        await finished(id, say, 'WIQD creates it');
+        await finished(id, say);
         c = await call<Connection>('GET', `/connections/${id}`);
       }
     }
@@ -294,7 +290,7 @@ export async function buildWorkspace(
     }
   };
 
-  // WIQD does one thing at a time, on somebody's PC. Meanwhile, the gateway can do its part.
+  // WIQD does one thing at a time. Meanwhile, the gateway can do its part.
   const lanes = [possible.filter((p) => !isManaged(p.path)), possible.filter((p) => isManaged(p.path))];
   const plugins = await wantedPlugins(order, possible, demoOf);
   for (const p of plugins)
@@ -344,19 +340,12 @@ export async function buildWorkspace(
     say('Handing it to WIQD');
     const { id } = plugin;
     if (!(await inLine(id))) await call('POST', `/plugins/${id}/deploy`, {});
-    await finished(id, say, 'WIQD brings it to Copilot');
+    await finished(id, say);
     return 'In Copilot, for you';
   };
   for (const p of plugins) await attempt(task(`plugin/${p.name}`), (say) => bundle(p, say));
 
   return { workspace: await call<Workspace>('GET', `/workspaces/${workspace.id}`), tasks };
-}
-
-/** Whether somebody's PC does WIQD's work: it has some in hand, or asked for some in the last two minutes. */
-async function helped(client: Client, jobs: Job[]): Promise<boolean> {
-  if (jobs.some((j) => j.state === 'running')) return true;
-  const { helper } = await client.call<{ helper: { seenAt: string } | null }>('GET', '/overview');
-  return helper !== null && Date.now() - Date.parse(helper.seenAt) < 120_000;
 }
 
 /** The plugins of an order, and one for each demo system when it asks for that. */
@@ -443,9 +432,6 @@ export async function takeDown(
         const job = jobs.find((j) => j.subjectId === p.id);
         if (!job || job.state === 'succeeded') break;
         if (job.state === 'failed' || job.state === 'cancelled') throw new Error(job.error || 'WIQD stopped.');
-        if (job.state === 'queued' && !(await helped(client, jobs))) {
-          throw new Error(`WIQD takes “${p.name}” out of Copilot. Open the Start-Studio window, then try again.`);
-        }
         if (i > 200) throw new Error('WIQD took too long. The Studio shows where it stopped.');
         await client.pause(3000);
       }

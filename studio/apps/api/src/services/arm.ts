@@ -173,6 +173,20 @@ export class Arm {
     return ai ? aiGateway(body, subscription) : apimService(body, subscription);
   }
 
+  /** The ranges behind one of Azure's service tags. Every region gives the same answer. */
+  async serviceTag(
+    subscription: string,
+    region: string,
+    tag: string,
+  ): Promise<{ ranges: string[]; version: string } | null> {
+    type Tag = { name: string; serviceTagChangeNumber?: string; properties?: { addressPrefixes?: string[] } };
+    const path = `/subscriptions/${subscription}/providers/Microsoft.Network/locations/${region}/serviceTagDetails?tagName=${tag}`;
+    const found = (await this.all<Tag>(path, '2024-05-01')).find((t) => t.name === tag);
+    return found
+      ? { ranges: found.properties?.addressPrefixes ?? [], version: found.serviceTagChangeNumber ?? '' }
+      : null;
+  }
+
   /** The managed identities that a gateway has, with their names, by client ID. */
   async identities(id: string): Promise<Map<string, string>> {
     const api = /\/aigateways\//i.test(id) ? AI_GATEWAY_API : '2024-05-01';

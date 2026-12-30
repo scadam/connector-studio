@@ -13,6 +13,7 @@ import {
   type Rules,
 } from './model.ts';
 import { changesData, passesViews } from './tools.ts';
+import { registersApps } from './visit.ts';
 
 export interface PathAdvice {
   path: PathId;
@@ -77,7 +78,7 @@ export function recommendPaths(
       return no('Have your gateway offer this REST API as an MCP server, then enter that address here.');
     }
     // It keeps settings for such a sign-in, but refuses to work with them. That was measured on 28 December 2026.
-    if (!other && signIn.kind === 'oauth-dynamic') {
+    if (!other && registersApps(signIn)) {
       return no("Each person has to sign in at the supplier, and an Azure gateway can't pass that on yet.");
     }
     if (inside && ai && rules.releasedOnly) {

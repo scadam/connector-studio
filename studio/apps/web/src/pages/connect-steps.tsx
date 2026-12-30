@@ -16,14 +16,12 @@ import {
   type Access,
   ACCESS_LABEL,
   asksOf,
-  type Piece,
   atSupplier,
   canVisit,
   type Check,
   CLASS_LABEL,
   type Connection,
   type ConnectionInput,
-  controlsOf,
   type DataClass,
   GATEWAY_FACTS,
   gatewayKind,
@@ -31,6 +29,7 @@ import {
   isAgent365,
   isApi,
   isBuilt,
+  isExampleOf,
   isInAgent365,
   isManaged,
   isOwnGateway,
@@ -43,19 +42,24 @@ import {
   methodOf,
   METHODS_ON,
   needsView,
+  OPTIONS,
   passesViews,
-  type PathAdvice,
   PATH_FACTS,
+  type PathAdvice,
   type PathId,
   PATHS,
+  type Piece,
   PLAIN_KEY,
   PRODUCT_LABEL,
   PRODUCTS,
   type Protection,
   refusedElsewhere,
+  registersApps,
+  RETURN_ADDRESS,
   RETURN_PAGE,
   type Rules,
   type SecretHeader,
+  SIGN_IN_WAYS,
   type SignInKind,
   statedAccess,
   suitTools,
@@ -67,9 +71,9 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { AreaIcon } from '../components/area.tsx';
-import { Meters, missesOf } from '../components/controls.tsx';
+import { Apart } from '../components/apart.tsx';
+import { CopyButton } from '../components/proof.tsx';
 import { PathPicture } from '../components/paths.tsx';
-import { isOpen, StartTip } from '../components/start-tip.tsx';
 import {
   Button,
   Dialog,
@@ -89,7 +93,7 @@ import { tokenForSystem } from '../lib/auth.ts';
 import { askForConsent } from '../lib/consent.ts';
 import { count, gatewayLabel, region } from '../lib/format.ts';
 import { useAction, useQuery } from '../lib/query.ts';
-import { MODULE_GUIDE, useStudio } from '../lib/studio.ts';
+import { MODULE_GUIDE, SETUP_GUIDE, useStudio } from '../lib/studio.ts';
 import { PieceAccounts, ServerParts } from './connect-server.tsx';
 import { atAgent365, type Change, type Draft, type Finding } from './connect.tsx';
 
@@ -111,14 +115,11 @@ export interface StepProps {
   onStay: () => void;
 }
 
-export const SIGN_IN_LABEL: Record<SignInKind, string> = {
-  none: 'No sign-in',
-  entra: 'Microsoft work account',
-  oauth: "The supplier's own sign-in",
-  'oauth-dynamic': "The supplier's own sign-in, set up automatically",
-  'api-key': 'API key',
+/** The same names as in the Guide, which explains each of them. */
+const SIGN_IN_LABEL = {
+  ...Object.fromEntries(SIGN_IN_WAYS.map((w) => [w.id, w.name])),
   unknown: 'Not known yet',
-};
+} as Record<SignInKind, string>;
 
 // 1. System
 
@@ -358,13 +359,16 @@ function ServerState({
   onPrepare: () => void;
 }) {
   const { config } = useStudio();
-  const helper = useQuery('overview', api.overview, 20_000).data?.helper;
   const built = isBuilt(draft) || !draft.system.builtFrom.length;
   const chosen = draft.tools.filter((t) => t.enabled).length;
   if (!config.agent365) {
     return (
       <Note tone="warn">
-        This Studio may not use Agent 365 yet. Setup can switch that on. <StartTip>How to open setup</StartTip>
+        This Studio may not use Agent 365 yet.{' '}
+        <a href={SETUP_GUIDE} target="_blank" rel="noreferrer">
+          Setup can switch that on
+        </a>
+        .
       </Note>
     );
   }
@@ -375,7 +379,6 @@ function ServerState({
         <p className="muted grow">
           {message}. {built ? 'Building a server takes about a minute.' : 'This takes about half a minute.'}
         </p>
-        {isOpen(helper) ? null : <StartTip>It waits for the Start-Studio window</StartTip>}
       </div>
     );
   }
@@ -599,7 +602,7 @@ function Findings({
         <a className="btn ghost compact" href={link} target="_blank" rel="noreferrer">
           Connect to it <Open16Regular />
         </a>
-      ) : state === 'sign-in' && signIn.kind === 'oauth-dynamic' && !tools.length ? (
+      ) : state === 'sign-in' && registersApps(signIn) && !tools.length ? (
         <Button kind="ghost" size="compact" onClick={() => onVisit()}>
           Sign in and read its tools
         </Button>
@@ -647,13 +650,14 @@ export function PathStep({
   const fits = PATHS.filter((p) => about(p).fit !== 'no' || p === draft.path);
   const others = PATHS.filter((p) => !fits.includes(p));
   const chosen = about(draft.path);
+  const { protection, ...rest } = draft;
   return (
     <div className="step-grid path-step">
       <div className="row wrap">
         <h2 className="grow">How should Copilot reach it?</h2>
         {/* In a new tab, so nobody loses what they entered. */}
-        <a className="small" href="/paths?view=compare" target="_blank" rel="noreferrer">
-          What each of the five paths lets you do <Open16Regular />
+        <a className="small" href="/guide?topic=options" target="_blank" rel="noreferrer">
+          Every option in detail <Open16Regular />
         </a>
       </div>
       <div className={`paths fit-${fits.length}`} role="radiogroup" aria-label="Path">
@@ -665,7 +669,6 @@ export function PathStep({
           const spare = older ?? ({ kind: 'other', product: 'another' } as const);
           const another = path === 'gateway' && registered ? spare : null;
           const gateway = selected && draft.gateway ? draft.gateway : another;
-          const controls = controlsOf({ path, gateway, signIn: draft.signIn, system: draft.system });
           const status = path === 'managed' ? METHOD_FACTS[methodOf(draft)].status : facts.status;
           return (
             <button
@@ -701,12 +704,7 @@ export function PathStep({
               <small className="path-cost">
                 <span className="muted">Cost:</span> {facts.cost.toLowerCase()}
               </small>
-              {missesOf(controls) ? (
-                <small className="muted misses">
-                  <span className="against">Not possible here:</span> {missesOf(controls)}
-                </small>
-              ) : null}
-              <Meters controls={controls} />
+              <Apart of={{ ...rest, path, gateway, ...(selected ? { protection } : {}) }} />
             </button>
           );
         })}
@@ -738,7 +736,7 @@ export function PathStep({
           <a href={MODULE_GUIDE} target="_blank" rel="noreferrer">
             Setup can change that
           </a>
-          , and you can save this until then. <StartTip>How to open setup</StartTip>
+          , and you can save this until then.
         </Note>
       ) : isManaged(draft.path) ? (
         <WayRow key={draft.path} draft={draft} />
@@ -763,6 +761,7 @@ function WayRow({ draft }: { draft: Draft }) {
   const mine = methodOf(draft);
   const [shown, setShown] = useState<Method>(mine);
   const { warning, brief, source } = METHOD_FACTS[shown];
+  const guideId = OPTIONS.find((o) => isExampleOf(o, draft))?.id ?? '';
   return (
     <div className="way-row">
       <span className="legend">{METHODS_ON[path].length} ways to get there</span>
@@ -783,7 +782,7 @@ function WayRow({ draft }: { draft: Draft }) {
             {brief} <b>{INSTEAD[shown]}</b>
           </>
         )}{' '}
-        <a href={shown === mine ? `/paths?on=${path}&${path}=${mine}` : source.url} target="_blank" rel="noreferrer">
+        <a href={shown === mine ? `/guide?topic=options&id=${guideId}` : source.url} target="_blank" rel="noreferrer">
           {shown === mine ? 'What it lets you do' : 'Read more'}
         </a>
       </p>
@@ -908,7 +907,18 @@ export function AccessStep({ draft, change, entry }: StepProps) {
 
   return (
     <div className="step-grid access-step">
-      <h2>Who can use it, and as whom?</h2>
+      <div className="row wrap">
+        <h2 className="grow">Who can use it, and as whom?</h2>
+        {/* In a new tab, so nobody loses what they entered. */}
+        <a
+          className="small out"
+          href={`/guide?${new URLSearchParams({ topic: 'signin', ...(signIn.kind === 'unknown' ? {} : { way: signIn.kind }) })}`}
+          target="_blank"
+          rel="noreferrer"
+        >
+          What each sign-in means <Open16Regular />
+        </a>
+      </div>
       {made ? (
         <PieceAccounts pieces={draft.system.builtFrom} />
       ) : (
@@ -1033,6 +1043,15 @@ export function AccessStep({ draft, change, entry }: StepProps) {
                 </Field>
               ) : null}
             </div>
+          ) : null}
+          {signIn.kind === 'oauth' && !through ? (
+            <p className="row small">
+              <span className="muted">Return address for the app that you register there</span>
+              <code className="mono clip" title={RETURN_ADDRESS}>
+                {RETURN_ADDRESS}
+              </code>
+              <CopyButton text={RETURN_ADDRESS} label="Copy the return address" compact />
+            </p>
           ) : null}
           {entry?.account && asks.length ? (
             <Note tone="info">
@@ -1284,7 +1303,7 @@ function ToolPicker({
                 </Button>
               ) : null}
               {visitable ? (
-                <Button onClick={() => (signIn.kind === 'oauth' ? setAsking(true) : onVisit())}>
+                <Button onClick={() => (registersApps(signIn) && !signIn.clientId ? onVisit() : setAsking(true))}>
                   Sign in and read them
                 </Button>
               ) : null}

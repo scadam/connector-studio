@@ -4,12 +4,15 @@ import {
   type Exchange,
   hideSecrets,
   isWhole,
+  POINTS_AT,
   pointsOf,
   recommendPaths,
   Rules,
   sortHeaders,
+  type StopId,
+  STOPS,
+  stopsOf,
   tellStop,
-  type Travel,
 } from '../src/index.ts';
 import { apigee, azure, connection, EXPENSES, input, readTool } from './fixtures.ts';
 
@@ -36,29 +39,32 @@ describe('inspection points', () => {
 });
 
 describe('the route in plain words', () => {
-  const story = (overrides: Parameters<typeof connection>[0], call: Partial<Travel> = {}) => {
-    const c = connection(overrides);
-    const travel = { app: 'Copilot', person: 'Adele Vance', stoppedAt: '' as const, reason: '', ...call };
-    return pointsOf(c).map((p) => tellStop(p, c, travel));
-  };
+  const EXTENDED = { path: 'extended', displayName: 'SAP (demo, private, via Microsoft)' } as const;
 
-  it('says who the system sees, and where the call goes', () => {
-    const [start, onward] = story({ path: 'extended', displayName: 'SAP (demo, private, via Microsoft)' });
-    expect(start!.does).toBe('The call starts inside your network');
-    expect(onward).toEqual({
-      does: 'It goes straight to SAP',
-      means: 'It never touches the internet. The system sees Adele Vance.',
-    });
-    const direct = story({ path: 'direct', signIn: { ...connection().signIn, kind: 'none' } });
-    expect(direct[0]!.means).toContain("isn't told who asks");
+  it('has one stop less where nobody stands in between', () => {
+    expect(stopsOf(connection({ path: 'direct' }))).not.toContain('gateway');
+    expect(stopsOf(connection())).toEqual([...STOPS]);
   });
 
-  it('ends where a call was stopped, with the reason', () => {
-    const told = story({}, { stoppedAt: 'before', reason: 'It contained a password.' });
-    expect(told[1]).toEqual({ does: 'Purview and Defender say no', means: 'It contained a password.' });
-    expect(told.at(-1)!.does).toBe('Copilot hears that it was stopped');
-    // Held back on the way out, the system had done the work.
-    expect(story({}, { stoppedAt: 'after' })[3]!.means).toContain('already done the work');
+  it('says who the system sees, and where the call comes from', () => {
+    const told = (o: Parameters<typeof connection>[0], stop: StopId = 'system') =>
+      tellStop(stop, connection(o), 'Adele Vance');
+    expect(told(EXTENDED)).toEqual({
+      title: 'SAP answers',
+      text: 'It sees Adele Vance, and applies the same rights as always. The call comes from a private address in your network.',
+    });
+    expect(told(EXTENDED, 'gateway').text).toContain('subnet delegation');
+    const open = { path: 'direct', signIn: { ...connection().signIn, kind: 'none' } } as const;
+    expect(told(open).text).toMatch(/not told who asks.*address of Microsoft/);
+    expect(told({ gateway: apigee }, 'gateway').title).toBe('Google Apigee decides');
+    const off = { protection: { ...connection().protection, purview: 'off' as const } };
+    expect(told(off, 'gateway').text).toContain('Nobody at Microsoft reads the call');
+  });
+
+  it('has a stop for every place where a request is written down', () => {
+    const all = STOPS.flatMap((stop) => POINTS_AT[stop]);
+    for (const c of [connection(), connection(EXTENDED), connection({ path: 'direct' })])
+      for (const point of pointsOf(c)) expect(all).toContain(point);
   });
 });
 

@@ -7,7 +7,6 @@ import {
   CONTROLS,
   evalDocument,
   gaveUp,
-  GOALS,
   heldAt,
   heldBy,
   huntingLink,
@@ -237,13 +236,8 @@ describe('what Copilot says about its own answer', () => {
 });
 
 describe('what somebody can show', () => {
-  it('has something to observe, secure and govern at every stop', () => {
-    for (const stop of STOPS) {
-      const here = PROOFS.filter((p) => p.stop === stop);
-      expect(new Set(here.map((p) => p.goal)).size, stop).toBe(Object.keys(GOALS).length);
-      // More than three below each other don't fit on a small laptop.
-      for (const goal of Object.keys(GOALS)) expect(here.filter((p) => p.goal === goal).length).toBeLessThan(4);
-    }
+  it('has something to show at every stop', () => {
+    for (const stop of STOPS) expect(PROOFS.filter((p) => p.stop === stop).length, stop).toBeGreaterThan(1);
   });
 
   it('only refers to questions and proofs that exist', () => {
@@ -300,6 +294,10 @@ describe('which way fits best', () => {
     const [first] = rankOptions(['private', 'approved', 'record']);
     expect(first).toMatchObject({ possible: true, option: { id: 'private-registered' } });
     expect(rankOptions(['nothing', 'released'])[0]!.option.id).toBe('direct');
+    // A gateway can hide the system, but has a public address itself.
+    const hidden = rankOptions(['private']);
+    expect(hidden[0]!.option.path).toBe('extended');
+    expect(hidden.find((r) => r.option.id === 'registered-azure')!.fits[0]!.fit).toBe('partly');
   });
 
   it('never calls something possible that misses a wish', () => {

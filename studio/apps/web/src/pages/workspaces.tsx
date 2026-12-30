@@ -21,18 +21,18 @@ import {
   type Workspace,
 } from '@studio/core';
 import { type ReactNode, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { AreaIcon } from '../components/area.tsx';
-import { isOpen, StartTip } from '../components/start-tip.tsx';
 import { areaOf } from '../components/switcher.tsx';
 import { toast } from '../components/toast.tsx';
 import { Button, Loading, Menu, Note, Paged, PathTile, Pill, type Tone } from '../components/ui.tsx';
 import { BuildDialog, EditDialog, RemoveDialog, RestartDialog } from '../components/workspace-dialogs.tsx';
-import { api, type Etag, type Helper } from '../lib/api.ts';
+import { api, type Etag } from '../lib/api.ts';
 import { useBuilding } from '../lib/building.ts';
 import { choose } from '../lib/chosen.ts';
 import { count } from '../lib/format.ts';
 import { useQuery } from '../lib/query.ts';
+import { useWiqd } from '../components/wiqd.tsx';
 import { useStudio } from '../lib/studio.ts';
 import { useNames, useShared, useWorkspace } from '../lib/workspace.ts';
 
@@ -58,7 +58,7 @@ export function Workspaces() {
   const build = me.rights.includes('build');
   if (overview.error && !overview.data) return <Note tone="stop">{overview.error.message}</Note>;
   if (!overview.data || !shared || !names.size) return <Loading />;
-  const { connections, helper } = overview.data;
+  const { connections } = overview.data;
   const orderOf = (recipe: Recipe, workspace: Item | null): Order => ({
     ...(workspace ? { id: workspace.id } : {}),
     ...orderFor(recipe, planOf(recipe.parts, { connections, shared, names }), names),
@@ -83,7 +83,7 @@ export function Workspaces() {
   return (
     <div className="screen explained">
       <header className="head">
-        <h1>Workspaces</h1>
+        <h1>Demos</h1>
         <span className="end">
           {build ? (
             <Button icon={<Add20Regular />} onClick={() => setAsking({ kind: 'edit' })}>
@@ -120,7 +120,7 @@ export function Workspaces() {
             )
           }
         />
-        <SharedRow shared={shared} pc={helper} />
+        <SharedRow shared={shared} />
       </div>
       {asking?.kind === 'build' ? <BuildDialog order={asking.order} onClose={close} /> : null}
       {asking?.kind === 'edit' ? (
@@ -281,7 +281,8 @@ function Ready({ order, area, onAsk }: { order: Order; area: string; onAsk: ((a:
 }
 
 /** What is there once for everybody. Setup makes these, never a workspace. */
-function SharedRow({ shared, pc }: { shared: Shared; pc: Helper | null }) {
+function SharedRow({ shared }: { shared: Shared }) {
+  const { deployment, ready } = useWiqd();
   const things: { on: boolean; label: ReactNode; title: string }[] = [
     {
       on: shared.gateway !== null,
@@ -321,9 +322,11 @@ function SharedRow({ shared, pc }: { shared: Shared; pc: Helper | null }) {
       title: shared.joined ? "Cowork's environment reaches into your network." : 'Setup can do that.',
     },
     {
-      on: isOpen(pc),
-      label: isOpen(pc) ? 'WIQD' : <StartTip>Open the Start-Studio window</StartTip>,
-      title: isOpen(pc) ? `Runs on ${pc?.machine}.` : 'It runs WIQD, on your PC.',
+      on: ready,
+      label: ready ? 'WIQD' : <Link to="/settings">Give WIQD its sign-in</Link>,
+      title: ready
+        ? `Deploys plugins as ${deployment?.account}.`
+        : 'It deploys the plugins, and needs a sign-in of its own.',
     },
   ];
   return (

@@ -1,3 +1,4 @@
+import { type Listed, REPORTED } from '@studio/core';
 import { Problem } from '../problem.ts';
 
 const GRAPH = 'https://graph.microsoft.com';
@@ -30,8 +31,11 @@ export interface AuditRecord {
   asked: { server: string; tool: string; answer: 'open' | 'once' | 'always' }[];
   /** Why a call failed. Empty when it didn't. */
   error: string;
-  /** Copilot's own number of the conversation, and whether somebody tried to trick it there. */
+  /** Copilot's own number of the conversation, or that of the trace when a system reported the call itself. */
   conversation: string;
+  /** The address that the call came from, if anybody wrote it down. */
+  from: string;
+  /** Whether somebody tried to trick Copilot there. */
   tricked: boolean;
   /** Everything Purview kept about the event, as names and values. */
   fields: { name: string; value: string }[];
@@ -176,13 +180,14 @@ export class Graph {
     return flat;
   }
 
-  /** Plugins and MCP servers registered in the tenant, as the admin center lists them. */
+  /** Every plugin that the admin center lists. Without the filter, it answers with agents only. */
   async packages(): Promise<
-    { id: string; title: string; description: string; publisher: string; type: string; status: string }[]
+    (Omit<Listed, 'plugin'> & { id: string; title: string; description: string; publisher: string })[]
   > {
     const items: Json[] = [];
-    let next = '/v1.0/copilot/admin/catalog/packages?$top=100';
-    for (let page = 0; next && page < 10; page++) {
+    const kinds = "elementTypes/any(e:e eq 'AgentConnectors' or e eq 'AgentSkills')";
+    let next = `/v1.0/copilot/admin/catalog/packages?$filter=${encodeURIComponent(kinds)}`;
+    for (let page = 0; next && page < 40; page++) {
       const body = await this.request<{ value: Json[]; '@odata.nextLink'?: string }>('GET', next);
       items.push(...list(body.value));
       next = body['@odata.nextLink'] ?? '';
@@ -192,9 +197,35 @@ export class Graph {
       title: text(p.displayName),
       description: text(p.shortDescription) || text(p.longDescription),
       publisher: text(p.publisher),
-      type: Array.isArray(p.elementTypes) ? (p.elementTypes as string[]).join(', ') : text(p.type),
-      status: p.isBlocked === true ? 'blocked' : text(p.availableTo) || 'available',
+      version: text(p.version),
+      at: text(p.lastModifiedDateTime),
+      blocked: p.isBlocked === true,
+      people: ALLOWED[text(p.availableTo)] ?? '',
     }));
+  }
+
+  /** What Defender's inventory has about these plugins, by the ID that Microsoft 365 gave them. */
+  async inventory(titleIds: string[]): Promise<Map<string, Omit<Listed, 'plugin'>>> {
+    const ids = titleIds.filter((id) => /^[A-Za-z0-9_-]{4,80}$/.test(id));
+    if (!ids.length) return new Map();
+    const rows = await this.hunt(
+      [
+        'AgentsInfo',
+        '| extend Raw = parse_json(tostring(RawAgentInfo))',
+        '| extend Title = tostring(Raw.titleId), Blocked = tobool(Raw.blockStatus)',
+        `| where Title in (${ids.map((id) => `"${id}"`).join(', ')})`,
+        '| summarize arg_max(Timestamp, *) by Title',
+        '| where LifecycleStatus == "Active"',
+        '| project Title, Version, LastUpdatedDateTime, Blocked',
+      ].join('\n'),
+      30,
+    );
+    return new Map(
+      rows.map((r) => [
+        text(r.Title),
+        { version: text(r.Version), at: text(r.LastUpdatedDateTime), blocked: r.Blocked === true, people: '' as const },
+      ]),
+    );
   }
 
   /** Asks Defender's search a question, in its own language. */
@@ -246,6 +277,29 @@ export class Graph {
   }
 }
 
+/** What the admin center says about who may use a plugin. */
+const ALLOWED: Record<string, Listed['people']> = {
+  allowedForAll: 'everyone',
+  allowedForSome: 'some',
+  allowedForNone: 'nobody',
+};
+
+/**
+ * A system that reports a call by itself names its own address, the tool, and the trace. It says nothing about the
+ * conversation, because it doesn't know that.
+ */
+function readReport(event: Json): Pick<AuditRecord, 'plugins' | 'resources' | 'tools' | 'conversation' | 'error'> {
+  const systems = list(event.AccessedResources);
+  const server = text(systems[0]?.SiteUrl) || text(systems[0]?.Id) || text(systems[0]?.Name);
+  return {
+    plugins: systems.map((s) => text(s.Name)).filter(Boolean),
+    resources: [],
+    tools: list(event.AISystemPlugin).map((p) => ({ server, tool: text(p.Id) || text(p.Name) })),
+    conversation: text(event.ThreadId) || text(event.CorrelationId),
+    error: systems.some((s) => /fail/i.test(text(s.Status))) ? 'The system reported a problem.' : '',
+  };
+}
+
 /** Purview's records differ by app and version, so every field is optional. */
 export function readRecord(record: Json): AuditRecord {
   const data = (record.auditData ?? {}) as Json;
@@ -276,7 +330,7 @@ export function readRecord(record: Json): AuditRecord {
         name: text(r.Name) || text(r.SiteUrl) || text(r.Type) || 'Resource',
         label: text(r.SensitivityLabelId),
       })),
-    agent: text(event.AgentName) || text(event.TargetAgentName),
+    agent: text(event.AgentName) || text(event.TargetAgentName) || text(data.AgentName),
     tools: [
       ...used.flatMap((name) => {
         const [, server, tool] = TOOL.exec(name) ?? [];
@@ -291,8 +345,10 @@ export function readRecord(record: Json): AuditRecord {
     }),
     error: text(data.ErrorMessage),
     conversation: text(event.ConversationId),
+    from: text(data.ClientIP),
     tricked: list(event.Messages).some((m) => m.JailbreakDetected === true),
     fields: flatten(data),
+    ...(text(record.operation) === REPORTED ? readReport(event) : {}),
   };
 }
 

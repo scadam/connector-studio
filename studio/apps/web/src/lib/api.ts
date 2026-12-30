@@ -18,6 +18,8 @@ import type {
   Piece,
   Plugin,
   PluginInput,
+  PortalNews,
+  PublishedAddresses,
   RouteFacts,
   Rules,
   Sent,
@@ -68,17 +70,15 @@ export interface Me {
   rights: Right[];
 }
 
-export interface Helper {
-  name: string;
-  machine: string;
-  wiqd: string;
-  seenAt: string;
-}
-
-/** This person's own PC: its name, and the file there that opens the Start-Studio window. */
-export interface Pc {
-  machine: string;
-  start: string;
+/** WIQD's own sign-in, which the Studio needs to deploy plugins: whether it has one, whose it is, and until when. */
+export interface Deployment {
+  ready: boolean;
+  account: string;
+  by: string;
+  at: string;
+  until: string;
+  /** What a person runs to get one, one after the other. */
+  commands: string[];
 }
 
 export interface Overview {
@@ -87,9 +87,7 @@ export interface Overview {
   workspaces: Etag<Workspace>[];
   jobs: Job[];
   recent: AuditEntry[];
-  /** The PC that last asked for WIQD's work, whoever it belongs to. */
-  helper: Helper | null;
-  pc: Pc | null;
+  deployment: Deployment;
 }
 
 export interface Gateway {
@@ -191,6 +189,8 @@ export interface AuditRecord {
   asked: { server: string; tool: string; answer: 'open' | 'once' | 'always' }[];
   error: string;
   conversation: string;
+  /** The address that the call came from, if anybody wrote it down. */
+  from: string;
   tricked: boolean;
   fields: { name: string; value: string }[];
 }
@@ -215,15 +215,6 @@ export interface RegistryServer {
   description: string;
   url: string;
   publisher: string;
-}
-
-export interface CatalogEntry {
-  id: string;
-  title: string;
-  description: string;
-  publisher: string;
-  type: string;
-  status: string;
 }
 
 export interface DirectoryItem {
@@ -312,7 +303,10 @@ export const api = {
   /** What a server in Agent 365 could do with a connector, Microsoft Graph, Dataverse or a REST API. */
   actions: (kind: Piece['kind'], ref: string) => post<Action[]>('/actions', { kind, ref }),
   registry: (text: string) => get<RegistryServer[]>(`/registry?q=${q(text)}`),
-  catalog: () => get<{ source: string; at: string | null; error: string; entries: CatalogEntry[] }>('/catalog'),
+  /** What the admin center and Defender have about each plugin of this Studio. */
+  portals: () => get<PortalNews>('/portals'),
+  /** Where the calls of Copilot come from, as Microsoft publishes it. */
+  addresses: () => get<PublishedAddresses | null>('/addresses'),
 
   demos: () => get<DemoSummary[]>('/demos'),
   demo: (id: string) => get<Demo>(`/demos/${q(id)}`),
@@ -343,7 +337,7 @@ export const api = {
   approve: (id: string, comment = '') => post<Etag<Connection>>(`/connections/${id}/approve`, { comment }),
   sendBack: (id: string, comment: string) => post<Etag<Connection>>(`/connections/${id}/return`, { comment }),
   publish: (id: string, secret = '') => post<Etag<Connection>>(`/connections/${id}/publish`, { secret }),
-  /** Has the helper get a server in Agent 365 ready: build or register it, and let the Studio use it. */
+  /** Gets a server in Agent 365 ready: builds or registers it, and lets the Studio use it. */
   openServer: (id: string) => post<Job>(`/connections/${id}/open`),
   /** Looks whether an administrator has approved a registered system since. */
   approved: (id: string) => post<Etag<Connection>>(`/connections/${id}/opened`),
@@ -367,6 +361,8 @@ export const api = {
   runPlugin: (id: string, action: 'package' | 'deploy' | 'withdraw') => post<Job>(`/plugins/${id}/${action}`),
   portable: (id: string) => get<Record<string, string>>(`/plugins/${id}/portable`),
   jobs: () => get<Job[]>('/jobs'),
+  /** Gives WIQD its own sign-in. Whoever does that agrees to WIQD's terms. */
+  signWiqdIn: (signIn: string) => request<Deployment>('PUT', '/deployment', { signIn, terms: true }),
 
   createWorkspace: (input: WorkspaceInput) => post<Etag<Workspace>>('/workspaces', input),
   updateWorkspace: (id: string, input: WorkspaceInput & { etag?: string }) =>

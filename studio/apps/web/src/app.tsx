@@ -1,11 +1,11 @@
-import { Add20Regular, Checkmark12Filled } from '@fluentui/react-icons';
-import { openDecisions } from '@studio/core';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { Checkmark12Filled, ChevronRight12Regular, Settings20Regular } from '@fluentui/react-icons';
+import { Fragment, lazy, Suspense, useEffect, useState } from 'react';
 import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { About } from './components/about.tsx';
 import { Switcher } from './components/switcher.tsx';
 import { toast, Toasts } from './components/toast.tsx';
 import { Button, Empty, Loading } from './components/ui.tsx';
+import { useWiqd } from './components/wiqd.tsx';
 import { api, type Config, type Me, type SignInConfig } from './lib/api.ts';
 import { type AuditSearch, resumeAudit, useAudit } from './lib/audit.ts';
 import { startAuth } from './lib/auth.ts';
@@ -17,11 +17,11 @@ import { useWorkspace } from './lib/workspace.ts';
 import { Connect } from './pages/connect.tsx';
 import { ConnectionPage } from './pages/connection.tsx';
 import { Connections } from './pages/connections.tsx';
-import { Govern } from './pages/governance.tsx';
+import { waitingIn } from './pages/decide.tsx';
+import { Guide } from './pages/guide.tsx';
 import { Home } from './pages/home.tsx';
-import { Paths } from './pages/paths.tsx';
 import { PluginPage, Plugins } from './pages/plugins.tsx';
-import { Observe, Secure } from './pages/purview.tsx';
+import { Settings } from './pages/settings.tsx';
 import { Show } from './pages/show.tsx';
 import { Workspaces } from './pages/workspaces.tsx';
 
@@ -113,30 +113,34 @@ const Backdrop = () => (
   </div>
 );
 
-/** First what somebody builds, then what they show others about it. */
-const NAV = [
-  ['/', 'Home'],
-  ['/paths', 'Choose'],
+/** The way from a system to a question that Copilot answers with it. The numbers say what comes next. */
+const STEPS = [
   ['/systems', 'Systems'],
   ['/connections', 'Connections'],
   ['/plugins', 'Plugins'],
   ['/show', 'Show'],
-  ['/observe', 'Observe'],
-  ['/secure', 'Secure'],
-  ['/govern', 'Govern'],
 ] as const;
 
-/** Where the audit log is. */
-const AUDIT = '/observe?view=audit';
+/** Where somebody sees what Purview found. */
+const RECORDS = '/show?tab=compare';
 
 /** Pages that had other names before. A link to one of them, such as in a mail, still works. */
 function Moved() {
   const { pathname, search } = useLocation();
-  const params = new URLSearchParams(search);
-  const view = params.get('view');
-  if (!view && !params.has('id')) params.set('view', 'connections');
-  const to = pathname === '/governance' ? '/govern' : view === 'checks' || view === 'features' ? '/secure' : '/observe';
-  return <Navigate to={`${to}?${params}`} replace />;
+  const view = new URLSearchParams(search).get('view');
+  const to =
+    pathname === '/gateways' || view === 'gateways'
+      ? '/systems?view=gateways'
+      : pathname === '/paths'
+        ? '/guide'
+        : pathname === '/govern' || pathname === '/governance'
+          ? view === 'rules'
+            ? '/settings?view=rules'
+            : view === 'activity'
+              ? '/settings?view=history'
+              : '/connections?view=decide'
+          : RECORDS;
+  return <Navigate to={to} replace />;
 }
 
 /** Follows a search of the audit log from any page. Null when there is nothing to tell about it. */
@@ -144,15 +148,14 @@ function useAuditNews(person: string): AuditSearch | null {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const audit = useAudit();
-  const there = pathname === '/observe' && new URLSearchParams(search).get('view') === 'audit';
+  const there = pathname === '/show' && new URLSearchParams(search).get('tab') !== 'ready';
   useEffect(() => resumeAudit(person), [person]);
   const ended = audit && !audit.seen && !there && audit.state !== 'running' ? audit : null;
   useEffect(() => {
     if (!ended) return;
-    const more = { label: ended.state === 'done' ? 'Look at them' : 'Open it', go: () => void navigate(AUDIT) };
-    if (ended.state === 'done')
-      toast('ok', `The audit log has ${count(ended.records.length, 'record')} for you.`, more);
-    else toast('stop', "Your search of the audit log didn't work.", more);
+    const more = { label: ended.state === 'done' ? 'Look at them' : 'Open it', go: () => void navigate(RECORDS) };
+    if (ended.state === 'done') toast('ok', `Purview has ${count(ended.records.length, 'record')} for you.`, more);
+    else toast('stop', "Your search in Purview didn't work.", more);
     // Once for each search, whatever page comes next.
   }, [ended?.started]);
   return audit?.seen === false ? audit : null;
@@ -161,9 +164,9 @@ function useAuditNews(person: string): AuditSearch | null {
 /** A small sign in the menu while a search runs, and after it ended. */
 const AuditSign = ({ of: { state } }: { of: AuditSearch }) =>
   state === 'running' ? (
-    <span className="spin" role="img" aria-label="Searching the audit log" />
+    <span className="spin" role="img" aria-label="Searching Purview" />
   ) : state === 'done' ? (
-    <span className="count ready" role="img" aria-label="The audit log is ready">
+    <span className="count ready" role="img" aria-label="Purview has answered">
       <Checkmark12Filled />
     </span>
   ) : (
@@ -175,21 +178,22 @@ const AuditSign = ({ of: { state } }: { of: AuditSearch }) =>
 function Shell() {
   const { me, config } = useStudio();
   const { pathname } = useLocation();
-  const navigate = useNavigate();
   const { data } = useQuery('overview', api.overview, 20_000);
-  const { now, shows } = useWorkspace();
-  const all = (data?.connections ?? []).filter((c) => c.state !== 'retired' && shows(c));
-  const waiting = all.reduce((n, c) => n + (c.review.state === 'waiting' ? 1 : 0) + openDecisions(c), 0);
+  const { shows } = useWorkspace();
+  const waiting = waitingIn((data?.connections ?? []).filter((c) => c.state !== 'retired' && shows(c)));
   const [about, setAbout] = useState(false);
   const audit = useAuditNews(me.id);
-  /** These have their own way to connect a system. */
-  const hasOwn = ['/connect', '/connections'].includes(pathname) || (pathname === '/' && !now);
+  const { deployment, ready, soon } = useWiqd();
   useEffect(() => {
-    const name =
-      pathname === '/workspaces'
-        ? 'Workspaces'
-        : (NAV.findLast(([to]) => to === '/' || pathname.startsWith(to))?.[1] ?? 'Home');
-    document.title = pathname === '/' ? 'Copilot Connector Studio' : `${name} | Copilot Connector Studio`;
+    const names: [string, string][] = [
+      ['/workspaces', 'Demos'],
+      ['/guide', 'Guide'],
+      ['/settings', 'Settings'],
+      ...STEPS.map(([to, name]): [string, string] => [to, name]),
+      ['/connect', 'Connect'],
+    ];
+    const name = names.find(([to]) => pathname.startsWith(to))?.[1];
+    document.title = name ? `${name} | Copilot Connector Studio` : 'Copilot Connector Studio';
   }, [pathname]);
   return (
     <div className="app">
@@ -201,31 +205,38 @@ function Shell() {
           <Switcher />
         </span>
         <nav className="nav" aria-label="Main">
-          {NAV.map(([to, label]) => (
-            <NavLink
-              key={to}
-              to={to === '/observe' && audit ? AUDIT : to}
-              end={to === '/'}
-              className={to === '/show' ? 'next-group' : undefined}
-              aria-current={to === '/connections' && pathname === '/connect' ? 'page' : undefined}
-            >
-              {label}
-              {to === '/govern' && waiting ? (
-                <span className="count" aria-label={`${waiting} need a decision`}>
-                  {waiting}
-                </span>
-              ) : null}
-              {to === '/observe' && audit ? <AuditSign of={audit} /> : null}
-            </NavLink>
-          ))}
+          <NavLink to="/" end>
+            Home
+          </NavLink>
+          <span className="nav-steps">
+            {STEPS.map(([to, label], i) => (
+              <Fragment key={to}>
+                {i ? <ChevronRight12Regular aria-hidden="true" /> : null}
+                <NavLink
+                  to={to === '/show' && audit ? RECORDS : to}
+                  // Connecting a system is the way from the first step to the second.
+                  aria-current={to === '/connections' && pathname === '/connect' ? 'page' : undefined}
+                >
+                  <i aria-hidden="true">{i + 1}</i>
+                  {label}
+                  {to === '/connections' && waiting ? (
+                    <span className="count" aria-label={`${waiting} need a decision`}>
+                      {waiting}
+                    </span>
+                  ) : null}
+                  {to === '/show' && audit ? <AuditSign of={audit} /> : null}
+                </NavLink>
+              </Fragment>
+            ))}
+          </span>
+          <NavLink to="/guide">Guide</NavLink>
         </nav>
         <span className="end">
           {config.mode === 'sample' ? <span className="pill warn">Sample data</span> : null}
-          {!hasOwn && me.rights.includes('build') ? (
-            <Button size="compact" icon={<Add20Regular />} onClick={() => void navigate('/connect')}>
-              Connect
-            </Button>
-          ) : null}
+          <NavLink to="/settings" className="btn quiet icon gear" aria-label="Settings" title="Settings">
+            <Settings20Regular />
+            {deployment && (!ready || soon) ? <span className="dot" role="img" aria-label="Needs you" /> : null}
+          </NavLink>
           <button
             type="button"
             className="avatar"
@@ -249,14 +260,12 @@ function Shell() {
             <Route path="/plugins" element={<Plugins />} />
             <Route path="/plugins/:id" element={<PluginPage />} />
             <Route path="/show" element={<Show />} />
-            <Route path="/observe" element={<Observe />} />
-            <Route path="/secure" element={<Secure />} />
-            <Route path="/govern" element={<Govern />} />
-            <Route path="/governance" element={<Moved />} />
-            <Route path="/purview" element={<Moved />} />
-            <Route path="/paths" element={<Paths />} />
+            <Route path="/guide" element={<Guide />} />
+            <Route path="/settings" element={<Settings />} />
             <Route path="/workspaces" element={<Workspaces />} />
-            <Route path="/gateways" element={<Navigate to="/paths?view=gateways" replace />} />
+            {['/observe', '/secure', '/govern', '/governance', '/purview', '/paths', '/gateways'].map((old) => (
+              <Route key={old} path={old} element={<Moved />} />
+            ))}
             <Route
               path="*"
               element={<Empty title="There is nothing here" action={<Link to="/">Go to the start</Link>} />}

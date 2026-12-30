@@ -1,9 +1,426 @@
-/* A question on its way: the box where it starts, its six stops, and what happened at the chosen one */
+/* A question on its way: the box where it starts, its route, and what happened at the chosen stop */
 .show {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 14px;
+}
+
+/* One stop: what happened there, and where Microsoft's portals show it */
+.stop-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.stop-panel > * {
+  flex: none;
+}
+
+.stop-panel .stop-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 9px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.stop-body > * {
+  flex: none;
+}
+
+.stop-body > :is(.flowing, .payloads, .empty, .details, .planned, .paged) {
+  flex: 1;
+  min-height: 0;
+}
+
+.stop-panel .tabs button {
+  height: 28px;
+  padding-inline: 12px;
+  font-size: 13px;
+}
+
+.stop-body blockquote,
+.proof-body blockquote {
+  margin: 0;
+  padding: 9px 14px;
+  border-left: 4px solid var(--gateway-a);
+  border-radius: 4px 12px 12px 4px;
+  background: #f6f3ff;
+  color: var(--ink);
+}
+
+.stages {
+  display: grid;
+  gap: 7px;
+}
+
+.stages li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 24px;
+  font-size: 14px;
+  line-height: 19px;
+}
+
+.stages svg {
+  flex: none;
+  color: #1f8a4d;
+}
+
+.stages small {
+  min-width: 52px;
+  text-align: right;
+}
+
+.came-from {
+  display: grid;
+  gap: 2px;
+  padding: 9px 14px;
+  border-radius: 12px;
+  background: #eef6ff;
+}
+
+.route .came-from b {
+  color: var(--ink);
+  font-size: 17px;
+  line-height: 24px;
+}
+
+.seen-here {
+  display: grid;
+  gap: 6px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+}
+
+.seen-here > .row {
+  min-height: 28px;
+}
+
+.seen-here h3 {
+  font-size: 14px;
+}
+
+.seen-here ul {
+  display: grid;
+  gap: 5px;
+}
+
+.seen-here li button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 32px;
+  padding: 3px 11px 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 13.5px;
+  line-height: 18px;
+  text-align: left;
+}
+
+.seen-here li button:hover {
+  border-color: var(--link);
+  background: #f5faff;
+}
+
+.seen-here small:not(.owner) {
+  flex: none;
+  color: var(--muted);
+}
+
+.seen-here .there {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ok) !important;
+  font-weight: 600;
+}
+
+/* It works on other routes, but not on this one. */
+.seen-here li .missing {
+  border-style: dashed;
+  background: #f6f8fb;
+  color: var(--muted);
+}
+
+@media (max-height: 779px) {
+  .fact-full .fact-note {
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+}
+
+/* A short window needs the height for what happened. */
+@media (max-height: 699px) {
+  .explained:has(> .show) .purpose {
+    display: none;
+  }
+
+  .seen-here li:nth-child(n + 3) {
+    display: none;
+  }
+
+  .stop-body blockquote .clip-3 {
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+}
+
+/* What sets a route apart, the same four lines everywhere */
+.apart {
+  display: grid;
+  gap: 7px;
+}
+
+.apart > * {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  color: var(--body);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.apart svg {
+  flex: none;
+  color: #8a94a6;
+}
+
+/* A card has little height to spare. */
+.path-card .apart {
+  gap: 3px;
+}
+
+.path-card .apart > * {
+  font-size: 13.5px;
+  line-height: 19px;
+}
+
+.apart .good {
+  color: var(--ink);
+}
+
+.apart .good svg {
+  color: #1f8a4d;
+}
+
+/* What each portal has about each connection */
+.compare {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   gap: 12px;
+}
+
+.compare-bar {
+  gap: 12px;
+}
+
+.compare-bar .tabs button {
+  height: 28px;
+  padding-inline: 12px;
+  font-size: 13px;
+}
+
+.compare-split {
+  grid-template-columns: minmax(0, 1fr) minmax(350px, 420px);
+}
+
+.compare-table {
+  display: grid;
+  grid-template-rows: 48px minmax(0, 1fr);
+  min-height: 0;
+  padding: 4px 8px 8px;
+}
+
+.compare-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.42fr) repeat(4, minmax(0, 1fr));
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  border-bottom: 1px solid var(--line);
+}
+
+.compare-head {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.compare-head > * {
+  padding-inline: 10px;
+}
+
+.compare-head small {
+  display: block;
+  font-weight: 400;
+}
+
+.compare-name,
+.compare-cell {
+  height: calc(100% - 6px);
+  min-width: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 11px;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+}
+
+.compare-name {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.compare-name :is(b, small) {
+  display: block;
+}
+
+.compare-name b {
+  font-size: 14.5px;
+  line-height: 19px;
+}
+
+.compare-cell {
+  display: grid;
+  align-content: center;
+  gap: 3px;
+}
+
+:is(.compare-name, .compare-cell):hover {
+  background: var(--tint);
+}
+
+.compare-cell[aria-pressed='true'] {
+  background: #e6f1fc;
+  box-shadow: inset 0 0 0 1.5px var(--link);
+}
+
+.compare-row.on {
+  background: #f7faff;
+}
+
+.compare-fact {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.compare-fact:is(.no, .moot, .wait) {
+  color: var(--muted);
+}
+
+.fact-mark {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: #8a94a6;
+}
+
+.fact-mark.yes {
+  color: #1f8a4d;
+}
+
+.fact-mark.partly {
+  color: #b86e00;
+}
+
+.fact-mark.wait {
+  color: var(--link);
+}
+
+.portal-view {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.portal-view > * {
+  flex: none;
+}
+
+.portal-view > .paged {
+  flex: 1;
+  min-height: 0;
+}
+
+.portal-view .tabs button {
+  height: 28px;
+  padding-inline: 11px;
+  font-size: 13px;
+}
+
+.fact-full {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 3px 12px;
+}
+
+.fact-full > p {
+  grid-column: 1 / -1;
+}
+
+.fact-full h3 {
+  font-size: 14.5px;
+}
+
+.fact-full h3 span {
+  font-weight: 400;
+}
+
+.fact-full h3 .fact-mark {
+  margin-right: 5px;
+  vertical-align: -2px;
+}
+
+.fact-full h3 small {
+  font-weight: 400;
+}
+
+.portal-view > a {
+  margin-top: auto;
+}
+
+.record-line {
+  display: grid;
+  grid-template-columns: 74px 62px minmax(0, 1fr) minmax(0, 0.6fr);
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  padding: 0 6px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+}
+
+.record-line:hover {
+  background: var(--tint);
+}
+
+.menu-head {
+  margin: 6px 0 0;
+  padding: 7px 12px 3px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
 }
 
 .ask-bar {
@@ -62,41 +479,14 @@
   border-radius: 12px;
 }
 
-.ask-more {
-  gap: 8px;
-  min-height: 32px;
+.ask-bar .menu > .btn {
+  min-height: 36px;
+  padding: 5px 10px;
+  font-size: 13.5px;
 }
 
-.chip.slim {
-  min-width: 0;
-  min-height: 30px;
-  padding: 3px 12px;
-  font-size: 13px;
-  line-height: 18px;
-}
-
-.chip.slim:not(.risky) {
-  flex: 0 1 auto;
-}
-
-.chip.risky {
-  flex: none;
-  border-color: #eec3a4;
-  background: #fff6ef;
-  color: #8a3510;
-}
-
-.chip.risky svg {
-  color: var(--managed-b);
-}
-
-/* Without the person's account, Copilot leaves a plugin out. So this comes before every question. */
-.chip.slim.wants {
-  flex: none;
-  border-color: #e0a63a;
-  background: #fff6df;
-  color: #6b4300;
-  font-weight: 600;
+.ask-bar .menu > .sheet {
+  width: min(520px, calc(100vw - 60px));
 }
 
 .worked {
@@ -104,144 +494,6 @@
   width: 16px;
   height: 16px;
   color: #1f8a4d;
-}
-
-.chip.slim > .worked {
-  margin-left: -4px;
-}
-
-.ask-more > .push-right {
-  flex: none;
-}
-
-.ask-more .menu {
-  flex: none;
-}
-
-.ask-more .menu > .sheet {
-  width: 480px;
-}
-
-/* Three questions would leave no room to read them. The list next to them has them all. */
-@media (max-width: 1499px) and (min-width: 1100px) {
-  .ask-more > .chip.slim ~ .chip.slim ~ .chip.slim {
-    display: none;
-  }
-}
-
-.ask-more .menu > .btn:not(.icon) {
-  min-height: 30px;
-  padding: 3px 8px;
-  font-size: 13px;
-}
-
-.stops {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.way-stop {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  min-height: 62px;
-  padding: 8px 10px 8px 12px;
-  border: 1px solid transparent;
-  border-radius: 16px;
-  background: #fff;
-  box-shadow: var(--shadow-1);
-  color: var(--ink);
-  text-align: left;
-  transition: box-shadow 0.2s;
-}
-
-.way-stop b {
-  display: block;
-  font: 600 14.5px/19px var(--display);
-}
-
-.way-stop small {
-  color: var(--muted);
-  font-size: 12.5px;
-  line-height: 16px;
-}
-
-/* The way to the next stop */
-.way-stop:not(:last-child)::after {
-  content: '';
-  position: absolute;
-  top: calc(50% - 5px);
-  right: -14px;
-  width: 9px;
-  height: 9px;
-  border-top: 2px solid #7d95bb;
-  border-right: 2px solid #7d95bb;
-  transform: rotate(45deg);
-}
-
-.way-stop:hover {
-  box-shadow: var(--shadow-2);
-}
-
-.way-stop[aria-checked='true'] {
-  border-color: var(--link);
-  box-shadow:
-    0 0 0 1px var(--link),
-    var(--shadow-1);
-}
-
-.way-stop.ok small {
-  color: var(--ok);
-}
-
-.way-stop.stop {
-  background: #fff5f5;
-}
-
-.way-stop.stop small {
-  color: var(--stop);
-  font-weight: 600;
-}
-
-.way-stop.wait {
-  background: #fffaf1;
-}
-
-.way-stop.wait small {
-  color: var(--warn);
-  font-weight: 600;
-}
-
-.way-stop.off .tile {
-  filter: grayscale(1);
-  opacity: 0.45;
-}
-
-.stops.running .way-stop .tile {
-  animation: along-stops 2.4s var(--ease) infinite;
-}
-
-.stops.running .way-stop:nth-child(2) .tile {
-  animation-delay: 0.3s;
-}
-
-.stops.running .way-stop:nth-child(3) .tile {
-  animation-delay: 0.6s;
-}
-
-.stops.running .way-stop:nth-child(4) .tile {
-  animation-delay: 0.9s;
-}
-
-.stops.running .way-stop:nth-child(5) .tile {
-  animation-delay: 1.2s;
-}
-
-.stops.running .way-stop:nth-child(6) .tile {
-  animation-delay: 1.5s;
 }
 
 @keyframes along-stops {
@@ -256,34 +508,6 @@
   }
 }
 
-.show-more {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
-  gap: 16px;
-  min-height: 0;
-}
-
-.happened {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  overflow: hidden;
-}
-
-.happened > * {
-  flex: none;
-}
-
-.happened blockquote,
-.proof-body blockquote {
-  margin: 0;
-  padding: 9px 14px;
-  border-left: 4px solid var(--gateway-a);
-  border-radius: 4px 12px 12px 4px;
-  background: #f6f3ff;
-  color: var(--ink);
-}
-
 .number-row {
   height: 30px;
 }
@@ -293,22 +517,13 @@
   font: 12.5px/18px var(--mono);
 }
 
-.happened > .flowing,
-.happened > .payloads,
-.happened > .empty {
-  flex: 1;
-  min-height: 0;
-}
-
-.trail,
-.looked,
-.reached {
+.trail {
   display: grid;
   gap: 5px;
 }
 
 .trail li,
-.looked li {
+.looked p {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -325,6 +540,12 @@
 .trail svg {
   vertical-align: -3px;
   color: var(--muted);
+}
+
+/* Nothing in this list has a shadow. */
+.looked > .window {
+  margin: 0;
+  padding: 0;
 }
 
 .looked svg,
@@ -352,24 +573,6 @@
   font-weight: 600;
 }
 
-.reached {
-  gap: 10px;
-}
-
-.reached li {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 10px 14px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-}
-
-.reached b,
-.reached small {
-  display: block;
-}
-
 .payloads {
   display: grid;
   grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
@@ -377,7 +580,7 @@
   min-height: 0;
 }
 
-.happened > .planned {
+.stop-body > .planned {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   flex: 1;
@@ -504,66 +707,6 @@
   line-height: 21px;
 }
 
-/* What somebody can do at a stop, by goal */
-.provable {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.provable > div {
-  display: grid;
-  align-content: start;
-  gap: 8px;
-  min-width: 0;
-}
-
-.provable h2 {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 16px;
-}
-
-.provable h2 svg {
-  color: var(--navy);
-}
-
-.proof-row {
-  display: grid;
-  gap: 4px;
-  width: 100%;
-  min-width: 0;
-  padding: 8px 10px 9px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: #fff;
-  color: var(--ink);
-  font-size: 13.5px;
-  line-height: 18px;
-  text-align: left;
-}
-
-.proof-row b {
-  font-weight: 600;
-}
-
-.proof-row:hover {
-  border-color: var(--link);
-  background: #f5faff;
-}
-
-/* It works on other paths, but not for what was just asked */
-.proof-row.missing {
-  border-style: dashed;
-  background: #f6f8fb;
-}
-
-.proof-row.missing b,
-.proof-row small:not(.owner) {
-  color: var(--muted);
-}
-
 .owner.copilot {
   background: #f3e8fd;
   color: #7a2aa8;
@@ -653,103 +796,6 @@
   color: #7b8698;
 }
 
-/* What the numbers mean */
-.path-key {
-  white-space: nowrap;
-}
-
-.path-key i {
-  display: inline-block;
-  width: 16px;
-  height: 16px;
-  margin-left: 5px;
-  border-radius: 50%;
-  background: #eef1f6;
-  color: #7b8698;
-  font: 700 10px/16px var(--display);
-  text-align: center;
-}
-
-.path-key .full {
-  background: var(--navy);
-  color: #fff;
-}
-
-.path-key .half {
-  background: #fff;
-  box-shadow: inset 0 0 0 1.5px var(--navy);
-  color: var(--navy);
-}
-
-/* Everything for one goal, along the way of a question */
-.board {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  grid-template-rows: minmax(0, 1fr);
-  gap: 14px;
-}
-
-.board > section {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-  min-height: 0;
-}
-
-.board header {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  min-height: 54px;
-}
-
-.board header h2 {
-  font-size: 16px;
-  line-height: 20px;
-}
-
-.board header small {
-  font-size: 12.5px;
-  line-height: 16px;
-}
-
-.board-proof {
-  display: flex;
-  flex-direction: column;
-  flex: 0 1 158px;
-  gap: 7px;
-  min-height: 96px;
-  padding: 12px 14px;
-  border: 0;
-  color: var(--ink);
-  font-size: 14.5px;
-  line-height: 19px;
-  text-align: left;
-}
-
-.board-proof > * {
-  flex: none;
-}
-
-.board-proof > .row {
-  gap: 8px;
-}
-
-.board-proof b {
-  font-weight: 600;
-}
-
-.board-proof .where-to {
-  color: var(--muted);
-  font-size: 12.5px;
-  line-height: 16px;
-}
-
-.board-proof > :last-child {
-  margin-top: auto;
-}
-
 .path-marks-all {
   font-size: 12.5px;
   line-height: 19px;
@@ -819,33 +865,6 @@
     font-size: 19px;
     line-height: 29px;
   }
-}
-
-/* Questions that show whether Copilot chooses a plugin */
-.try-list {
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
-}
-
-.try-list > * {
-  flex: none;
-}
-
-.try-list > :is(.paged, .empty) {
-  flex: 1;
-  min-height: 0;
-}
-
-/* What pressing a question does */
-.try-ask {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  gap: 5px;
-  color: var(--link);
-  font-size: 13.5px;
-  font-weight: 600;
 }
 
 .door-line {
@@ -980,37 +999,6 @@
 .how-line .note {
   flex: 1;
   padding-block: 8px;
-}
-
-.try-row {
-  display: flex;
-  align-items: stretch;
-  gap: 4px;
-  min-width: 0;
-}
-
-.try-row > .item {
-  flex: 1;
-  color: var(--ink);
-}
-
-.try-row .item > :is(svg, .spin) {
-  flex: none;
-}
-
-.try-row .clip,
-.try-row small {
-  display: block;
-}
-
-.try-row > .btn {
-  align-self: center;
-}
-
-.try-list input[type='checkbox'] {
-  width: 17px;
-  height: 17px;
-  accent-color: var(--navy);
 }
 
 /* What has to be in place */
@@ -1254,10 +1242,6 @@
 }
 
 @media (max-height: 699px) {
-  .board-proof .where-to {
-    display: none;
-  }
-
   .ready {
     gap: 5px;
     padding: 10px 14px;
@@ -1319,72 +1303,6 @@
     font-size: 15.5px;
   }
 
-  .stops {
-    gap: 14px;
-  }
-
-  .way-stop {
-    min-height: 54px;
-    padding: 5px 8px 5px 10px;
-  }
-
-  .way-stop b {
-    font-size: 13.5px;
-    line-height: 17px;
-  }
-
-  .way-stop small {
-    font-size: 12px;
-    line-height: 15px;
-  }
-
-  .happened,
-  .provable {
-    padding: 13px 16px;
-  }
-
-  .happened {
-    gap: 8px;
-    font-size: 14px;
-    line-height: 20px;
-  }
-
-  .happened h2 {
-    font-size: 16.5px;
-    line-height: 21px;
-  }
-
-  .provable {
-    gap: 12px;
-  }
-
-  .provable > div {
-    gap: 6px;
-  }
-
-  .provable h2 {
-    font-size: 15px;
-    line-height: 20px;
-  }
-
-  .proof-row {
-    gap: 2px;
-    padding: 5px 9px 6px;
-    font-size: 13px;
-    line-height: 16px;
-  }
-
-  .board {
-    gap: 12px;
-  }
-
-  .board-proof {
-    gap: 5px;
-    padding: 10px 12px;
-    font-size: 13.5px;
-    line-height: 17px;
-  }
-
   .room-asks h2 {
     font-size: 17px;
     line-height: 22px;
@@ -1424,42 +1342,6 @@
 @media (max-width: 1099px) {
   .ask-bar select {
     max-width: 190px;
-  }
-
-  .ask-more {
-    flex-wrap: wrap;
-  }
-
-  .ask-more .chip.slim:not(.risky) {
-    max-width: 100%;
-  }
-
-  .ask-more .menu > .sheet {
-    width: min(420px, calc(100vw - 60px));
-  }
-
-  .stops {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .way-stop:nth-child(3)::after {
-    display: none;
-  }
-
-  .show-more {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1.25fr) minmax(0, 1fr);
-  }
-
-  .board {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-template-rows: auto auto;
-    align-content: start;
-    row-gap: 20px;
-  }
-
-  .board-proof {
-    min-height: 140px;
   }
 
   .wishes {

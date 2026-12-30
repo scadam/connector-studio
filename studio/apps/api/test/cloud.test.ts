@@ -5,7 +5,7 @@ import { createCloud } from '../src/cloud.ts';
 import { readConfig } from '../src/config.ts';
 import { sampleConnections } from '../src/sample.ts';
 
-const user = { id: 'u1', name: 'Adele', upn: '', rights: [], token: '' } as User;
+const user = { id: 'u1', name: 'Adele', upn: '', rights: [], token: '', origin: '' } as User;
 const auth = { tokenFor: async () => 'token' } as unknown as Auth;
 const cloud = createCloud(readConfig({ STUDIO_MODE: 'sample' }), auth, fetch);
 const hrCrm = {

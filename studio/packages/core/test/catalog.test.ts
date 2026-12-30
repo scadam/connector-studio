@@ -12,6 +12,7 @@ import {
   guessEntries,
   isNamed,
   McpEntry,
+  NEEDS,
   type SystemEntry,
 } from '../src/index.ts';
 
@@ -33,6 +34,8 @@ describe('the lists of systems', () => {
       if (missing) expect(['absent', 'unconfirmed'], e.name).toContain(e.seen);
       else if (e.needs === 'nothing') expect(['open', 'other'], e.name).toContain(e.seen);
       else expect(e.account, e.name).not.toBe('');
+      // Where each person just signs in, Copilot has to be able to register itself.
+      if (e.needs === 'account' && e.way) expect(['oauth-dynamic', 'entra'], e.name).toContain(e.way);
     }
   });
 
@@ -54,7 +57,7 @@ describe('finding a system', () => {
     const order = findEntries(mcp, {}).map((e) => e.needs);
     expect(order[0]).toBe('nothing');
     expect(order.at(-1)).toBe('absent');
-    expect([...new Set(order)]).toEqual(['nothing', 'account', 'admin', 'key', 'closed', 'absent']);
+    expect([...new Set(order)]).toEqual(NEEDS.filter((n) => order.includes(n)));
   });
 
   it('puts names above descriptions, and needs every word to match', () => {

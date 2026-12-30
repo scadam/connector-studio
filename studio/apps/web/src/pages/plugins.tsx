@@ -4,10 +4,10 @@ import {
   Box24Regular,
   CloudArrowUp20Regular,
   Delete20Regular,
-  DesktopCheckmark20Regular,
   Open20Regular,
   PuzzlePiece24Regular,
   Share20Regular,
+  Sparkle20Regular,
   Wand20Regular,
 } from '@fluentui/react-icons';
 import {
@@ -28,7 +28,6 @@ import { strToU8, zipSync } from 'fflate';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { WherePluginsWork } from '../components/parts.tsx';
-import { isOpen, StartTip } from '../components/start-tip.tsx';
 import { OnlyIn } from '../components/switcher.tsx';
 import { toast } from '../components/toast.tsx';
 import {
@@ -46,6 +45,7 @@ import {
   Standing,
   Tabs,
 } from '../components/ui.tsx';
+import { WiqdLine } from '../components/wiqd.tsx';
 import { api, type Etag, openFile, save as saveFile } from '../lib/api.ts';
 import { ago, count } from '../lib/format.ts';
 import { messageOf, reload, setQuery, useAction, useQuery } from '../lib/query.ts';
@@ -53,7 +53,7 @@ import { useStudio } from '../lib/studio.ts';
 import { hold } from '../lib/version.ts';
 import { useWorkspace } from '../lib/workspace.ts';
 import { CheckRow, GroupPicker } from './connect-steps.tsx';
-import { TryPlugin } from './plugin-try.tsx';
+import { PluginQuestions } from './plugin-questions.tsx';
 
 const STATE = {
   draft: { label: 'Draft', tone: '' },
@@ -144,7 +144,8 @@ export function Plugins() {
   );
 }
 
-type View = 'about' | 'connections' | 'skills' | 'deploy' | 'try';
+const VIEWS = ['about', 'connections', 'skills', 'questions', 'deploy'] as const;
+type View = (typeof VIEWS)[number];
 
 const START: PluginInput = {
   name: '',
@@ -204,7 +205,7 @@ function Editor({
 }) {
   const { me } = useStudio();
   const [params, setParams] = useSearchParams();
-  const view = (params.get('view') as View | null) ?? (plugin?.state === 'deployed' ? 'deploy' : 'about');
+  const view = VIEWS.find((v) => v === params.get('view')) ?? (plugin?.state === 'deployed' ? 'deploy' : 'about');
   const [draft, setDraft] = useState(start);
   const [dirty, setDirty] = useState(!plugin);
   useEffect(() => (dirty ? hold() : undefined), [dirty]);
@@ -267,9 +268,11 @@ function Editor({
             { id: 'about', label: 'About' },
             { id: 'connections', label: 'Connections', count: draft.connections.length },
             { id: 'skills', label: 'Skills', count: draft.skills.length },
-            { id: 'deploy', label: 'Check and deploy' },
             // Copilot has to know it first.
-            ...(plugin?.titleId && plugin.state === 'deployed' ? [{ id: 'try' as const, label: 'Try it' }] : []),
+            ...(plugin?.titleId && plugin.state === 'deployed'
+              ? [{ id: 'questions' as const, label: 'Questions' }]
+              : []),
+            { id: 'deploy', label: 'Check and deploy' },
           ]}
         />
         {build ? (
@@ -279,8 +282,15 @@ function Editor({
                 Save
               </Button>
             ) : null}
-            {view !== 'deploy' && view !== 'try' ? (
-              <Button onClick={() => go('deploy')}>Check and deploy</Button>
+            {plugin?.state === 'deployed' && !dirty && !needsUpdate(plugin) ? (
+              <Button
+                icon={<Sparkle20Regular />}
+                onClick={() => void navigate(`/show?${new URLSearchParams({ with: plugin.name })}`)}
+              >
+                Next: see it work
+              </Button>
+            ) : view !== 'deploy' ? (
+              <Button onClick={() => go('deploy')}>Next: check and deploy</Button>
             ) : null}
             {plugin ? <PluginMenu plugin={plugin} onWithdraw={() => void run('withdraw')} /> : null}
           </span>
@@ -289,7 +299,7 @@ function Editor({
       {view === 'about' ? <About draft={draft} change={change} /> : null}
       {view === 'connections' ? <Members draft={draft} change={change} connections={connections} /> : null}
       {view === 'skills' ? <Skills draft={draft} change={change} members={members} /> : null}
-      {view === 'try' && plugin ? <TryPlugin plugin={plugin} /> : null}
+      {view === 'questions' && plugin ? <PluginQuestions plugin={plugin} /> : null}
       {view === 'deploy' ? (
         <Deploy
           plugin={plugin}
@@ -649,11 +659,8 @@ function Deploy({
   onFix: (id: string) => void;
 }) {
   const jobs = useQuery('jobs', api.jobs, 3000);
-  const overview = useQuery('overview', api.overview, 15_000);
   const job = plugin ? jobs.data?.find((j) => j.subjectId === plugin.id) : undefined;
   const working = job?.state === 'queued' || job?.state === 'running';
-  const pc = overview.data?.helper;
-  const online = isOpen(pc);
   useEffect(() => {
     if (plugin && job?.finishedAt) reload(`plugin-${plugin.id}`, 'plugins');
   }, [job?.finishedAt, plugin?.id]);
@@ -695,28 +702,8 @@ function Deploy({
         </div>
       </section>
       <section className="glass pad fill pipeline">
-        <div className="row">
-          <h2 className="grow">Deployment</h2>
-          <Pill tone={online ? 'ok' : 'warn'}>
-            {online ? (
-              <>
-                <DesktopCheckmark20Regular style={{ width: 14, height: 14 }} /> Ready on {pc?.machine}
-              </>
-            ) : (
-              'Start-Studio is closed'
-            )}
-          </Pill>
-        </div>
-        {!online ? (
-          <Note tone="warn">
-            The upload needs the Start-Studio window on your PC. <StartTip />
-          </Note>
-        ) : (
-          <p className="small muted">
-            The Start-Studio window on {pc?.machine} does the upload, with the sign-in of {pc?.name} and WIQD,
-            Microsoft's tool for plugins.
-          </p>
-        )}
+        <h2>Deployment</h2>
+        <WiqdLine />
         {job ? (
           <Pipeline job={job} />
         ) : (
@@ -748,8 +735,8 @@ function Deploy({
               </li>
             </ol>
             <div className="row">
-              <Link className="btn" to="?view=try">
-                Try it here
+              <Link className="btn" to={`/show?${new URLSearchParams({ with: plugin.name })}`}>
+                See it work
               </Link>
               <a
                 className="btn ghost"
@@ -778,7 +765,7 @@ export function Pipeline({ job }: { job: Job }) {
     <div className="pipe">
       <p className="small muted">
         {waiting
-          ? 'Waiting for the Start-Studio window'
+          ? 'Waiting for the work before it'
           : job.state === 'running'
             ? `Running for ${job.runner}`
             : `${job.state === 'succeeded' ? 'Finished' : 'Stopped'} ${ago(job.finishedAt)}`}

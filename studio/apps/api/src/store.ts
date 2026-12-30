@@ -12,26 +12,13 @@ import {
 import type { Config } from './config.ts';
 import { conflict } from './problem.ts';
 
-/** A PC on which somebody had the Start-Studio window open. It does WIQD's work. */
-export interface Helper {
+/** Whose sign-in WIQD uses, and who gave it to the Studio. The sign-in itself is in the vault. */
+export interface SigningState {
   id: string;
-  /** Who that was. */
-  person?: string;
-  name: string;
-  machine: string;
-  wiqd: string;
-  /** The file that opens the window. It can hold somebody's user name, so only that person sees it. */
-  start?: string;
-  seenAt: string;
-}
-
-export interface CatalogEntry {
-  id: string;
-  title: string;
-  description: string;
-  publisher: string;
-  type: string;
-  status: string;
+  account: string;
+  by: string;
+  at: string;
+  until: string;
 }
 
 export interface Kinds {
@@ -44,8 +31,7 @@ export interface Kinds {
   /** The last ZIP that WIQD built for a plugin. */
   package: { id: string; base64: string };
   rules: Rules & { id: string };
-  helper: Helper;
-  catalog: { id: string; at: string; source: string; error: string; entries: CatalogEntry[] };
+  signing: SigningState;
 }
 export type Kind = keyof Kinds;
 export type Stored<K extends Kind> = Kinds[K] & { etag?: string };

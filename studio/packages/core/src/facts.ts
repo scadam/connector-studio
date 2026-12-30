@@ -14,6 +14,36 @@ export interface Source {
 }
 
 export const SOURCES = {
+  privacy: {
+    label: 'Data, privacy and security for Microsoft Copilot',
+    url: 'https://learn.microsoft.com/en-us/copilot/plan/microsoft-365-copilot-privacy',
+    updated: '2026-12-09',
+  },
+  egress: {
+    label: 'Addresses that Copilot calls MCP servers from',
+    url: 'https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/federated-connectors-network-requirements',
+    updated: '2026-10-28',
+  },
+  coworkEgress: {
+    label: 'Network endpoints of Copilot Cowork',
+    url: 'https://learn.microsoft.com/en-us/copilot/cowork/cowork-network-endpoints',
+    updated: '2026-12-18',
+  },
+  contentActivities: {
+    label: 'Report what an AI app does to Purview',
+    url: 'https://learn.microsoft.com/en-us/graph/api/activitiescontainer-post-contentactivities',
+    updated: '2026-02-10',
+  },
+  pluginSignIn: {
+    label: 'How a plugin signs in to a system',
+    url: 'https://learn.microsoft.com/en-us/plugins/plugin-authentication',
+    updated: '2026-11-16',
+  },
+  dynamicRegistration: {
+    label: 'Dynamic client registration for plugins',
+    url: 'https://learn.microsoft.com/en-us/plugins/plugin-authentication-dynamic-client-registration',
+    updated: '2026-11-16',
+  },
   signInEvents: {
     label: 'Sign-ins in advanced hunting',
     url: 'https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-entraidsigninevents-table',

@@ -42,9 +42,13 @@ type Metadata = Record<string, unknown>;
 /** Whether people sign in to a system at its supplier. */
 export const atSupplier = ({ kind }: Pick<SignIn, 'kind'>) => kind === 'oauth' || kind === 'oauth-dynamic';
 
+/** Whether the supplier registers apps by itself. Copilot can use that only if it also gets a secret. The Studio needs none. */
+export const registersApps = ({ kind, registrationEndpoint }: Pick<SignIn, 'kind' | 'registrationEndpoint'>) =>
+  kind === 'oauth-dynamic' || (kind === 'oauth' && registrationEndpoint !== '');
+
 /** Whether a person can sign in to a system once, so that the Studio may read its tools. */
-export const canVisit = ({ kind, clientId }: Pick<SignIn, 'kind' | 'clientId'>) =>
-  kind === 'oauth-dynamic' || (kind === 'oauth' && clientId !== '');
+export const canVisit = (signIn: Pick<SignIn, 'kind' | 'clientId' | 'registrationEndpoint'>) =>
+  registersApps(signIn) || (signIn.kind === 'oauth' && signIn.clientId !== '');
 
 const base64url = (bytes: Uint8Array) =>
   btoa(String.fromCharCode(...bytes))

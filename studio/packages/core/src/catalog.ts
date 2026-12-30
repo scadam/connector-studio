@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { PRICES_SPEC } from './examples.ts';
+import type { SignInWayId } from './guide.ts';
+import type { SignIn } from './model.ts';
 import { closeTo, squash } from './words.ts';
 
 /*
@@ -46,6 +48,28 @@ const Shared = z.object({
   demo: z.string().optional(),
 });
 
+/** How people sign in to a server, as its own answers say. Empty when they say nothing about it. */
+const SERVER_WAYS = ['', 'entra', 'oauth-dynamic', 'oauth-no-secret', 'oauth'] as const;
+export type ServerWay = (typeof SERVER_WAYS)[number];
+
+export function wayOf(signIn: Pick<SignIn, 'kind' | 'offers' | 'registrationEndpoint'>): ServerWay {
+  const { kind, offers, registrationEndpoint } = signIn;
+  const real = kind === 'none' ? offers : kind;
+  if (real === 'entra' || real === 'oauth-dynamic') return real;
+  return real === 'oauth' ? (registrationEndpoint ? 'oauth-no-secret' : 'oauth') : '';
+}
+
+/** The same in words, and the part of the Guide that explains it. */
+export const WAY_TEXT: Record<Exclude<ServerWay, ''>, { say: string; way: SignInWayId }> = {
+  entra: { say: 'Microsoft Entra ID.', way: 'entra' },
+  'oauth-dynamic': { say: 'OAuth, with dynamic client registration.', way: 'oauth-dynamic' },
+  'oauth-no-secret': {
+    say: 'OAuth. Its dynamic client registration gives no secret, which Copilot needs.',
+    way: 'oauth',
+  },
+  oauth: { say: 'OAuth, without dynamic client registration.', way: 'oauth' },
+};
+
 /** An MCP server that its supplier runs on the internet. */
 export const McpEntry = Shared.extend({
   url: z.union([Blank, Address]),
@@ -53,6 +77,8 @@ export const McpEntry = Shared.extend({
   status: z.enum(['', 'preview', 'released']),
   /** What the server did when it was tested without a sign-in. */
   seen: z.enum(['open', 'sign-in', 'pattern', 'other', 'absent', 'unconfirmed']),
+  /** What it said about its sign-in then. Missing where nobody could ask. */
+  way: z.enum(SERVER_WAYS).optional(),
   /** Number of tools that it lists without a sign-in. */
   tools: z.number().int().optional(),
 });
@@ -92,7 +118,12 @@ export const ownSpec = ({ id }: Pick<ApiEntry, 'id'>): string =>
 export const needText = (e: SystemEntry): { label: string; detail: string } =>
   isApi(e) && e.needs === 'admin' && !/entra/i.test(e.signIn)
     ? { ...NEED_TEXT.admin, detail: 'After that, your gateway signs in for everyone.' }
-    : NEED_TEXT[e.needs];
+    : !isApi(e) && e.needs === 'later'
+      ? {
+          ...NEED_TEXT.later,
+          detail: "Apps register themselves here, but get no secret. Copilot needs one, so it can't sign in yet.",
+        }
+      : NEED_TEXT[e.needs];
 
 /** Whether somebody can connect it at all. */
 export const canConnect = ({ needs }: Pick<SystemEntry, 'needs'>) => !['closed', 'later', 'absent'].includes(needs);

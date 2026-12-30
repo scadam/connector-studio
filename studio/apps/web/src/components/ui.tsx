@@ -560,17 +560,20 @@ export const Pager = ({
   pages,
   go,
   label,
+  most = 8,
 }: {
   page: number;
   pages: number;
   go: (to: number) => void;
   label: string;
+  /** For how many pages there is room to give each one a dot. */
+  most?: number;
 }) => (
   <nav className="pager" aria-label={`Pages of ${label.toLowerCase()}`}>
     <button type="button" aria-label="Previous page" disabled={page === 0} onClick={() => go(page - 1)}>
       <ChevronLeft20Regular />
     </button>
-    {pages <= 8 ? (
+    {pages <= most ? (
       Array.from({ length: pages }, (_, i) => (
         <button
           key={i}

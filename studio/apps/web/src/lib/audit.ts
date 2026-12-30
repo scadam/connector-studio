@@ -22,7 +22,7 @@ export interface AuditSearch {
   state: 'running' | 'done' | 'failed';
   /** How many records have arrived. */
   read: number;
-  /** Newest first, once they are all here. */
+  /** Newest first. While a search runs, they are those of the one before. */
   records: AuditRecord[];
   /** Whether Purview has more of them. */
   partial: boolean;
@@ -69,7 +69,8 @@ function change(next: Partial<AuditSearch>): void {
 }
 
 const begin = (known: Pick<AuditSearch, 'id' | 'hours' | 'started' | 'seen'>): number => {
-  change({ state: 'running', read: 0, records: [], partial: false, error: '', ...known });
+  // What an earlier search found stays until the new one is done.
+  change({ state: 'running', read: 0, records: search?.records ?? [], partial: false, error: '', ...known });
   return ++turn;
 };
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : 'Purview did not answer.');
@@ -131,6 +132,16 @@ export function resumeAudit(person: string, looking = false): void {
   owner = person;
   const kept = search ? null : recall();
   if (kept && (looking || !kept.seen)) void follow(begin(kept));
+}
+
+/** Older than this, a search says too little about what somebody did just now. */
+const STALE = 1_800_000;
+
+/** Shows what Purview has: the last search if it is recent, or else a new one. It goes on when its owner moves on. */
+export function lookAtAudit(person: string): void {
+  resumeAudit(person, true);
+  if (!search || (search.state !== 'running' && Date.now() - search.started > STALE))
+    void searchAudit(search?.hours ?? '168');
 }
 
 /** Its owner has seen how it ended. */

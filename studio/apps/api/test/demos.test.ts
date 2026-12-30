@@ -8,6 +8,8 @@ import { readConfig } from '../src/config.ts';
 import { SampleDemos } from '../src/sample-demos.ts';
 import { sampleCloud } from '../src/sample.ts';
 import { MemoryStore } from '../src/store.ts';
+import { MemoryVault } from '../src/work/vault.ts';
+import { ByHand } from './by-hand.ts';
 
 const auth: Auth = {
   verify: async () => ({
@@ -16,6 +18,7 @@ const auth: Auth = {
     upn: 'admin@contoso.com',
     rights: ['view', 'build', 'approve', 'admin'],
     token: 'admin',
+    origin: '',
   }),
   tokenFor: async () => 'token',
 };
@@ -40,6 +43,8 @@ const start = (settings: Partial<ReturnType<typeof readConfig>> = {}) =>
     store: new MemoryStore(),
     auth,
     cloud,
+    vault: new MemoryVault(),
+    worker: (parts) => new ByHand(parts),
   });
 
 const call = async (

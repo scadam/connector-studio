@@ -1,7 +1,6 @@
+import type { Publisher } from './addresses.ts';
 import { isReady } from './flow.ts';
-import { identityOf } from './identity.ts';
-import { type Connection, isInAgent365, isInside, isOwnGateway, isSimple, methodOf } from './model.ts';
-import { nameParts } from './words.ts';
+import type { Connection } from './model.ts';
 
 /** One header. A value that could be used to sign in is hidden before it leaves the side that recorded it. */
 export interface Header {
@@ -21,6 +20,8 @@ export interface Capture {
   by: 'sender' | 'receiver';
   /** Address that the request came from. Empty when this side doesn't know it. */
   from: string;
+  /** Set when Microsoft publishes this address for a part of Copilot. */
+  whose?: Publisher | '';
   request: Header[];
   response: Header[];
 }
@@ -120,93 +121,6 @@ export function pointsOf(c: Pick<Connection, 'path' | 'gateway' | 'protection' |
     ...(checked && (purview === 'both' || purview === 'results') ? (['after'] as const) : []),
     'out',
   ];
-}
-
-/** A call, or the next one, as far as its story needs it. */
-export interface Travel {
-  /** Who makes it: Copilot, this Studio, or another program. */
-  app: string;
-  /** Empty while nobody has called. */
-  person: string;
-  /** Where it was stopped, and why. Empty when it wasn't. */
-  stoppedAt: PointId | '';
-  reason: string;
-}
-
-/** What happens at one stop, in words that need no knowledge of networks: what is done, and what that means. */
-export function tellStop(
-  point: PointId,
-  c: Pick<Connection, 'path' | 'displayName' | 'signIn' | 'system' | 'gateway'>,
-  { app, person, stoppedAt, reason }: Travel,
-): { does: string; means: string } {
-  const asker = app === 'this Studio' ? 'This Studio' : app || 'Another program';
-  const system = nameParts(c.displayName).system || 'the system';
-  const sees = {
-    person: `The system sees ${person || 'the person who asks'}.`,
-    shared: 'The system sees one shared account, not the person.',
-    nobody: "The system isn't told who asks.",
-  }[identityOf(c).who];
-  const over = isInside(c) ? 'Inside your own network, where nobody else gets in.' : 'Over the internet.';
-
-  if (point === stoppedAt) {
-    const does = {
-      in: 'Your gateway says no',
-      before: 'Purview and Defender say no',
-      after: 'Purview and Defender keep the answer back',
-    }[point as 'in' | 'before' | 'after'];
-    return { does, means: point === 'after' ? `${system} had already done the work. ${reason}` : reason };
-  }
-  switch (point) {
-    case 'in':
-      if (c.path === 'direct') {
-        return { does: `${asker} asks ${system} directly`, means: `${over} Nothing of yours is in between. ${sees}` };
-      }
-      if (isInAgent365(c)) {
-        return {
-          does: `${asker} asks Microsoft's gateway`,
-          means: `It checks who asks${methodOf(c) === 'ready' ? '' : ', and Defender reads the call'}. Then it ${methodOf(c) === 'composed' ? 'uses the system that the tool was made from' : `asks ${system}`}${c.path === 'extended' ? ', inside your network' : ''}. ${sees}`,
-        };
-      }
-      return {
-        does: `${asker} asks your gateway`,
-        means: isReady(c)
-          ? `It decides by its own rules, then asks ${system}. This Studio can't look inside.`
-          : c.gateway && isSimple(c.gateway)
-            ? 'It checks who asks, and whether the tool is approved.'
-            : 'It checks who asks, whether the tool is approved, and how often they call.',
-      };
-    case 'entry':
-      return {
-        does: 'The call starts inside your network',
-        means: `You lent Microsoft a small part of it, for Cowork's environment. That is subnet delegation.`,
-      };
-    case 'before':
-      return { does: 'Purview and Defender read what is sent', means: 'The call waits until they have decided.' };
-    case 'system':
-      return c.path === 'extended'
-        ? { does: `It goes straight to ${system}`, means: `It never touches the internet. ${sees}` }
-        : { does: `Your gateway asks ${system}`, means: `${over} ${sees}` };
-    case 'after':
-      return { does: 'Purview and Defender read the answer', means: 'It waits until they have decided, too.' };
-    case 'out':
-      return stoppedAt
-        ? { does: `${asker} hears that it was stopped`, means: 'So it can tell the person why.' }
-        : {
-            does: `The answer goes ${c.path === 'direct' ? 'straight ' : ''}back`,
-            means:
-              isReady(c) && !isInAgent365(c)
-                ? isOwnGateway(c.path)
-                  ? "Your gateway's own log has the call. Purview only learns which tool Copilot used."
-                  : 'Nothing of yours reads it. Purview only learns which tool Copilot used.'
-                : isInAgent365(c)
-                  ? `${methodOf(c) === 'ready' ? '' : 'Defender reads the answer too, and '}Purview keeps a record of the call.`
-                  : app === 'Copilot'
-                    ? 'Copilot puts it into plain words.'
-                    : app === 'this Studio'
-                      ? 'This Studio shows it to you and keeps no copy.'
-                      : `${asker} gets it.`,
-          };
-  }
 }
 
 /**

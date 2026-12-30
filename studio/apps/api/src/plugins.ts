@@ -11,128 +11,51 @@ import {
   isBuilt,
   isRegistered,
   type Job,
-  JobStep,
   nameInAgent365,
-  NetworkTest,
+  type NetworkTest,
   openPluginFiles,
-  type Piece,
   pieceOf,
   Plugin,
   type PluginBundle,
   type PluginInput,
   READY_SERVERS_APP,
   shorten,
-  type SignIn,
   slugify,
   swaggerOf,
   systemScope,
   USE_PERMISSION,
 } from '@studio/core';
-import { z } from 'zod';
 import type { User } from './auth.ts';
 import type { Cloud } from './cloud.ts';
 import { apimScope, type Config } from './config.ts';
 import type { Connections } from './connections.ts';
 import { conflict, notFound, Problem } from './problem.ts';
 import type { Store, Stored } from './store.ts';
+import type { Closing, ServerTarget } from './work/agent365.ts';
+import type { ManagedConnector } from './work/managed.ts';
+import type { NetworkTarget } from './work/network-test.ts';
+import type { Outcome } from './work/plugin.ts';
+import type { Signing } from './work/signing.ts';
 import { person, type Workbench } from './workbench.ts';
 
 type Item = Stored<'plugin'>;
 
-/** What the WIQD runner needs for one piece of work. It never contains a secret. */
+/** Everything that a piece of work is about. */
 export interface Assignment {
   job: Job;
   bundle?: PluginBundle;
-  connector?: {
-    displayName: string;
-    description: string;
-    serverUrl: string;
-    /** The approved operations of a REST API, which has no server. */
-    apiDefinition?: object;
-    signIn: SignIn & { headerName: string };
-    copilotClientId: string;
-    tenantId: string;
-    /** Cowork's environment, where setup knows it. */
-    environmentId: string;
-  };
+  connector?: ManagedConnector;
   /** What has to go at Microsoft: a system that the Studio registered, or a connection that WIQD made somewhere. */
-  close?: { name: string; environmentId: string };
+  close?: Closing;
   /** A server in Agent 365 that somebody has to build, or to let the Studio use. */
-  server?: {
-    connectionId: string;
-    displayName: string;
-    built: boolean;
-    appId: string;
-    permission: string;
-    environmentId: string;
-    pieces: (Piece & { definition?: object; keyHeader?: string })[];
-    callers: string[];
-    proof: { tool: string; args: Record<string, unknown> } | null;
-    /** Set for a system that has to be registered: what administrators see, and where it runs. */
-    register?: {
-      name: string;
-      url: string;
-      scope: string;
-      publisher: string;
-      about: string;
-      tools: { name: string; description: string }[];
-      policyId: string;
-    };
-  };
+  server?: ServerTarget;
   /** Where Microsoft's network test should start, and the system it should reach. */
-  network?: { environmentId: string; region: string; host: string };
+  network?: NetworkTarget;
   titleId?: string;
 }
 
-export const FinishInput = z.object({
-  ok: z.boolean(),
-  error: z.string().max(4000).default(''),
-  steps: z.array(JobStep).max(30).default([]),
-  result: z
-    .object({
-      titleId: z.string().max(200).optional(),
-      appId: z.string().max(200).optional(),
-      copilotId: z.string().max(200).optional(),
-      shareLink: z.string().max(2000).optional(),
-      connectorId: z.string().max(200).optional(),
-      /** When the sign-in of a connection that Microsoft runs ends. Empty when it doesn't. */
-      until: z.union([z.iso.datetime(), z.literal('')]).optional(),
-      networkTest: NetworkTest.optional(),
-      detail: z.string().max(2000).optional(),
-      sharedWith: z.number().int().optional(),
-      references: z
-        .array(
-          z.object({
-            connectionId: z.uuid(),
-            id: z.string().max(200),
-            hash: z.string().max(64),
-            until: z.union([z.literal(''), z.iso.datetime()]).default(''),
-          }),
-        )
-        .max(10)
-        .optional(),
-      package: z
-        .object({ sha256: z.string().max(64), bytes: z.number().int(), base64: z.string().max(1_900_000).optional() })
-        .optional(),
-      catalog: z
-        .array(
-          z.object({
-            id: z.string().max(300),
-            title: z.string().max(300),
-            description: z.string().max(1000),
-            publisher: z.string().max(200),
-            type: z.string().max(100),
-            status: z.string().max(100),
-          }),
-        )
-        .max(3000)
-        .optional(),
-    })
-    .prefault({}),
-});
-export type FinishInput = z.infer<typeof FinishInput>;
-
-const STALE = 15 * 60_000;
+/** What came out of it. */
+export type Result = Outcome & { networkTest?: NetworkTest };
 
 export class Plugins {
   private readonly store: Store;
@@ -140,13 +63,22 @@ export class Plugins {
   private readonly bench: Workbench;
   private readonly connections: Connections;
   private readonly config: Config;
+  private readonly signing: Signing;
 
-  constructor(store: Store, cloud: Cloud, bench: Workbench, connections: Connections, config: Config) {
+  constructor(
+    store: Store,
+    cloud: Cloud,
+    bench: Workbench,
+    connections: Connections,
+    config: Config,
+    signing: Signing,
+  ) {
     this.store = store;
     this.cloud = cloud;
     this.bench = bench;
     this.connections = connections;
     this.config = config;
+    this.signing = signing;
   }
 
   async get(id: string): Promise<Item> {
@@ -204,6 +136,7 @@ export class Plugins {
 
   async request(user: User, id: string, kind: 'plugin.package' | 'plugin.deploy' | 'plugin.withdraw') {
     const item = await this.get(id);
+    await this.signing.assertReady(kind !== 'plugin.package');
     if (kind === 'plugin.withdraw') {
       if (!item.titleId) throw conflict("This plugin isn't deployed.");
     } else {
@@ -228,42 +161,10 @@ export class Plugins {
     return openPluginFiles(item, await this.members(item));
   }
 
-  /** Hands the oldest waiting job to a runner. Work a runner abandoned is offered again. */
-  async claim(user: User, runner: string, origin = ''): Promise<Assignment | null> {
-    const jobs = (await this.store.list('job')).sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
-    const abandoned = (j: Job) =>
-      j.state === 'running' && Date.now() - Date.parse(j.startedAt ?? j.requestedAt) > STALE;
-    for (const job of jobs.filter((j) => j.state === 'queued' || abandoned(j))) {
-      let claimed: Stored<'job'>;
-      try {
-        claimed = await this.store.put('job', {
-          ...job,
-          state: 'running',
-          runner,
-          startedAt: new Date().toISOString(),
-          steps: [],
-        });
-      } catch {
-        continue;
-      }
-      try {
-        return await this.assignment(user, claimed, origin);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        await this.store.put('job', {
-          ...claimed,
-          state: 'failed',
-          error: message,
-          finishedAt: new Date().toISOString(),
-        });
-      }
-    }
-    return null;
-  }
-
-  private async assignment(user: User, job: Stored<'job'>, origin: string): Promise<Assignment> {
-    if (job.kind === 'catalog.sync') return { job };
-    if (job.kind === 'server.open') return { job, server: await this.serverOf(job.subjectId, origin) };
+  /** Looks up everything that a piece of work needs. */
+  async assignment(user: User, job: Stored<'job'>): Promise<Assignment> {
+    if (job.kind === 'studio.clear') return { job };
+    if (job.kind === 'server.open') return { job, server: await this.serverOf(job.subjectId, user.origin) };
     if (job.kind === 'server.close') {
       const name = job.subjectId;
       return { job, close: { name, environmentId: name.startsWith('ext_') ? '' : this.config.coworkEnvironmentId } };
@@ -287,7 +188,6 @@ export class Plugins {
           ...(c.system.kind === 'openapi' ? { apiDefinition: await this.definitionOf(c) } : {}),
           signIn: { ...c.signIn, headerName: c.signIn.keys[0]?.name ?? '' },
           copilotClientId: this.config.copilotClientId,
-          tenantId: this.config.tenantId,
           environmentId: this.config.coworkEnvironmentId,
         },
       };
@@ -369,45 +269,17 @@ export class Plugins {
     );
   }
 
-  async progress(id: string, runner: string, steps: JobStep[]): Promise<void> {
-    const job = await this.running(id, runner);
-    await this.store.put('job', { ...job, steps });
-  }
-
-  private async running(id: string, runner: string): Promise<Stored<'job'>> {
-    const job = await this.store.get('job', id);
-    if (!job) throw notFound('This job');
-    if (job.state !== 'running' || job.runner !== runner) throw conflict('Another runner has this job.');
-    return job;
-  }
-
-  async finish(user: User, id: string, runner: string, input: FinishInput): Promise<void> {
-    const job = await this.running(id, runner);
-    const at = new Date().toISOString();
-    const { result } = input;
-    await this.store.put('job', {
-      ...job,
-      state: input.ok ? 'succeeded' : 'failed',
-      error: input.error,
-      steps: input.steps.length ? input.steps : job.steps,
-      finishedAt: at,
-    });
-
-    if (job.kind === 'catalog.sync') {
-      await this.store.put('catalog', {
-        id: 'current',
-        at,
-        source: 'WIQD',
-        error: input.error,
-        entries: result.catalog ?? [],
-      });
-      return;
-    }
-    // The helper has reported everything about this one while it worked.
-    if (job.kind === 'server.open' || job.kind === 'server.close') return;
+  /** Keeps what came out of a piece of work. */
+  async finish(
+    user: User,
+    job: Job,
+    { ok, error, result }: { ok: boolean; error: string; result: Result },
+  ): Promise<void> {
+    // Whatever these did is on the connection already.
+    if (job.kind === 'server.open' || job.kind === 'server.close' || job.kind === 'studio.clear') return;
     if (job.kind === 'connector.create' || job.kind === 'network.test') {
       if (result.networkTest) await this.connections.networkTested(user, job.subjectId, result.networkTest);
-      if (job.kind === 'connector.create' && input.ok && result.connectorId) {
+      if (job.kind === 'connector.create' && ok && result.connectorId) {
         const { connectorId, detail = '', until = '' } = result;
         await this.connections.managedReady(user, job.subjectId, { id: connectorId, until }, detail);
       }
@@ -420,9 +292,15 @@ export class Plugins {
     }
     const plugin = await this.store.get('plugin', job.subjectId);
     if (!plugin) return;
+    if (job.kind === 'plugin.withdraw') {
+      if (ok) await this.withdrawn(user, plugin.id);
+      else await this.save(user, plugin, 'Withdrew plugin: failed', error);
+      return;
+    }
+    const at = new Date().toISOString();
     const note = (kind: string, title: string, detail = ''): Evidence[] =>
       [
-        { at, by: user.name, kind, result: input.ok ? ('pass' as const) : ('fail' as const), title, detail },
+        { at, by: user.name, kind, result: ok ? ('pass' as const) : ('fail' as const), title, detail },
         ...plugin.evidence,
       ].slice(0, 60);
     const next: Item = { ...plugin };
@@ -437,32 +315,38 @@ export class Plugins {
     if (job.kind === 'plugin.package') {
       next.evidence = note(
         'package',
-        input.ok ? 'WIQD checked and packaged it' : 'WIQD could not package it',
-        input.error || (result.detail ?? ''),
+        ok ? 'WIQD checked and packaged it' : 'WIQD could not package it',
+        error || (result.detail ?? ''),
       );
-      if (input.ok && next.state === 'draft') next.state = 'packaged';
-    } else if (job.kind === 'plugin.deploy') {
+      if (ok && next.state === 'draft') next.state = 'packaged';
+    } else {
       next.evidence = note(
         'deploy',
-        input.ok ? `WIQD deployed version ${plugin.version}` : 'WIQD could not deploy it',
-        input.error || (result.detail ?? ''),
+        ok ? `WIQD deployed version ${plugin.version}` : 'WIQD could not deploy it',
+        error || (result.detail ?? ''),
       );
-      if (input.ok) {
+      if (ok) {
         next.state = 'deployed';
         next.deployedVersion = plugin.version;
       }
-    } else if (job.kind === 'plugin.withdraw' && input.ok) {
-      next.evidence = note('withdraw', 'WIQD withdrew it');
-      Object.assign(next, {
-        state: 'withdrawn',
-        titleId: '',
-        appId: '',
-        copilotId: '',
-        shareLink: '',
-        deployedVersion: '',
-      });
     }
-    const action = job.kind === 'plugin.package' ? 'Packaged' : job.kind === 'plugin.deploy' ? 'Deployed' : 'Withdrew';
-    await this.save(user, next, input.ok ? `${action} plugin` : `${action} plugin: failed`, input.error);
+    const action = job.kind === 'plugin.package' ? 'Packaged plugin' : 'Deployed plugin';
+    await this.save(user, next, ok ? action : `${action}: failed`, error);
+  }
+
+  /** Copilot doesn't have this plugin any more. */
+  async withdrawn(user: User, id: string): Promise<void> {
+    const plugin = await this.get(id);
+    const at = new Date().toISOString();
+    const evidence: Evidence[] = [
+      { at, by: user.name, kind: 'withdraw', result: 'pass', title: 'WIQD withdrew it', detail: '' },
+      ...plugin.evidence,
+    ];
+    const gone = { titleId: '', appId: '', copilotId: '', shareLink: '', deployedVersion: '' };
+    await this.save(
+      user,
+      { ...plugin, ...gone, state: 'withdrawn', evidence: evidence.slice(0, 60) },
+      'Withdrew plugin',
+    );
   }
 }

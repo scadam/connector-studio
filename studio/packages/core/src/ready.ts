@@ -8,7 +8,7 @@ export const READY = [
     id: 'copilot',
     title: 'Copilot answers this Studio',
     why: 'You can ask it real questions from here.',
-    fix: 'Open Start-Studio and update the Studio. You also need a Copilot license.',
+    fix: 'Run setup again and update the Studio. You also need a Copilot license.',
     url: '',
   },
   {

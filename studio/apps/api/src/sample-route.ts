@@ -10,13 +10,16 @@ import {
   hideSecrets,
   isInside,
   isManaged,
+  isOwnGateway,
   isPublished,
   isInAgent365,
   type NetworkTest,
+  type PublishedAddresses,
   type RouteFacts,
   type Sent,
   STOPPED,
   toolServerUrl,
+  whoseAddress,
 } from '@studio/core';
 import { type ApimTrace, readApimTrace } from './services/apim-trace.ts';
 import type { ToolCall } from './services/signals.ts';
@@ -32,6 +35,12 @@ const ADDRESS = {
   private: '10.50.1.12',
   cowork: '10.52.0.7',
   microsoft: '203.0.113.198',
+};
+/** As if Microsoft published these. The address that its calls come from in the made-up tenant is one of them. */
+export const SAMPLE_ADDRESSES: Omit<PublishedAddresses, 'at'> = {
+  copilot: ['203.0.113.196', '203.0.113.197', ADDRESS.microsoft, '203.0.113.199', '192.0.2.160', '192.0.2.161'],
+  europe: ['192.0.2.160', '192.0.2.161'],
+  cowork: { ranges: ['198.51.100.128/27', '198.51.100.192/28', '192.0.2.192/26'], version: '240' },
 };
 const CHECKS = AGENT365_HOST;
 const TOKEN = `Bearer ${'x'.repeat(1874)}`;
@@ -105,11 +114,18 @@ function added(span: string): [string, string][] {
 /** What a system behind Azure Container Apps finds on a request, from a gateway or from Cowork's own environment. */
 function arrival(c: Connection, trace: string, span: string, length: number): Capture {
   const joined = c.path === 'extended';
-  const from = joined ? ADDRESS.cowork : isInside(c) ? ADDRESS.entry : ADDRESS.wayOut;
+  const from = joined
+    ? ADDRESS.cowork
+    : isInside(c)
+      ? ADDRESS.entry
+      : isOwnGateway(c.path)
+        ? ADDRESS.wayOut
+        : ADDRESS.microsoft;
   const app = c.slug.slice(0, 28);
   return {
     by: 'receiver',
     from,
+    whose: whoseAddress(from, { ...SAMPLE_ADDRESSES, at: '' }),
     request: hideSecrets([
       ['host', hostOf(c)],
       ['accept', 'application/json, text/event-stream'],

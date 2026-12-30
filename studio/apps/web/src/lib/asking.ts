@@ -11,6 +11,7 @@ import {
   doorsSeen,
   judgeRun,
   knew,
+  nameParts,
   type Plugin,
   type PluginQuestion,
   questionsOf,
@@ -70,7 +71,7 @@ export function useAsker(): (plugin: Plugin) => Asking {
       open: known.doors[key(d.key)]?.open ?? (config.mode === 'sample' ? true : null),
     }));
     const its = connectionsOf(plugin, connections);
-    const systems = its.map((c) => c.displayName);
+    const systems = its.flatMap((c) => [c.displayName, nameParts(c.displayName).system]);
     const urls = addressesOf(plugin, connections);
     const judge = (run: CopilotRun) => judgeRun(run, plugin.titleId, { systems, urls });
     const find = (text: string) => questions.find((q) => q.text === text);

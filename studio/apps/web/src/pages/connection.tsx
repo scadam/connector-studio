@@ -12,8 +12,8 @@ import {
   Pause20Regular,
   Play20Regular,
   PuzzlePiece20Regular,
-  SearchInfo20Regular,
   Shield20Regular,
+  Sparkle20Regular,
 } from '@fluentui/react-icons';
 import {
   ACCESS_LABEL,
@@ -47,8 +47,10 @@ import {
   methodOf,
   newTools,
   onlyCowork,
-  pointsOf,
+  registersApps,
   RENEW,
+  reportsItself,
+  sightsOf,
   type Tool,
   toolTitle,
   unguarded,
@@ -58,8 +60,9 @@ import { useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApproveDialog, WaitLine } from '../components/admin-first.tsx';
 import { Compare, type Input, inputsOf, neededBy } from '../components/compare.tsx';
-import { answersFor, Mark, Meters } from '../components/controls.tsx';
+import { Mark } from '../components/controls.tsx';
 import { Flow } from '../components/flow.tsx';
+import { Details } from '../components/inspector.tsx';
 import {
   Button,
   Dialog,
@@ -80,21 +83,21 @@ import {
 import { api, ApiError, type CallOutcome, type Etag, openFile, readAgain } from '../lib/api.ts';
 import { ago, count, day, newest, tally, time } from '../lib/format.ts';
 import { setQuery, useAction, useQuery } from '../lib/query.ts';
+import { useNetworkTest } from '../lib/network-test.ts';
 import { useStudio } from '../lib/studio.ts';
 import { tokenForSystem } from '../lib/auth.ts';
 import { signInAt } from '../lib/visit.ts';
 import { useWorkspace } from '../lib/workspace.ts';
 import { ToolRow } from './connect-steps.tsx';
 import { SecretDialog } from './connect.tsx';
-import { RouteView } from './route.tsx';
 
-type View = 'overview' | 'route' | 'tools' | 'test' | 'history';
+const VIEWS = ['overview', 'tools', 'test', 'history'] as const;
+type View = (typeof VIEWS)[number];
 
 /** What each view is for, in one line under the title. */
 const purposeOf = (view: View, c: Connection): string =>
   ({
-    overview: 'What Copilot reaches here, who the system sees, and what protects it.',
-    route: factsOf(c).line,
+    overview: factsOf(c).line,
     tools: `A tool is one thing that the system can do. ${
       isExact(c)
         ? 'Copilot sees only the ones that are switched on here.'
@@ -109,7 +112,7 @@ const purposeOf = (view: View, c: Connection): string =>
 export function ConnectionPage() {
   const { id = '' } = useParams();
   const [params, setParams] = useSearchParams();
-  const view = (params.get('view') as View | null) ?? 'overview';
+  const view = VIEWS.find((v) => v === params.get('view')) ?? 'overview';
   const query = useQuery(`connection-${id}`, () => api.connection(id), 15_000);
   const c = query.data;
   if (query.error && !c) {
@@ -138,7 +141,6 @@ export function ConnectionPage() {
           onChange={(v) => setParams(v === 'overview' ? {} : { view: v }, { replace: true })}
           options={[
             { id: 'overview', label: 'Overview' },
-            { id: 'route', label: 'Route' },
             { id: 'tools', label: 'Tools', count: c.pending.length + newTools(c).length },
             { id: 'test', label: 'Test' },
             { id: 'history', label: 'History' },
@@ -155,7 +157,6 @@ export function ConnectionPage() {
         </p>
       </header>
       {view === 'overview' ? <Overview c={c} /> : null}
-      {view === 'route' ? <RouteView key={c.id} c={c} /> : null}
       {view === 'tools' ? <Tools c={c} /> : null}
       {view === 'test' ? <Test key={c.id} c={c} /> : null}
       {view === 'history' ? <History c={c} /> : null}
@@ -197,6 +198,8 @@ function Actions({ c }: { c: Etag<Connection> }) {
   }, 'Deleted.');
 
   const build = me.rights.includes('build');
+  const plugins = useQuery('plugins', api.plugins).data?.filter((p) => p.connections.includes(c.id)) ?? [];
+  const shown = plugins.find((p) => p.state === 'deployed');
   const approved = approvalStatus(c) === 'valid';
   const stale = c.state === 'live' && c.deployed && approved && c.approval?.hash !== c.deployed.hash;
   // WIQD can't renew the sign-in of a connection that Microsoft runs, so it makes the connection again.
@@ -206,7 +209,9 @@ function Actions({ c }: { c: Etag<Connection> }) {
   const renewable = needsSecret && c.state === 'live' && approved;
   const signedOut = renewable && c.evidence.find((e) => e.kind === 'gateway')?.result === 'fail';
   const main = !build ? null : c.state === 'retired' ? null : c.review.state === 'waiting' ? (
-    me.rights.includes('approve') && <Button onClick={() => void navigate(`/govern?id=${c.id}`)}>Review</Button>
+    me.rights.includes('approve') && (
+      <Button onClick={() => void navigate(`/connections?view=decide&id=${c.id}`)}>Review</Button>
+    )
   ) : c.state === 'paused' ? (
     <Button busy={busy} icon={<Play20Regular />} onClick={() => void act('resume')}>
       Resume
@@ -229,9 +234,20 @@ function Actions({ c }: { c: Etag<Connection> }) {
     <Button icon={<HourglassHalf20Regular />} onClick={() => setApproving(true)}>
       Get it approved
     </Button>
+  ) : shown ? (
+    <Button
+      icon={<Sparkle20Regular />}
+      onClick={() => void navigate(`/show?${new URLSearchParams({ with: shown.name })}`)}
+    >
+      Next: see it work
+    </Button>
+  ) : plugins[0] ? (
+    <Button icon={<PuzzlePiece20Regular />} onClick={() => void navigate(`/plugins/${plugins[0]!.id}`)}>
+      Next: deploy its plugin
+    </Button>
   ) : (
     <Button icon={<PuzzlePiece20Regular />} onClick={() => void navigate(`/plugins/new?connection=${c.id}`)}>
-      Use in a plugin
+      Next: put it in a plugin
     </Button>
   );
 
@@ -325,9 +341,12 @@ function Overview({ c }: { c: Connection }) {
   const flow = describeFlow(c);
   const through = isPublished(c);
   const controls = controlsOf(c);
+  /** On a route where nobody else does it, a demo system tells Purview about each call by itself. */
+  const byItself = controls.calls.has !== 'yes' && reportsItself(c) ? sightsOf(c).calls : null;
   const approved = approvalStatus(c) === 'valid';
   const open = unguarded(c);
   const plugins = useQuery('plugins', api.plugins).data?.filter((p) => p.connections.includes(c.id)) ?? [];
+  const shown = plugins.some((p) => p.state === 'deployed');
   const shownIn = workspacesOf(c.id, useWorkspace().all);
   const today = useQuery('calls-24', () => api.calls(24)).data?.totals ?? [];
   const calls = tally(today.filter((t) => through && t.server === azureGateway(c)?.server));
@@ -358,11 +377,6 @@ function Overview({ c }: { c: Connection }) {
       ) : null}
       <section className="glass pad overview-flow">
         <Flow connection={c} still={c.state !== 'live'} />
-        {pointsOf(c).length ? (
-          <Link className="inspect-link small roomy-only" to="?view=route" replace>
-            <SearchInfo20Regular /> Look inside each step
-          </Link>
-        ) : null}
       </section>
       <div className="thirds fill">
         <section className="card pad fill">
@@ -420,26 +434,30 @@ function Overview({ c }: { c: Connection }) {
             {TICKS.map(({ id, say }) => (
               <Tick
                 key={id}
-                control={controls[id]}
+                control={(id === 'calls' && byItself) || controls[id]}
                 text={
-                  id === 'limit' && through && c.protection.callsPerMinute
-                    ? `At most ${c.protection.callsPerMinute} calls a minute for each person`
-                    : id === 'calls' && c.gateway && isSimple(c.gateway)
-                      ? 'Your gateway keeps no log by itself'
-                      : (isManaged(c.path) ? AT_MICROSOFT[id]?.[controls[id].has] : '') ||
-                        say[controls[id].has] ||
-                        controls[id].text
+                  id === 'calls' && byItself
+                    ? 'The system tells Purview about each call'
+                    : id === 'limit' && through && c.protection.callsPerMinute
+                      ? `At most ${c.protection.callsPerMinute} calls a minute for each person`
+                      : id === 'calls' && c.gateway && isSimple(c.gateway)
+                        ? 'Your gateway keeps no log by itself'
+                        : (isManaged(c.path) ? AT_MICROSOFT[id]?.[controls[id].has] : '') ||
+                          say[controls[id].has] ||
+                          controls[id].text
                 }
               />
             ))}
           </ul>
           <span className="push" />
-          <Link className="meters-link roomy-only" to={answersFor(c)} title="See all fifteen answers for this path">
-            <Meters controls={controls} />
-          </Link>
           {through && c.gateway?.kind === 'ai-gateway' ? (
-            <Link className="row roomy-only small" to="/secure?view=checks">
+            <p className="roomy-only small muted" title={calls.why}>
               {count(calls.all, 'call')} in the last day, {calls.stopped.toLocaleString()} stopped
+            </p>
+          ) : null}
+          {shown ? (
+            <Link className="small" to={`/show?tab=compare&id=${c.id}`}>
+              What the admin center, Purview and Defender have
             </Link>
           ) : null}
         </section>
@@ -524,7 +542,7 @@ function Tools({ c }: { c: Etag<Connection> }) {
     return next;
   };
   /** Some systems list their tools only for people with an account there, who then sign in on the supplier's page. */
-  const supplied = c.signIn.kind === 'oauth-dynamic' && !isPublished(c) && !isInAgent365(c);
+  const supplied = registersApps(c.signIn) && !isPublished(c) && !isInAgent365(c);
   const away = useRef<AbortController | null>(null);
   const [scan, scanning] = useAction(
     async () => {
@@ -549,7 +567,7 @@ function Tools({ c }: { c: Etag<Connection> }) {
       Number(b.enabled) - Number(a.enabled),
   );
   const decide = me.rights.includes('approve') ? (
-    <Link className="btn" to={`/govern?view=changes&id=${c.id}`}>
+    <Link className="btn" to={`/connections?view=decide&id=${c.id}`}>
       Decide about it
     </Link>
   ) : (
@@ -691,6 +709,46 @@ function WaitFor({ c }: { c: Connection }) {
   );
 }
 
+/** Cowork's own environment calls such a system, so the Studio can only test whether it gets there. */
+function WayIn({ c }: { c: Connection }) {
+  const { start, running } = useNetworkTest(c);
+  const facts = useQuery(`facts-${c.id}`, () => api.facts(c.id)).data ?? null;
+  return (
+    <div className="split even">
+      <section className="glass pad fill stack way-in">
+        <h2>Does it get into your network?</h2>
+        <p>
+          Cowork's environment makes these calls, and the Studio can't make one for you. But Microsoft has a test that
+          starts exactly where a call would. It shows which address the environment has in your network, and whether it
+          reaches the system. No tool runs.
+        </p>
+        <div className="row">
+          <Button busy={running} icon={<NetworkCheck20Regular />} onClick={start}>
+            Test the way in
+          </Button>
+          {c.demo ? <Link to={`/systems/${c.demo}`}>Try its questions here</Link> : null}
+        </div>
+        <p className="small muted">
+          {running
+            ? 'Microsoft is testing it. After a quiet time this can take two minutes.'
+            : 'To try a tool, ask Copilot under Show.'}
+        </p>
+        <span className="push" />
+        <Flow connection={c} still={!running} />
+      </section>
+      <section className="card pad fill stop-panel">
+        {c.networkTest ? (
+          <Details title="The way into your network" points={['entry']} c={c} facts={facts} seen={null} />
+        ) : (
+          <Empty icon={<NetworkCheck20Regular />} title="Not tested yet">
+            What the test finds appears here.
+          </Empty>
+        )}
+      </section>
+    </div>
+  );
+}
+
 function Test({ c }: { c: Etag<Connection> }) {
   const { config } = useStudio();
   /** One of the demo systems, for which the Studio can use the person's own token. */
@@ -717,6 +775,8 @@ function Test({ c }: { c: Etag<Connection> }) {
     : [];
   const [confirming, setConfirming] = useState(false);
   const [reading, setReading] = useState(false);
+  const [deep, setDeep] = useState(false);
+  const facts = useQuery(deep ? `facts-${c.id}` : null, () => api.facts(c.id)).data ?? null;
   /** Where this person connects to a system, once, before Agent 365 calls it for them. */
   const [connect, setConnect] = useState('');
   const [run, busy] = useAction(async (confirmed: boolean) => {
@@ -740,33 +800,7 @@ function Test({ c }: { c: Etag<Connection> }) {
     void api.connection(c.id).then((next) => setQuery(`connection-${c.id}`, next));
   });
 
-  if (c.path === 'extended' && !isInAgent365(c)) {
-    return (
-      <Empty
-        icon={<NetworkCheck20Regular />}
-        title="Cowork's environment makes these calls"
-        action={
-          <div className="row">
-            <Link className="btn" to="?view=route" replace>
-              Test the way in
-            </Link>
-            {c.demo ? (
-              <Link className="btn ghost" to={`/systems/${c.demo}`}>
-                Try its questions
-              </Link>
-            ) : (
-              <Link className="btn ghost" to={`/plugins/new?connection=${c.id}`}>
-                Put it in a plugin
-              </Link>
-            )}
-          </div>
-        }
-      >
-        The Studio can't make one for you. It can show that the environment reaches the system from inside your network.
-        {c.demo ? ' What people could ask it, you can try on its own page.' : ' To try a tool, use it in Cowork.'}
-      </Empty>
-    );
-  }
+  if (c.path === 'extended' && !isInAgent365(c)) return <WayIn c={c} />;
   if (awaitsAdmin(c))
     return (
       <Empty title="An administrator has to approve it first">
@@ -915,9 +949,9 @@ function Test({ c }: { c: Etag<Connection> }) {
                 </Link>
               ) : null}
               {result.sent ? (
-                <Link className="small" to={`?view=route&call=${result.sent.trace}.`}>
-                  See its route
-                </Link>
+                <Button kind="quiet" size="compact" onClick={() => setDeep(true)}>
+                  Details
+                </Button>
               ) : null}
               {result.text.length > 400 ? (
                 <Button kind="quiet" size="compact" onClick={() => setReading(true)}>
@@ -956,6 +990,23 @@ function Test({ c }: { c: Etag<Connection> }) {
       {reading && result ? (
         <Dialog wide title={`Answer from ${tool ? toolTitle(tool) : 'the tool'}`} onClose={() => setReading(false)}>
           <pre className="code">{result.text}</pre>
+        </Dialog>
+      ) : null}
+      {deep && result?.sent ? (
+        <Dialog wide title="What was sent, and what came back" onClose={() => setDeep(false)}>
+          <div className="both-ways">
+            {(['in', 'out'] as const).map((point) => (
+              <Details
+                key={point}
+                title={point === 'in' ? 'Sent' : 'Returned'}
+                points={[point]}
+                c={c}
+                facts={facts}
+                seen={result.route}
+                own={{ ...result, tool: name }}
+              />
+            ))}
+          </div>
         </Dialog>
       ) : null}
       {confirming ? (

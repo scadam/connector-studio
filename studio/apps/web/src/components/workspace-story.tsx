@@ -141,7 +141,7 @@ export function WorkspaceStory({
       <div className="row home-more">
         {plugin ? (
           <>
-            <Link className={`chip ${unconnected ? 'on' : ''}`} to="/show?view=ready">
+            <Link className={`chip ${unconnected ? 'on' : ''}`} to="/show?tab=ready">
               <PlugConnected20Regular /> Get ready
             </Link>
             <a

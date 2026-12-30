@@ -1,0 +1,531 @@
+/* The Guide: ways to connect, sign-in, network, privacy. And the settings, which look the same. */
+
+/* Every option on the left, and everything about one of them on the right */
+.options-split {
+  grid-template-columns: minmax(290px, 0.42fr) minmax(0, 1fr);
+}
+
+.item.option {
+  min-height: 0;
+  height: 100%;
+  padding-block: 3px;
+}
+
+.item.option :is(b, small) {
+  display: block;
+}
+
+.item.option b {
+  font-size: 14px;
+  line-height: 18px;
+}
+
+.item.option small {
+  line-height: 16px;
+}
+
+.option-about {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.option-about > * {
+  flex: none;
+}
+
+.option-about > .paged {
+  flex: 1;
+}
+
+.option-about .tabs button {
+  padding-inline: 12px;
+}
+
+.option-about .row > .grow .pill {
+  height: 20px;
+}
+
+.option-picture .path-picture {
+  max-width: 420px;
+}
+
+.extras {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 22px;
+  margin-top: 6px;
+}
+
+.extras small {
+  display: -webkit-box;
+  line-height: 17px;
+}
+
+.answer-row,
+.beside-row {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+  padding: 0 10px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 20px;
+  text-align: left;
+}
+
+.answer-row {
+  grid-template-columns: 96px minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.beside-row,
+.beside-head {
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.beside-head {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  padding: 0 10px;
+}
+
+.beside-head > span {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.beside-head .input {
+  min-height: 34px;
+  padding: 4px 8px;
+  font-weight: 600;
+}
+
+.beside-row.differs {
+  background: #fff8ea;
+}
+
+.verdict {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.verdict .mark {
+  flex: none;
+}
+
+/* What somebody wants to know about an option, two and two */
+.option-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px 26px;
+  margin: 0;
+}
+
+.option-facts > div {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+}
+
+.option-facts dt {
+  color: var(--muted);
+  font-size: 13.5px;
+}
+
+.option-facts dd {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+/* All fifteen answers at a glance. What the option lacks is at the end. */
+.option-answers {
+  display: grid;
+  gap: 5px;
+  padding-top: 11px;
+  border-top: 1px solid var(--line);
+}
+
+.option-answers h3,
+.answer-note h3 {
+  font-size: 15px;
+}
+
+.option-answers ul {
+  columns: 3;
+  column-gap: 14px;
+}
+
+.option-answers li {
+  break-inside: avoid;
+}
+
+.option-answers button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 27px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 19px;
+  text-align: left;
+}
+
+.option-answers button:hover {
+  background: var(--tint);
+}
+
+.option-answers .mark {
+  flex: none;
+}
+
+.tall-only {
+  display: none;
+}
+
+@media (min-height: 860px) {
+  .tall-only {
+    display: block;
+  }
+}
+
+:is(.answer-row, .beside-row):hover {
+  background: var(--tint);
+}
+
+:is(.answer-row, .beside-row)[aria-pressed='true'] {
+  border-radius: 8px;
+  background: #e6f1fc;
+  box-shadow: inset 3px 0 0 var(--link);
+}
+
+.answer-note {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  min-height: 92px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.answer-note a svg {
+  vertical-align: -3px;
+}
+
+/* How a system finds out who asks */
+.signins {
+  display: grid;
+  grid-template-columns: minmax(250px, 0.78fr) minmax(0, 1.3fr) minmax(270px, 0.86fr);
+  gap: 16px;
+}
+
+.signins > section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.signin-list > div {
+  display: grid;
+  grid-auto-rows: minmax(0, 72px);
+  flex: 1;
+  gap: 8px;
+  min-height: 0;
+}
+
+.signin-list .item {
+  min-height: 0;
+}
+
+.signin-list .item :is(b, small) {
+  display: block;
+}
+
+.signin-list .item b {
+  display: -webkit-box;
+  font-size: 14.5px;
+  line-height: 18px;
+}
+
+.signin-way .facts {
+  margin: 0;
+}
+
+.signin-way .facts > div {
+  grid-template-columns: 116px minmax(0, 1fr);
+  padding-block: 8px;
+}
+
+.signin-way code {
+  font-size: 12px;
+}
+
+.signins a svg,
+.addresses-page a svg,
+.privacy a svg,
+.wiqd-steps a svg {
+  vertical-align: -3px;
+}
+
+/* From where calls come, and a rule that lets in nobody else */
+.addresses-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.network-lists,
+.rule-maker {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.comes-from {
+  display: grid;
+  gap: 8px;
+}
+
+.comes-from li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  line-height: 19px;
+}
+
+.network-lists .two {
+  gap: 14px;
+}
+
+.network-lists .panel {
+  align-content: start;
+}
+
+.rule-maker .rule-text {
+  flex: 1;
+  align-self: stretch;
+  min-height: 0;
+}
+
+.rule-text pre {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  white-space: pre;
+}
+
+/* Where data goes, and what to do about it */
+.privacy {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 14px;
+}
+
+.data-table {
+  display: grid;
+  grid-template-rows: auto;
+  grid-auto-rows: minmax(0, 1fr);
+  min-height: 0;
+  padding-block: 10px;
+}
+
+.data-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 0.62fr) minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1.1fr);
+  align-items: center;
+  gap: 20px;
+  min-height: 0;
+  font-size: 14px;
+  line-height: 19px;
+}
+
+.data-row + .data-row {
+  border-top: 1px solid var(--line);
+}
+
+.data-head {
+  padding-bottom: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.privacy-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.privacy-steps li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 4px;
+  padding: 14px 16px 10px 52px;
+}
+
+.privacy-steps i {
+  position: absolute;
+  top: 14px;
+  left: 15px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--navy);
+  color: #fff;
+  font: 700 13px/1 var(--display);
+}
+
+.privacy-steps h3 {
+  font-size: 15px;
+}
+
+.privacy-steps .btn {
+  margin-left: -10px;
+}
+
+/* WIQD's sign-in */
+.wiqd {
+  display: grid;
+  place-items: start;
+}
+
+.wiqd-ready {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  max-width: 620px;
+  padding: 26px 30px;
+}
+
+.wiqd-ready > svg {
+  width: 40px;
+  height: 40px;
+  color: #1f8a4d;
+}
+
+.wiqd-steps .guide {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.wiqd-steps li > span {
+  min-width: 0;
+}
+
+.wiqd-steps .tip-command {
+  margin-top: 6px;
+}
+
+.tip-command {
+  padding: 3px 4px 3px 12px;
+  border-radius: 10px;
+  background: #0f2233;
+}
+
+.tip-command code {
+  flex: 1;
+  min-width: 0;
+  color: #e6eef8;
+  font: 12.5px/20px var(--mono);
+}
+
+.tip-command .btn {
+  color: #e6eef8;
+}
+
+@media (max-height: 740px) and (min-width: 1340px) {
+  .option-answers ul {
+    columns: 4;
+  }
+}
+
+/* The smallest window leaves out what somebody can live without. */
+@media (max-height: 689px) {
+  .option-facts > .rare,
+  .signin-way .rare {
+    display: none;
+  }
+
+  .signin-check form {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .comes-from,
+  .network-lists {
+    gap: 6px;
+  }
+
+  .network-lists .panel {
+    gap: 4px;
+    padding-block: 9px;
+  }
+}
+
+/* A short window has room for the words, but not for much air. */
+@media (max-height: 740px) {
+  .option-about {
+    gap: 9px;
+  }
+
+  .option-picture {
+    display: none;
+  }
+
+  .option-facts {
+    row-gap: 6px;
+  }
+
+  .option-facts dd {
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    font-size: 13.5px;
+    line-height: 18px;
+  }
+
+  .option-about .note {
+    padding-block: 6px;
+  }
+
+  .option-answers {
+    padding-top: 8px;
+  }
+
+  .option-answers button {
+    min-height: 24px;
+    padding-block: 1px;
+    font-size: 13.5px;
+  }
+
+  .data-row {
+    font-size: 13px;
+    line-height: 17px;
+  }
+
+  .signin-way .facts > div {
+    padding-block: 5px;
+  }
+
+  .answer-note {
+    min-height: 80px;
+  }
+}

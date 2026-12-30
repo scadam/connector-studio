@@ -1,0 +1,9 @@
+{
+  "name": "studio-wiqd",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The exact version of WIQD that the image contains. WIQD deploys plugins to Microsoft 365.",
+  "dependencies": {
+    "@microsoft/wiqd": "1.4.0"
+  }
+}

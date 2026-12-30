@@ -1,5 +1,5 @@
 {
-  "tested": "2026-12-29",
+  "tested": "2026-12-30",
   "entries": [
     {"id":"adobe-acrobat-sign","name":"Adobe Acrobat Sign","vendor":"Adobe","area":"Documents and agreements","size":"any","does":"Send agreements for signature and track them","url":"https://{apiHost}/api/rest/v6","needs":"key","account":"An integration key from your Acrobat Sign settings","style":"REST","signIn":"Integration key","note":"It needs an Enterprise or Developer plan.","trial":"","docs":"https://developer.adobe.com/acrobat-sign/docs/overview/developer_guide/apiusage","asks":{"apiHost":"Your address for the API. Example: api.na1.adobesign.com. The part after api is also in your browser."},"spec":"","server":false,"tools":6,"changing":2,"seen":"pattern"},
     {"id":"adp-workforce-now","name":"ADP Workforce Now","vendor":"ADP","area":"People and HR","size":"any","does":"Look up employee records","url":"https://api.adp.com/hr/v2","needs":"later","account":"ADP account with approved API access","style":"REST","signIn":"OAuth, in some cases with a certificate that ADP issues","note":"ADP wants a certificate from every program that calls it. An Azure gateway can't show one.","trial":"","docs":"https://developers.adp.com/apis/api-explorer/hcm-offrg-wfn/hcm-offrg-wfn-hr-workers-data-integration-management-v2-workers-data-integration-management","spec":"","server":false},

@@ -15,6 +15,7 @@ import {
   type McpEntry,
   ownSpec,
   type SystemList,
+  wayOf,
 } from '../src/index.ts';
 
 const AT_ONCE = 8;
@@ -51,7 +52,7 @@ async function testServer(e: McpEntry): Promise<void> {
     const found = await discoverMcp(e.url, fetch);
     // Some servers list their tools to anyone, and ask for a sign-in when one is used. The list knows which those are.
     const asksLater = found.signIn.offers !== null && e.seen === 'sign-in';
-    return { seen: asksLater ? e.seen : SEEN[found.outcome], tools: found.tools.length };
+    return { seen: asksLater ? e.seen : SEEN[found.outcome], tools: found.tools.length, way: wayOf(found.signIn) };
   };
   let now = await look();
   // One bad moment isn't a change.
@@ -60,6 +61,10 @@ async function testServer(e: McpEntry): Promise<void> {
     findings.push(`${e.name} ${WORDS[now.seen]}. Before, it ${WORDS[e.seen]}. ${e.url}`);
     // Only a person can tell what an address that went silent means.
     if (now.seen !== 'silent') e.seen = now.seen;
+  }
+  if (now.seen === 'sign-in' && now.way !== e.way) {
+    findings.push(`${e.name} signs people in by "${now.way}". Before, it was "${e.way ?? 'not known'}".`);
+    e.way = now.way;
   }
   if (now.seen === 'open' && now.tools !== (e.tools ?? 0)) {
     findings.push(`${e.name} lists ${count(now.tools, 'tool')}. Before, it was ${e.tools ?? 0}.`);

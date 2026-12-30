@@ -12,6 +12,11 @@ const Env = z.object({
   STUDIO_IDENTITY_CLIENT_ID: z.string().default(''),
   COSMOS_ENDPOINT: z.string().default(''),
   COSMOS_DATABASE: z.string().default('studio'),
+  /** Keeps WIQD's sign-in, the only secret that the Studio has. */
+  VAULT_URL: z.string().default(''),
+  /** WIQD itself, which is part of the image, and its version. */
+  WIQD_PATH: z.string().default('/app/wiqd/node_modules/@microsoft/wiqd/bin/wiqd.js'),
+  WIQD_VERSION: z.string().default('1.4.0'),
   LOG_WORKSPACE_ID: z.string().default(''),
   EXCHANGE_CLIENT_ID: z.string().default(''),
   GATEWAY_IDENTITY_CLIENT_ID: z.string().default(''),
@@ -48,6 +53,9 @@ export interface Config {
   identityClientId: string;
   cosmosEndpoint: string;
   cosmosDatabase: string;
+  vaultUrl: string;
+  wiqdPath: string;
+  wiqdVersion: string;
   logWorkspaceId: string;
   exchangeClientId: string;
   gatewayIdentityClientId: string;
@@ -111,6 +119,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     identityClientId: e.STUDIO_IDENTITY_CLIENT_ID,
     cosmosEndpoint: e.COSMOS_ENDPOINT,
     cosmosDatabase: e.COSMOS_DATABASE,
+    vaultUrl: e.VAULT_URL.replace(/\/+$/, ''),
+    wiqdPath: e.WIQD_PATH,
+    wiqdVersion: e.WIQD_VERSION,
     logWorkspaceId: e.LOG_WORKSPACE_ID,
     exchangeClientId: e.EXCHANGE_CLIENT_ID,
     gatewayIdentityClientId: e.GATEWAY_IDENTITY_CLIENT_ID,

@@ -1,5 +1,5 @@
 import { Add20Regular, PlugConnected24Regular, Search20Regular } from '@fluentui/react-icons';
-import { callable, type Connection, PATH_FACTS, type PathId, PATHS } from '@studio/core';
+import { callable, type Connection, PATH_FACTS, PATHS } from '@studio/core';
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { OnlyIn } from '../components/switcher.tsx';
@@ -8,10 +8,12 @@ import { api } from '../lib/api.ts';
 import { ago, count } from '../lib/format.ts';
 import { useQuery } from '../lib/query.ts';
 import { useWorkspace } from '../lib/workspace.ts';
+import { CheckAll, Decide, waitingIn } from './decide.tsx';
 
 export function Connections() {
   const [params, setParams] = useSearchParams();
-  const path = (params.get('path') as PathId | null) ?? 'all';
+  const view = params.get('view') === 'decide' ? 'decide' : 'all';
+  const path = PATHS.find((p) => p === params.get('path')) ?? 'all';
   const [text, setText] = useState('');
   const { data, error } = useQuery('connections', api.connections, 20_000);
   const navigate = useNavigate();
@@ -21,6 +23,7 @@ export function Connections() {
     .sort(
       (a, b) => Number(a.state === 'retired') - Number(b.state === 'retired') || b.updatedAt.localeCompare(a.updatedAt),
     );
+  const live = all.filter((c) => c.state !== 'retired');
   const term = text.trim().toLowerCase();
   const shown = all.filter(
     (c) =>
@@ -32,46 +35,68 @@ export function Connections() {
       <header className="head">
         <h1>Connections</h1>
         <Tabs
-          label="Path"
-          value={path}
-          onChange={(p) => setParams(p === 'all' ? {} : { path: p })}
+          label="View"
+          value={view}
+          onChange={(v) => setParams(v === 'all' ? {} : { view: v })}
           options={[
-            { id: 'all' as const, label: 'All' },
-            ...PATHS.map((p) => ({
-              id: p,
-              label: <span title={PATH_FACTS[p].title}>{PATH_FACTS[p].short}</span>,
-              count: all.filter((c) => c.path === p).length,
-            })),
+            { id: 'all', label: 'All' },
+            { id: 'decide', label: 'To decide', count: waitingIn(live) },
           ]}
         />
         <span className="end">
-          <span className="search">
-            <Search20Regular />
-            <input
-              className="input"
-              aria-label="Find a connection"
-              placeholder="Find"
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-            />
-          </span>
+          {view === 'all' ? (
+            <>
+              <span className="search">
+                <Search20Regular />
+                <input
+                  className="input"
+                  aria-label="Find a connection"
+                  placeholder="Find"
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                />
+              </span>
+              <select
+                className="input path-pick"
+                aria-label="Path"
+                value={path}
+                onChange={(e) => setParams(e.target.value === 'all' ? {} : { path: e.target.value })}
+              >
+                <option value="all">Every path</option>
+                {PATHS.map((p, i) => (
+                  <option key={p} value={p}>
+                    {i + 1}. {PATH_FACTS[p].title} ({all.filter((c) => c.path === p).length})
+                  </option>
+                ))}
+              </select>
+            </>
+          ) : null}
           <Button icon={<Add20Regular />} onClick={() => void navigate('/connect')}>
-            New connection
+            Connect a system
           </Button>
         </span>
         <p className="purpose muted">
           {now ? (
             <OnlyIn hidden={(data?.length ?? 0) - all.length} one="connection" />
+          ) : view === 'decide' ? (
+            'Requests from people who want to use a system, and tools that a supplier changed after your yes.'
           ) : (
-            'A connection lets Copilot use one system. Its path says what stands in between.'
+            'A connection lets Copilot use one system. The next step is to put it in a plugin.'
           )}{' '}
-          <Link to="/paths?view=compare">What each path lets you do</Link>
+          {view === 'all' && live.length ? <CheckAll all={live} /> : null}
         </p>
       </header>
       {error && !data ? (
         <Note tone="stop">{error.message}</Note>
       ) : !data ? (
         <Loading />
+      ) : view === 'decide' ? (
+        // Somebody who follows a link to one connection sees it, whichever demo they are in.
+        <Decide
+          all={data.filter((c) => c.state !== 'retired')}
+          shown={data.filter((c) => c.state !== 'retired' && (shows(c) || c.id === params.get('id')))}
+          first={params.get('id')}
+        />
       ) : (
         <Paged
           label="Connections"

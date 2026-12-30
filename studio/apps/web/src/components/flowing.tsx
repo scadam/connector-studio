@@ -53,7 +53,9 @@ export function Flowing({
           {children}
         </div>
       </div>
-      {pages > 1 ? <Pager page={at} pages={pages} go={go} label={label} /> : null}
+      {pages > 1 ? (
+        <Pager page={at} pages={pages} go={go} label={label} most={Math.min(8, Math.floor((width - 70) / 30))} />
+      ) : null}
     </div>
   );
 }

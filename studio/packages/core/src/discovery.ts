@@ -91,6 +91,12 @@ export async function readIssuer(issuer: string, fetch: Fetch): Promise<Record<s
   return null;
 }
 
+/** Whether a sign-in service hands out secrets. One that says nothing about it does, by RFC 8414. */
+const givesSecrets = (metadata: Record<string, unknown> | null) => {
+  const methods = strings(metadata?.token_endpoint_auth_methods_supported);
+  return !methods.length || methods.some((m) => m.startsWith('client_secret_'));
+};
+
 /** Works out how a protected server signs people in, following the MCP authorization specification. */
 export async function discoverSignIn(url: string, challenge: string, fetch: Fetch): Promise<SignIn> {
   const evidence = ['The server refused an anonymous request, so it needs a sign-in.'];
@@ -140,9 +146,15 @@ export async function discoverSignIn(url: string, challenge: string, fetch: Fetc
     signIn.kind = 'entra';
     if (isAgent365(url)) signIn.scopes = [`${url}/${AGENT365_PERMISSION}`];
     evidence.push('Microsoft Entra ID is its sign-in service, so people use their work account.');
-  } else if (signIn.registrationEndpoint || metadata?.client_id_metadata_document_supported === true) {
+  } else if (signIn.registrationEndpoint && givesSecrets(metadata)) {
+    // Copilot needs both: a place where it can register, and a secret from there. Being looked up at an address of its own,
+    // which some services offer instead, isn't something that it can do.
     signIn.kind = 'oauth-dynamic';
     evidence.push(`${hostOf(issuer)} registers new apps automatically, so there is no client ID to set up.`);
+  } else if (signIn.registrationEndpoint) {
+    evidence.push(
+      `${hostOf(issuer)} registers new apps automatically, but gives them no secret, and Copilot needs one. You need a client ID from the supplier.`,
+    );
   } else {
     evidence.push(`${hostOf(issuer)} is its sign-in service. You need a client ID from the supplier.`);
   }

@@ -24,6 +24,7 @@ import {
   isInside,
   isManaged,
   isPublished,
+  type Listed,
   type McpDiscovery,
   McpClient,
   McpHttpError,
@@ -32,6 +33,8 @@ import {
   nameInAgent365,
   NO_TOKEN,
   type Piece,
+  type PortalNews,
+  type PublishedAddresses,
   publishedName,
   type PublishOptions,
   type RawTool,
@@ -53,11 +56,13 @@ import {
   type Visit,
   type VisitStart,
   type Waiting,
+  whoseAddress,
   WORK_IQ,
 } from '@studio/core';
 import type { Auth, User } from './auth.ts';
 import { APIM_SCOPE_NAME, apimScope, type Config } from './config.ts';
 import { Problem } from './problem.ts';
+import { Addresses } from './services/addresses.ts';
 import { ServerMaker } from './services/agent-tools.ts';
 import { innerTraceId, readApimTrace } from './services/apim-trace.ts';
 import { Arm, ARM_SCOPE, type GatewayServer, type GatewaySummary } from './services/arm.ts';
@@ -66,7 +71,6 @@ import { addressesOf, isOnInternet, subnetOf } from './services/network.ts';
 import { type CallLog, type RegistryServer, searchRegistry, Telemetry, type ToolCall } from './services/signals.ts';
 import { recorded } from './services/wire.ts';
 import { WorkIq } from './services/work-iq.ts';
-import type { CatalogEntry } from './store.ts';
 
 export interface CallOutcome {
   outcome: 'ok' | 'stopped' | 'failed';
@@ -134,7 +138,10 @@ export interface Cloud {
   people(user: User, query: string): Promise<(DirectoryItem & { upn: string })[]>;
   memberEmails(user: User, groupIds: string[]): Promise<string[]>;
   labels(user: User): Promise<Label[]>;
-  packages(user: User): Promise<CatalogEntry[]>;
+  /** What the admin center and Defender have about these plugins right now. */
+  portals(user: User, plugins: { id: string; titleId: string }[]): Promise<PortalNews>;
+  /** The addresses that Microsoft publishes for the calls of Copilot. Null when nobody could read them. */
+  addresses(user: User): Promise<PublishedAddresses | null>;
   startAudit(user: User, hours: number, person: string): Promise<string>;
   readAudit(user: User, id: string, next?: string): Promise<AuditPage>;
   /** Asks Copilot itself, as this person. */
@@ -291,6 +298,10 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
       }),
     );
   const telemetry = new Telemetry(config);
+  const published = new Addresses();
+  const [, subscription = ''] =
+    /^\/subscriptions\/([^/]+)\//.exec(config.defaultGatewayId || config.extensionPolicyId) ?? [];
+  const addresses = (user: User) => published.today(subscription, '', () => arm(user));
   const people = new Map<string, string>();
   const apps: Record<string, string> = {
     ...KNOWN_APPS,
@@ -679,7 +690,31 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
     people: async (user, query) => (await graph(user)).people(query),
     memberEmails: async (user, ids) => (await graph(user)).memberEmails(ids),
     labels: async (user) => (await graph(user)).labels(),
-    packages: async (user) => (await graph(user)).packages(),
+    async portals(user, plugins) {
+      const g = await graph(user);
+      const wanted = plugins.filter((p) => p.titleId);
+      const look = async (find: () => Promise<Map<string, Omit<Listed, 'plugin'>>>) => {
+        try {
+          const found = await find();
+          return {
+            listed: wanted.flatMap((p) => (found.has(p.titleId) ? [{ plugin: p.id, ...found.get(p.titleId)! }] : [])),
+            problem: '',
+          };
+        } catch (error) {
+          if (!(error instanceof Problem)) throw error;
+          return { listed: null, problem: error.message };
+        }
+      };
+      const [admin, defender] = await Promise.all([
+        look(async () => {
+          const all = await g.packages();
+          return new Map(all.map(({ id, version, at, blocked, people }) => [id, { version, at, blocked, people }]));
+        }),
+        look(() => g.inventory(wanted.map((p) => p.titleId))),
+      ]);
+      return { admin, defender };
+    },
+    addresses,
     startAudit: async (user, hours, person) => (await graph(user)).startAudit(hours, person),
     readAudit: async (user, id, next) => (await graph(user)).readAudit(id, next),
     ask: async (user, question, place) => (await copilot(user)).ask(question, place),
@@ -752,7 +787,7 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
     },
 
     async route(user, trace, request) {
-      const route = await telemetry.route(trace, request);
+      const [route, lists] = await Promise.all([telemetry.route(trace, request), addresses(user).catch(() => null)]);
       const name = await naming(
         user,
         route.exchanges.flatMap((x) => x.caller?.person.id ?? []),
@@ -761,6 +796,7 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
         ...route,
         exchanges: route.exchanges.map((x) => ({
           ...x,
+          capture: x.capture && { ...x.capture, whose: whoseAddress(x.capture.from, lists) },
           caller: x.caller && {
             ...x.caller,
             person: name.person(x.caller.person.id),
@@ -771,7 +807,10 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
     },
 
     async arrivals(user, c) {
-      const calls = await telemetry.arrivals(c.system.url, 24);
+      const own = c.system.builtFrom.find((p) => p.kind === 'mcp')?.ref || c.system.url;
+      // Behind the gateway of another vendor, a demo system keeps its path and has an address of its own.
+      const hidden = c.gateway?.kind === 'other' && c.demo !== '' && config.demoUrl !== '';
+      const calls = await telemetry.arrivals(hidden ? new URL(new URL(own).pathname, config.demoUrl).href : own, 24);
       const name = await naming(
         user,
         calls.map((x) => x.person.id),

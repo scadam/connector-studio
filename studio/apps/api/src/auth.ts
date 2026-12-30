@@ -20,6 +20,8 @@ export interface User extends Person {
   rights: Right[];
   /** The caller's own token, exchanged when the Studio acts for them. */
   token: string;
+  /** The address at which this person reached the Studio. */
+  origin: string;
 }
 
 export interface Auth {
@@ -74,6 +76,7 @@ export function createEntraAuth(
         upn: String(claims.preferred_username ?? ''),
         rights,
         token,
+        origin: '',
       };
     },
 

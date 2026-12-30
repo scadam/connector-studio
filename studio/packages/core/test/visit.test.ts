@@ -112,13 +112,10 @@ describe('a one-time sign-in with a supplier', () => {
   });
 
   it('is offered only where it can work', () => {
-    const can = (kind: 'oauth' | 'oauth-dynamic' | 'entra' | 'none', clientId = '') => canVisit({ kind, clientId });
-    expect([can('oauth-dynamic'), can('oauth', 'mine'), can('oauth'), can('entra'), can('none')]).toEqual([
-      true,
-      true,
-      false,
-      false,
-      false,
-    ]);
+    const at = 'https://id.example.com/register';
+    const can = (kind: 'oauth' | 'oauth-dynamic' | 'entra' | 'none', clientId = '', registrationEndpoint = '') =>
+      canVisit({ kind, clientId, registrationEndpoint });
+    expect([can('oauth-dynamic', '', at), can('oauth', 'mine'), can('oauth', '', at)]).toEqual([true, true, true]);
+    expect([can('oauth'), can('entra'), can('none')]).toEqual([false, false, false]);
   });
 });

@@ -32,7 +32,6 @@ import { type KeyboardEvent, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { AreaIcon } from '../components/area.tsx';
 import { PathPicture } from '../components/paths.tsx';
-import { isOpen, StartTip } from '../components/start-tip.tsx';
 import { toast } from '../components/toast.tsx';
 import {
   Button,
@@ -188,9 +187,6 @@ function DemoDetails({ demo, ways }: { demo: DemoSummary; ways: Etag<Connection>
 
 // ---- Creating one ---------------------------------------------------------------------------------------------------
 
-/** What a step says while it needs somebody's PC. */
-const FOR_WINDOW = 'Waiting for the Start-Studio window on your PC';
-
 type StepState = 'waiting' | 'running' | 'done' | 'failed';
 interface Step {
   title: string;
@@ -205,7 +201,6 @@ export function CreateDemo({ demo, taken, onClose }: { demo: Demo; taken: Connec
   const rules = useQuery('rules', api.rules).data ?? Rules.parse({});
   const shared = useShared();
   const { now } = useWorkspace();
-  const pc = useQuery('overview', api.overview, 15_000).data?.helper;
   /** Most paths have more than one way, such as another gateway. This is the one that somebody picked on each. */
   const [picks, setPicks] = useState<Partial<Record<PathId, number>>>({});
   const waysOn = (p: PathId) => (shared ? everyWayTo(demo.id).filter((w) => pathOf(w, shared) === p) : []);
@@ -242,9 +237,9 @@ export function CreateDemo({ demo, taken, onClose }: { demo: Demo; taken: Connec
   const look = firstLook(demo);
   const open = useRef(true);
 
-  /** Waits until the window on somebody's PC has done its part. */
+  /** Waits until WIQD or Agent 365 has done its part. */
   const helped = async (done: (c: Connection) => boolean, say: (detail: string) => void, failed: string) => {
-    say(FOR_WINDOW);
+    say('This can take a minute');
     for (;;) {
       await new Promise((r) => setTimeout(r, 2500));
       const [c, jobs] = await Promise.all([api.connection(made.current.connection), api.jobs()]);
@@ -290,8 +285,8 @@ export function CreateDemo({ demo, taken, onClose }: { demo: Demo; taken: Connec
           title: 'Send it for approval',
           run: async () => {
             await api.act(made.current.connection, 'submit');
-            const then = bundle ? ' After that, open the connection and choose “Use in a plugin”.' : '';
-            return `Somebody who approves connections has to say yes, under Govern.${then}`;
+            const then = bundle ? ' After that, open the connection and put it in a plugin.' : '';
+            return `Somebody who approves connections has to say yes, under Connections, To decide.${then}`;
           },
           last: true,
         },
@@ -439,11 +434,7 @@ export function CreateDemo({ demo, taken, onClose }: { demo: Demo; taken: Connec
               )}
               <span className="grow">
                 <b>{s.title}</b>
-                {s.detail ? (
-                  <small className="muted">
-                    {s.detail} {s.detail === FOR_WINDOW && !isOpen(pc) ? <StartTip /> : null}
-                  </small>
-                ) : null}
+                {s.detail ? <small className="muted">{s.detail}</small> : null}
               </span>
             </li>
           ))}
@@ -524,11 +515,10 @@ export function CreateDemo({ demo, taken, onClose }: { demo: Demo; taken: Connec
             <Note tone="info">
               {rules.gatewayForChanges ? 'None of its records are real, so Copilot may change them here. ' : ''}
               {way.registered
-                ? 'The Start-Studio window on your PC registers it. After that, an administrator approves it in the Microsoft 365 admin center. '
+                ? 'The Studio registers it. After that, an administrator approves it in the Microsoft 365 admin center.'
                 : isManaged(path)
-                  ? "The Start-Studio window on your PC creates it with WIQD, Microsoft's tool for plugins. "
+                  ? "WIQD creates it, Microsoft's tool for plugins."
                   : ''}
-              {isManaged(path) && !isOpen(pc) ? <StartTip>It is closed. How to open it</StartTip> : null}
             </Note>
           )}
         </div>

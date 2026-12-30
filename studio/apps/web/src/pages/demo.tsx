@@ -23,14 +23,13 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { AreaIcon } from '../components/area.tsx';
 import { DemoWindow, text } from '../components/demo-window.tsx';
 import { WhatIsReal } from '../components/real.tsx';
-import { StartTip } from '../components/start-tip.tsx';
 import { toast } from '../components/toast.tsx';
 import { Button, Dialog, Empty, Loading, Note, Paged, PathTile, standing } from '../components/ui.tsx';
 import { api } from '../lib/api.ts';
 import { tokenForSystem } from '../lib/auth.ts';
 import { ago } from '../lib/format.ts';
 import { setQuery, useAction, useQuery } from '../lib/query.ts';
-import { useStudio } from '../lib/studio.ts';
+import { SETUP_GUIDE, useStudio } from '../lib/studio.ts';
 import { CreateDemo } from './demos.tsx';
 
 /** One demo system: its own screens on the left, and on the right what to ask and what Copilot changed. */
@@ -181,7 +180,10 @@ export function DemoPage() {
           <section className="card fill">
             {!running ? (
               <Empty title="The demo systems aren't running yet">
-                Open Start-Studio on your PC, and choose “Add or update”. It takes a few minutes. <StartTip />
+                Setup can add them in a few minutes.{' '}
+                <a href={SETUP_GUIDE} target="_blank" rel="noreferrer">
+                  How that works
+                </a>
               </Empty>
             ) : records.error ? (
               <Empty

@@ -1,12 +1,11 @@
 import {
   CloudCube24Regular,
   Dismiss16Filled,
-  DocumentSearch24Regular,
-  Flash24Regular,
   Globe20Regular,
   GlobeProhibited20Regular,
   LockClosed20Filled,
   Open16Regular,
+  Person24Regular,
   PlugConnected24Regular,
   Router24Regular,
   Server24Regular,
@@ -15,7 +14,6 @@ import {
 } from '@fluentui/react-icons';
 import {
   ACCOUNT_TEXT,
-  ANY_PART,
   type Connection,
   gatewayName,
   identityOf,
@@ -24,26 +22,27 @@ import {
   isInside,
   isOwnGateway,
   isPublished,
-  isSimple,
   methodOf,
   nameParts,
-  NOT_CERTAIN,
   onlyCowork,
-  type PointId,
-  pointsOf,
+  reportsItself,
   type RouteFacts,
+  type StopId,
+  stopsOf,
+  tellStop,
 } from '@studio/core';
 import type { ReactNode } from 'react';
-import { Link } from 'react-router';
 import { region } from '../lib/format.ts';
 import { PieceIcon } from './area.tsx';
-import { Pill, Tile } from './ui.tsx';
+import { Tile } from './ui.tsx';
 
-/**
- * Seen: there is something to look at. Never: the call was stopped before it got here. Blind: nobody records it.
- * Missing: the log should have it and doesn't.
- */
-export type PointState = 'idle' | 'waiting' | 'seen' | 'never' | 'blind' | 'missing';
+/** How it went at a stop: fine, stopped, waiting for somebody, or never reached. Empty before anybody asked. */
+export type Mark = '' | 'ok' | 'stop' | 'wait' | 'off';
+/** What a stop says about the last question. */
+export interface Said {
+  text: string;
+  tone: Mark;
+}
 
 /** Who keeps the address of a system to itself, so that the Studio can't look it up. Empty when nobody does. */
 const keeperOf = (c: Connection) =>
@@ -52,28 +51,25 @@ const keeperOf = (c: Connection) =>
 interface MapProps {
   connection: Connection;
   facts: RouteFacts | null;
-  /** Who made the call. No app name means that it's a program that the Studio doesn't know. */
-  caller: { app: string; person: string };
+  /** The name of the person who asks. */
+  person: string;
   /** Address that the system saw the call come from. Empty until it is known. */
   entry: string;
-  states: Partial<Record<PointId, PointState>>;
-  /** How long each stop took, in milliseconds. */
-  times: Partial<Record<PointId, number>>;
-  /** What happens at each stop. */
-  titles: Partial<Record<PointId, string>>;
-  /** Empty while the whole route is told. */
-  picked: PointId | '';
-  onPick: (point: PointId) => void;
-  /** True while a call is on its way. */
+  said: Partial<Record<StopId, Said>>;
+  /** Empty while nobody looks at a single stop. */
+  picked: StopId | '';
+  onPick: (stop: StopId) => void;
+  /** True while a question is on its way. */
   moving: boolean;
-  /** Where the call was stopped, if it was. */
-  halted: 'gateway' | 'checks' | '';
 }
 
-/** The route of one call as a map: who owns each part, where the private network begins, and where to look inside. */
+/**
+ * The way of a question as a map: who owns each part, where the private network begins, and a number wherever somebody
+ * can look inside.
+ */
 export function RouteMap(props: MapProps) {
-  const { connection: c, facts, caller, entry, states, times, titles, picked, onPick, moving, halted } = props;
-  const points = pointsOf(c);
+  const { connection: c, facts, person, entry, said, picked, onPick, moving } = props;
+  const stops = stopsOf(c);
   const closed = isInside(c);
   const known = isInAgent365(c);
   /** The systems behind a server that Agent 365 built. The server itself runs at Microsoft. */
@@ -81,63 +77,75 @@ export function RouteMap(props: MapProps) {
   const azure = isPublished(c);
   /** WIQD made it, and Microsoft shows nothing of what happens there. */
   const made = c.path === 'managed' && !known;
-  /** Somebody stands in between, who passes the call on. */
-  const through = isOwnGateway(c.path) || known;
   const keeper = keeperOf(c);
-  const { app, person } = caller;
-  const studio = app === 'this Studio';
-  const copilot = app === 'Copilot';
-  const only = onlyCowork(c);
   const { who } = identityOf(c);
   const { purview } = c.protection;
+  /** What the last question never reached is grey. */
+  const past = (id: StopId) => (said[id]?.tone === 'off' ? 'unreached' : '');
+  const checked = azure && c.gateway?.kind === 'ai-gateway' && purview !== 'off';
 
-  const wire = (id: PointId, way: 'right' | 'left' | 'down' | 'right short', text = '') => {
-    const n = points.indexOf(id) + 1;
-    // Nobody keeps a record there, so the line has no stop. A check that is switched off has no line either.
-    if (!n) {
-      return azure ? null : (
-        <div className={`wire ${way} bare`}>{text ? <span className="wire-text">{text}</span> : null}</div>
-      );
-    }
-    const title = titles[id] ?? '';
-    const time = times[id] === undefined ? null : <small>{times[id].toLocaleString()} ms</small>;
-    return (
-      <div className={`wire ${way} ${states[id] ?? 'idle'}`}>
-        <button
-          type="button"
-          className="inspect"
-          aria-pressed={picked === id}
-          aria-label={`Stop ${n}: ${title}`}
-          title={title}
-          onClick={() => onPick(id)}
-        >
-          {n}
-        </button>
-        {text || time ? (
-          <span className="wire-text">
-            {text} {time}
-          </span>
-        ) : null}
-      </div>
-    );
-  };
+  const stop = (id: StopId) => (
+    <button
+      type="button"
+      className={`inspect ${said[id]?.tone ?? ''}`}
+      aria-pressed={picked === id}
+      aria-label={`Stop ${stops.indexOf(id) + 1}: ${tellStop(id, c).title}`}
+      onClick={() => onPick(id)}
+    >
+      {stops.indexOf(id) + 1}
+    </button>
+  );
+  /** A line that a call or its answer travels along. */
+  const wire = (id: 'call' | 'answer', text: string) => (
+    <div className={`wire ${id === 'call' ? 'right' : 'left'} ${said[id]?.tone ?? ''}`}>
+      {stop(id)}
+      <span className="wire-text clip">{said[id]?.text ?? text}</span>
+    </div>
+  );
+  /** To whoever checks the call, and back. */
+  const aside = (
+    <div className={`hop ${past('gateway')}`} style={{ gridArea: 'ask' }}>
+      <div className="wire right" />
+      <div className="wire left" />
+    </div>
+  );
+  const across = (
+    <div className="hop" style={{ gridArea: 'in' }}>
+      {wire('call', 'Asks')}
+      {wire('answer', 'Answers')}
+    </div>
+  );
 
-  const systemPlace = (
+  const start = (
+    <>
+      <Place stop={stop('question')} tone="plain" icon={<Person24Regular />} name={person}>
+        {said.question?.text ?? 'Asks a question'}
+      </Place>
+      <div className="wire down step" />
+      <Place
+        stop={stop('copilot')}
+        tone="direct"
+        icon={<Sparkle24Regular />}
+        name={onlyCowork(c) ? 'Copilot Cowork' : 'Copilot'}
+      >
+        {said.copilot?.text ?? 'Chooses the tool'}
+      </Place>
+    </>
+  );
+  const seen = said.system;
+  const system = (
     <Place
+      stop={stop('system')}
       tone="private"
       icon={<Server24Regular />}
       name={nameParts(c.displayName).system}
       host={keeper ? '' : facts?.system.host}
       address={keeper ? '' : facts?.system.addresses[0]}
-      note={keeper ? `Only ${keeper} has its address` : ''}
     >
-      {states.system === 'never'
-        ? 'Never saw this call'
-        : who === 'person'
-          ? `Sees ${person || 'the person who asks'}`
-          : who === 'shared'
-            ? 'Sees one shared account'
-            : "Isn't told who asks"}
+      {seen?.text ??
+        (keeper
+          ? `Only ${keeper} has its address`
+          : { person: `Sees ${person}`, shared: 'Sees one account for all', nobody: "Isn't told who asks" }[who])}
     </Place>
   );
 
@@ -146,51 +154,52 @@ export function RouteMap(props: MapProps) {
       <JoinedMap
         c={c}
         facts={facts}
-        app={copilot || !app ? 'Copilot Cowork' : app}
-        does={person ? `Calls as ${person}` : 'Calls as the person who asks'}
         entry={entry}
         moving={moving}
-        wire={wire}
-        system={systemPlace}
+        start={start}
+        across={across}
+        stop={stop('gateway')}
+        says={said.gateway?.text}
+        past={past}
+        system={system}
       />
     );
   }
 
+  const between = c.path !== 'direct';
   return (
     <div
-      className={`route-map ${made ? 'managed-route' : through ? '' : 'straight'} ${closed ? 'closed' : ''} ${moving ? 'moving' : ''}`}
+      className={`route-map ${made ? 'managed-route' : between ? '' : 'straight'} ${closed ? 'closed' : ''} ${moving ? 'moving' : ''}`}
     >
-      <Zone
-        area="caller"
-        tone={copilot ? 'm365' : 'azure'}
-        label={copilot ? 'Microsoft 365' : studio ? 'Your Azure' : 'Another program'}
-      >
-        <Place
-          tone={copilot ? 'direct' : 'gateway'}
-          icon={copilot ? <Sparkle24Regular /> : <Flash24Regular />}
-          name={studio ? 'This Studio' : copilot && only ? 'Copilot Cowork' : app || 'Unknown'}
-          note={!copilot ? '' : only ? NOT_CERTAIN : ANY_PART}
-        >
-          {!through && who === 'nobody'
-            ? 'Calls without a sign-in'
-            : person
-              ? `Calls as ${person}`
-              : 'Calls as the person who asks'}
-        </Place>
+      <Zone area="caller" tone="m365" label="Microsoft 365">
+        {start}
       </Zone>
-      <div className="hop" style={{ gridArea: 'in' }}>
-        {wire('in', 'right')}
-        {wire('out', 'left')}
-      </div>
-      {through ? (
+      {across}
+      {made ? (
+        <>
+          <Zone area="gateway" tone="m365" label="Microsoft 365" past={past('gateway')}>
+            <Place stop={stop('gateway')} tone="managed" icon={<Router24Regular />} name="Connector service">
+              {said.gateway?.text ?? 'Microsoft runs it. WIQD made this connection'}
+            </Place>
+          </Zone>
+          {aside}
+          <Aside title="No gateway of yours on this route">
+            Microsoft passes the call on, and nobody records it on the way.{' '}
+            {reportsItself(c)
+              ? 'So this system tells Purview about each call by itself.'
+              : 'A system of your own can tell Purview about each call by itself.'}
+          </Aside>
+        </>
+      ) : between ? (
         <>
           <Zone
             area="gateway"
             tone={known ? 'm365' : azure ? 'azure' : 'own'}
             label={known ? 'Microsoft 365' : azure ? 'Your Azure' : 'Run by you'}
-            halted={halted === 'gateway'}
+            past={past('gateway')}
           >
             <Place
+              stop={stop('gateway')}
               tone={c.path}
               icon={<Router24Regular />}
               name={known ? "Microsoft's gateway" : gatewayName(c.gateway)}
@@ -199,112 +208,78 @@ export function RouteMap(props: MapProps) {
               address={(azure || known ? facts?.gateway : facts?.system)?.addresses[0]}
               open
             >
-              {known
-                ? parts.length
-                  ? `Runs ${nameParts(c.displayName).system}, and checks who asks`
-                  : 'Checks who asks, and what is blocked'
-                : azure
-                  ? c.gateway && isSimple(c.gateway)
-                    ? 'Checks the sign-in, the person and the tool'
-                    : 'Checks the sign-in, the tool and the limit'
-                  : 'Decides by its own rules'}
+              {said.gateway?.text ??
+                (known ? 'Checks who asks' : azure ? 'Checks who asks, and which tool' : 'Decides by its own rules')}
             </Place>
           </Zone>
-          {known ? (
+          {known || checked ? (
             <>
-              <div className="hop" style={{ gridArea: 'ask' }}>
-                <div className="wire right" />
-                <div className="wire left" />
-              </div>
-              <Zone area="checks" tone="m365" label="Microsoft 365">
-                {methodOf(c) === 'ready' ? (
+              {aside}
+              <Zone area="checks" tone="m365" label="Microsoft 365" past={past('gateway')}>
+                {known && methodOf(c) === 'ready' ? (
                   <Place tone="direct" icon={<ShieldCheckmark24Regular />} name="Purview">
                     Keeps a record of each call
                   </Place>
+                ) : known ? (
+                  <Place tone="direct" icon={<ShieldCheckmark24Regular />} name="Defender and Purview">
+                    One reads each call, the other records it
+                  </Place>
                 ) : (
-                  <Place tone="direct" icon={<ShieldCheckmark24Regular />} name="Defender">
-                    Reads what is sent and what returns
+                  <Place tone="direct" icon={<ShieldCheckmark24Regular />} name="Purview and Defender">
+                    {
+                      {
+                        both: 'Read what is sent and what returns',
+                        arguments: 'Read what is sent',
+                        results: 'Read what returns',
+                        off: '',
+                      }[purview]
+                    }
                   </Place>
                 )}
               </Zone>
             </>
-          ) : points.includes('before') || points.includes('after') ? (
-            <>
-              <div className="hop" style={{ gridArea: 'ask' }}>
-                {wire('before', 'right')}
-                {wire('after', 'left')}
-              </div>
-              <Zone area="checks" tone="m365" label="Microsoft 365" halted={halted === 'checks'}>
-                <Place
-                  tone="direct"
-                  icon={<ShieldCheckmark24Regular />}
-                  name="Purview and Defender"
-                  host={facts?.checks?.host}
-                  address={facts?.checks?.addresses[0]}
-                >
-                  {
-                    {
-                      both: 'Read what is sent and what returns',
-                      arguments: 'Read what is sent',
-                      results: 'Read what returns',
-                      off: '',
-                    }[purview]
-                  }
-                </Place>
-              </Zone>
-            </>
           ) : (
-            <Ghost area="checks" icon={<ShieldCheckmark24Regular />} title="No check of each call">
-              {!azure
-                ? "What this gateway reads or records stays there. The Studio can't see it."
-                : c.gateway?.kind === 'api-management'
-                  ? 'API Management has no such check. An Azure AI Gateway has.'
-                  : 'It is switched off for this connection.'}
-            </Ghost>
+            <section className="zone ghost" style={{ gridArea: 'checks' }}>
+              <div className="row">
+                <Tile size="s">
+                  <ShieldCheckmark24Regular />
+                </Tile>
+                <h3>Microsoft doesn't read the call</h3>
+              </div>
+              <p className="small muted">
+                {!azure
+                  ? 'What this gateway reads or records stays there.'
+                  : c.gateway?.kind === 'api-management'
+                    ? 'API Management has no such check. An Azure AI Gateway has.'
+                    : 'The check is switched off for this connection.'}
+              </p>
+            </section>
           )}
-          <div className="hop down" style={{ gridArea: 'down' }}>
-            {wire(
-              'system',
-              'down',
-              !closed
-                ? parts.length
-                  ? 'Through its connectors'
-                  : 'Over the internet'
-                : azure
-                  ? 'The only way in'
-                  : known
-                    ? 'Subnet delegation'
-                    : 'Into your network',
-            )}
+          <div className={`hop down ${past('system')}`} style={{ gridArea: 'down' }}>
+            <div className="wire down">
+              <span className="wire-text">
+                {!closed
+                  ? parts.length
+                    ? 'Through its connectors'
+                    : 'Over the internet'
+                  : azure
+                    ? 'The only way in'
+                    : known
+                      ? 'Subnet delegation'
+                      : 'Into your network'}
+              </span>
+            </div>
           </div>
           <Everyone c={c} known={facts ? facts.onInternet : undefined} />
         </>
-      ) : made ? (
-        <>
-          <Zone area="gateway" tone="m365" label="Microsoft 365">
-            <Place tone="managed" icon={<Router24Regular />} name="Connector service">
-              Microsoft runs it. WIQD made this connection
-            </Place>
-          </Zone>
-          <div className="hop" style={{ gridArea: 'ask' }}>
-            <div className="wire right" />
-            <div className="wire left" />
-          </div>
-          <Ghost area="web" icon={<DocumentSearch24Regular />} title="No stops to inspect on this route">
-            {facts?.extension
-              ? `Microsoft runs it in Cowork's environment, which is joined to your network. So calls leave through your subnet ${facts.extension.subnets[0]?.name ?? ''}. `
-              : 'Microsoft runs it, and single calls leave no record that you could read. '}
-            <Link to="/paths?on=managed&managed=connected">What this way lets you do</Link>
-          </Ghost>
-        </>
       ) : (
-        <Ghost area="web" icon={<Router24Regular />} title="No gateway on this path">
-          Nothing of yours can read a call or stop it. Purview records which tools Copilot used. Only the supplier sees
-          the calls themselves. <Link to="/paths?on=direct">What this path lets you do</Link>
-        </Ghost>
+        <Aside title="Nothing stands in between">
+          Nothing of yours can read a call or stop it on the way. You decide who gets the plugin, and the system decides
+          who may sign in.
+        </Aside>
       )}
 
-      <section className={`zone network ${closed ? 'locked' : 'open'}`} style={{ gridArea: 'net' }}>
+      <section className={`zone network ${closed ? 'locked' : 'open'} ${past('system')}`} style={{ gridArea: 'net' }}>
         <header className="zone-label">
           {closed ? <LockClosed20Filled /> : <Globe20Regular />}
           <b>{closed ? 'Your private network' : parts.length ? 'What it was built from' : 'Open to the internet'}</b>
@@ -323,7 +298,7 @@ export function RouteMap(props: MapProps) {
               </Place>
             </div>
             <div className="wire right short" />
-            <div className="subnet">{systemPlace}</div>
+            <div className="subnet">{system}</div>
           </div>
         ) : azure ? (
           <div className="subnets">
@@ -337,26 +312,36 @@ export function RouteMap(props: MapProps) {
                     : 'Comes from its public address'}
               </Place>
             </div>
-            <div className={`wire right short ${states.system ?? 'idle'}`} />
+            <div className="wire right short" />
             <div className="subnet">
               <Range subnet={facts?.system.subnet} />
-              {systemPlace}
+              {system}
             </div>
           </div>
         ) : parts.length ? (
-          <ul className="built-from">
-            {parts.map((p) => (
-              <li key={p.id}>
-                <PieceIcon kind={p.kind} />
-                <span>
-                  <b className="clip">{p.name}</b>
-                  <small className="muted clip">{p.accounts.map((a) => ACCOUNT_TEXT[a].label).join(' or ')}</small>
-                </span>
-              </li>
-            ))}
-          </ul>
+          <>
+            {system}
+            <ul className="built-from">
+              {parts.slice(0, 4).map((p) => (
+                <li key={p.id}>
+                  <PieceIcon kind={p.kind} />
+                  <span>
+                    <b className="clip">{p.name}</b>
+                    <small className="muted clip">{p.accounts.map((a) => ACCOUNT_TEXT[a].label).join(' or ')}</small>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </>
         ) : (
-          systemPlace
+          <>
+            {system}
+            {entry ? (
+              <p className="small muted arrived">
+                It saw the call come from <b className="mono">{entry}</b>
+              </p>
+            ) : null}
+          </>
         )}
       </section>
     </div>
@@ -376,20 +361,25 @@ const lentIn = (facts: RouteFacts | null) => {
 function JoinedMap({
   c,
   facts,
-  app,
-  does,
   entry,
   moving,
-  wire,
+  start,
+  across,
+  stop,
+  says,
+  past,
   system,
 }: {
   c: Connection;
   facts: RouteFacts | null;
-  app: string;
-  does: string;
   entry: string;
   moving: boolean;
-  wire: (id: PointId, way: 'down' | 'right short', text?: string) => ReactNode;
+  start: ReactNode;
+  across: ReactNode;
+  /** The number of the stop in Cowork's environment, and what it says about the last question. */
+  stop: ReactNode;
+  says: string | undefined;
+  past: (id: StopId) => string;
   system: ReactNode;
 }) {
   const { extension } = facts ?? {};
@@ -402,32 +392,23 @@ function JoinedMap({
       </div>
       <div className="tower" />
       <section className="zone clear" style={{ gridArea: 'caller' }}>
-        <Place tone="direct" icon={<Sparkle24Regular />} name={app}>
-          {does}
-        </Place>
+        {start}
       </section>
-      <div className="hop" style={{ gridArea: 'in' }}>
-        <div className="wire right bare">
-          <span className="wire-text">Asks</span>
-        </div>
-        <div className="wire left bare">
-          <span className="wire-text">Answers</span>
-        </div>
-      </div>
-      <section className="zone clear inside" style={{ gridArea: 'gateway' }}>
+      {across}
+      <section className={`zone clear inside ${past('gateway')}`} style={{ gridArea: 'gateway' }}>
         <header className="zone-label safe">
           <LockClosed20Filled />
           <b>Inside your network</b>
         </header>
-        <Place tone="direct" icon={<CloudCube24Regular />} name="Cowork's environment">
-          Managed by Microsoft. It makes the call.
+        <Place stop={stop} tone="direct" icon={<CloudCube24Regular />} name="Cowork's environment">
+          {says ?? 'Managed by Microsoft. It makes the call'}
         </Place>
       </section>
       <aside className="joined-why">
         <h3>Your network reaches in here</h3>
         <p className="small does">
           You lent Microsoft a small part of your network, a delegated subnet. Cowork's environment gets an address
-          there, so its calls start inside your fence. No gateway is needed.
+          there, so its calls start inside your fence.
         </p>
         {extension ? (
           <p className="small clip" title={extension.policy}>
@@ -435,11 +416,13 @@ function JoinedMap({
           </p>
         ) : null}
       </aside>
-      <div className="hop down" style={{ gridArea: 'down' }}>
-        {wire('entry', 'down', 'Subnet delegation')}
+      <div className={`hop down ${past('system')}`} style={{ gridArea: 'down' }}>
+        <div className="wire down">
+          <span className="wire-text">Subnet delegation</span>
+        </div>
       </div>
       <Everyone c={c} known={facts ? facts.onInternet : undefined} />
-      <section className="zone network locked" style={{ gridArea: 'net' }}>
+      <section className={`zone network locked ${past('system')}`} style={{ gridArea: 'net' }}>
         <header className="zone-label">
           <LockClosed20Filled />
           <b>Your private network</b>
@@ -453,7 +436,7 @@ function JoinedMap({
               {standby ? `Standby: ${standby.range} in ${region(standby.region)}` : null}
             </Place>
           </div>
-          {wire('system', 'right short')}
+          <div className="wire right short" />
           <div className="subnet">
             <Range subnet={facts?.system.subnet} />
             {system}
@@ -468,48 +451,46 @@ const Zone = ({
   area,
   tone,
   label,
-  halted = false,
+  past = '',
   children,
 }: {
   area: string;
   tone: 'm365' | 'azure' | 'own';
   label: string;
-  halted?: boolean;
+  past?: string;
   children: ReactNode;
 }) => (
-  <section className={`zone ${tone} ${halted ? 'halted' : ''}`} style={{ gridArea: area }}>
-    <header className="zone-label">
-      <span className="grow">{label}</span>
-      {halted ? <Pill tone="stop">Stopped here</Pill> : null}
-    </header>
+  <section className={`zone ${tone} ${past}`} style={{ gridArea: area }}>
+    <header className="zone-label">{label}</header>
     {children}
   </section>
 );
 
 /** Someone or something on the route: what it is called, where it is, and what it does with the call. */
 const Place = ({
+  stop,
   tone,
   icon,
   name,
   host = '',
   address = '',
   open = false,
-  note = '',
   children,
 }: {
+  /** Its number, if somebody can look inside. Pressing anywhere on the place presses it. */
+  stop?: ReactNode;
   tone: string;
   icon: ReactNode;
   name: string;
-  /** What the name covers. */
-  note?: string;
   host?: string | undefined;
   address?: string | undefined;
   /** Its address is on the internet, which needs saying next to a private network. */
   open?: boolean;
   children: ReactNode;
 }) => (
-  <div className="place">
+  <div className={`place ${stop ? 'numbered' : ''}`}>
     <div className="row">
+      {stop}
       <Tile tone={tone} size="s">
         {icon}
       </Tile>
@@ -525,7 +506,6 @@ const Place = ({
         <b className="mono">{address}</b> {open ? <small className="muted">public</small> : null}
       </p>
     ) : null}
-    {note ? <p className="covers small clip-2">{note}</p> : null}
     <p className="does small muted clip-2">{children}</p>
   </div>
 );
@@ -537,23 +517,10 @@ const Range = ({ subnet }: { subnet: { name: string; range: string } | null | un
     </p>
   ) : null;
 
-/** A part that other paths have and this one doesn't. */
-const Ghost = ({
-  area,
-  icon,
-  title,
-  children,
-}: {
-  area: string;
-  icon: ReactNode;
-  title: string;
-  children: ReactNode;
-}) => (
-  <section className="zone ghost" style={{ gridArea: area }}>
-    <div className="row">
-      <Tile size="s">{icon}</Tile>
-      <h3>{title}</h3>
-    </div>
+/** What sets this route apart, where other routes have a gateway. */
+const Aside = ({ title, children }: { title: string; children: ReactNode }) => (
+  <section className="zone ghost" style={{ gridArea: 'web' }}>
+    <h3>{title}</h3>
     <p className="small muted">{children}</p>
   </section>
 );

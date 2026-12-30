@@ -13,6 +13,8 @@ export interface Wish {
   title: string;
   /** What the option lacks when it doesn't fit, in a few words. */
   lacks: string;
+  /** What is true when it fits in part, if there is more to say than that. */
+  partly?: string;
   /** The question about the paths that answers it. */
   control?: ControlId;
   /** Otherwise how well each option fits, by its ID. Whatever isn't listed doesn't. */
@@ -109,7 +111,11 @@ export const WISHES: Wish[] = [
     about: 'secure',
     title: 'Nothing faces the internet',
     lacks: 'Faces the internet',
-    control: 'hidden',
+    partly: 'A gateway hides the system, but not itself',
+    fits: {
+      ...all(['private-connected', 'private-registered']),
+      ...all(['own-azure', 'own-other', 'registered-azure', 'registered-other'], 'partly'),
+    },
   },
   { id: 'limit', about: 'secure', title: 'We limit the number of calls', lacks: 'No limit on calls', control: 'limit' },
   {
@@ -141,7 +147,24 @@ export function fitOf(wish: Wish, option: Option, controls: Controls = answersOf
   return has === 'yes' || has === 'moot' ? 'yes' : has === 'partly' ? 'partly' : 'no';
 }
 
+/** The same in words. */
+export const sayFit = (wish: Wish, fit: 'yes' | 'partly' | 'no'): string =>
+  fit === 'yes' ? wish.title : fit === 'no' ? wish.lacks : (wish.partly ?? `${wish.title}, in part`);
+
 export const answersOf = (o: Option): Controls => controlsOn(o.path, o.kind, o.method, o.api);
+
+/** The parts of Copilot in which an option works, as far as Microsoft says. */
+export function worksIn(option: Option): string {
+  const fit = fitOf(
+    WISHES.find((w) => w.id === 'everywhere')!,
+    option,
+  );
+  return fit === 'yes'
+    ? 'Every part of Copilot: Chat, Cowork, Autopilot and Code.'
+    : fit === 'partly'
+      ? "Copilot Cowork. Microsoft doesn't say yet whether the other parts can use it."
+      : 'Only Copilot Cowork.';
+}
 
 export interface Ranked {
   option: Option;

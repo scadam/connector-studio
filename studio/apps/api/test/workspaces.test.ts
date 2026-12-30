@@ -4,7 +4,6 @@ import {
   type Client,
   type Connection,
   isExampleOf,
-  type Job,
   leftoversOf,
   OPTIONS,
   type Plugin,
@@ -22,6 +21,8 @@ import type { Auth, Right } from '../src/auth.ts';
 import { type Config, readConfig } from '../src/config.ts';
 import { sampleCloud } from '../src/sample.ts';
 import { MemoryStore } from '../src/store.ts';
+import { MemoryVault } from '../src/work/vault.ts';
+import { ByHand, signedIn } from './by-hand.ts';
 
 const RIGHTS: Record<string, Right[]> = {
   admin: ['view', 'build', 'approve', 'admin'],
@@ -31,7 +32,7 @@ const RIGHTS: Record<string, Right[]> = {
 const auth: Auth = {
   async verify(header) {
     const id = header?.replace('Bearer ', '') ?? '';
-    return { id, name: id, upn: `${id}@contoso.com`, rights: RIGHTS[id] ?? [], token: id };
+    return { id, name: id, upn: `${id}@contoso.com`, rights: RIGHTS[id] ?? [], token: id, origin: '' };
   },
   tokenFor: async () => 'token',
 };
@@ -41,6 +42,7 @@ const TOOLS = ['get_leave_balance', 'get_connection_evidence', 'microsoft_docs_s
 
 let app: FastifyInstance;
 let store: MemoryStore;
+let hand: ByHand;
 /** The same Studio after setup ran again, perhaps with another option. */
 let update: (change?: Partial<Config>) => Promise<void>;
 
@@ -52,29 +54,29 @@ const send = async <T>(who: string, method: string, path: string, body?: unknown
     ...(body === undefined ? {} : { payload: body as object }),
   });
   const answer = response.body ? JSON.parse(response.body) : null;
-  if (response.statusCode >= 400) throw Object.assign(new Error(answer.message), { status: response.statusCode });
+  if (response.statusCode >= 400)
+    throw Object.assign(new Error(answer.message), { status: response.statusCode, code: answer.error });
   return answer as T;
 };
-/** Does one piece of WIQD's work, as the window on somebody's PC would. */
+/** Does one piece of the longer work. */
 const wiqd = async () => {
-  type Work = { job: Job; server?: { built: boolean; register?: { name: string } } };
-  const work = await send<Work | null>('admin', 'POST', '/jobs/claim', { machine: 'PC' });
+  const work = await hand.take();
   if (!work) return;
+  const { job, server, user, done } = work;
+  const { connections } = hand.parts;
   // A server in Agent 365 gets built first, and then the Studio reads its tools.
-  const server = `/connections/${work.job.subjectId}`;
-  if (work.server?.built) await send('admin', 'POST', `${server}/build`, { machine: 'PC', connectors: {} });
-  if (work.server?.register) {
-    const made = { name: `${work.server.register.name}_1`, appId: '90000000-0000-4000-8000-000000000001' };
-    await send('admin', 'POST', `${server}/registered`, made);
-  } else if (work.server) await send('admin', 'POST', `${server}/opened`, { machine: 'PC' });
-  const result = { titleId: 'T_1', connectorId: 'shared_1', package: { sha256: 'x', bytes: 1 } };
-  await send('admin', 'POST', `/jobs/${work.job.id}/finish`, { machine: 'PC', ok: true, steps: [], result });
+  if (server?.built) await connections.build(user, job.subjectId, {});
+  if (server?.register) {
+    const made = { name: `${server.register.name}_1`, appId: '90000000-0000-4000-8000-000000000001' };
+    await connections.registered(user, job.subjectId, made);
+  } else if (server) await connections.opened(user, job.subjectId);
+  await done({ titleId: 'T_1', connectorId: 'shared_1', package: { sha256: 'x', bytes: 1 } });
 };
-/** The Studio as the builder sees it. Whenever the builder waits, WIQD does something, if its window is open. */
-const client = (who = 'admin', open = true): Client => ({
+/** The Studio as the builder sees it. Whenever the builder waits, some of the longer work gets done. */
+const client = (who = 'admin'): Client => ({
   call: (...request) => send(who, ...request),
   tokenFor: async () => 'token',
-  pause: async () => (open ? wiqd() : undefined),
+  pause: () => wiqd(),
 });
 const create = async (recipe: string, by = client()) =>
   buildWorkspace(by, { ...(await readOrder(by, recipeOf(recipe)!)), patience: 0 });
@@ -91,6 +93,7 @@ const states = (tasks: Task[]) => Object.fromEntries(tasks.map((t) => [t.name, t
 
 beforeEach(async () => {
   store = new MemoryStore();
+  await signedIn(store);
   const cloud = {
     ...sampleCloud(),
     discover: vi.fn(async () => ({
@@ -115,13 +118,18 @@ beforeEach(async () => {
   };
   update = async (change = {}) => {
     const config = { ...readConfig({ STUDIO_MODE: 'sample' }), ...change };
-    app = await buildApp({ config, store, auth, cloud: cloud as never });
+    app = await buildApp({
+      config,
+      store,
+      auth,
+      cloud: cloud as never,
+      vault: new MemoryVault(),
+      worker: (parts) => (hand = new ByHand(parts)),
+    });
   };
   await update();
   // As in a demo tenant after setup: one person who also approves.
   await send('admin', 'PUT', '/rules', { separateApprover: false });
-  // The window has asked for work at least once.
-  await wiqd();
 });
 
 // The made-up tenant takes a moment for each answer, and the standard demo asks for a lot.
@@ -214,16 +222,14 @@ describe('a ready-made demo', { timeout: 30_000 }, () => {
     expect(leftoversOf(last!, left).connections).toHaveLength(3);
   });
 
-  it('puts work for WIQD in line while its window is closed, and carries on later', async () => {
-    const closed = client('admin', false);
-    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 600_000);
-    const { tasks } = await create('stuck-invoice', closed);
-    vi.restoreAllMocks();
+  it('leaves out what needs WIQD until WIQD has its sign-in, and carries on later', async () => {
+    await store.remove('signing', 'current');
+    const { tasks } = await create('stuck-invoice');
     expect(states(tasks)).toMatchObject({ 'Coupa (demo)': 'done', 'Stuck invoice (demo)': 'skipped' });
-    expect(tasks.at(-1)?.detail).toMatch(/Start-Studio window/);
-    await wiqd();
+    expect(tasks.at(-1)?.detail).toMatch(/WIQD's sign-in once, under Settings/);
+    await signedIn(store);
     const { tasks: later } = await create('stuck-invoice');
-    expect(later.at(-1)).toMatchObject({ state: 'done', detail: 'You had it already' });
+    expect(later.at(-1)).toMatchObject({ state: 'done', detail: 'In Copilot, for you' });
     expect((await everything()).plugins).toHaveLength(1);
   });
 

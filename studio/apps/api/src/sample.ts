@@ -7,6 +7,7 @@ import {
   connectAtMicrosoft,
   Connection,
   type ConnectionInput,
+  type CopilotRun,
   count,
   describeNetworkError,
   discoverOpenApi,
@@ -17,13 +18,14 @@ import {
   isMade,
   isPublished,
   nameInAgent365,
+  nameParts,
   type Job,
-  type JobStep,
   type McpDiscovery,
   type McpEntry,
   PATH_FACTS,
   Plugin,
   type RawTool,
+  recordedTool,
   RETURN_PAGE,
   securityHash,
   type SignIn,
@@ -37,15 +39,14 @@ import {
   Workspace,
 } from '@studio/core';
 import systems from '@studio/core/data/mcp-servers.json';
-import type { FastifyInstance } from 'fastify';
 import type { Auth, User } from './auth.ts';
 import { type CallOutcome, type Cloud, notApproved } from './cloud.ts';
-import type { Assignment } from './plugins.ts';
 import { Problem } from './problem.ts';
 import { SampleCopilot } from './sample-copilot.ts';
 import { SampleDemos } from './sample-demos.ts';
 import {
   hex,
+  SAMPLE_ADDRESSES,
   sampleArrivalRoute,
   sampleArrivals,
   sampleCall,
@@ -374,6 +375,7 @@ function seedConnection({ n, slug, state, input, review, by = adele, hours, comm
     networkTest,
     lastScan,
     deployed: { hash: approval.hash, at, by, endpoint, tools: callable(base.tools).map((t) => t.name) },
+    reference: isMade(base) ? { id: 'shared_sample', hash: approval.hash, until: '' } : null,
     evidence: [
       ...proofs.map((proof) => ({ at: ago(Math.min(hours, 5)), by: by.name, result: 'pass' as const, ...proof })),
       {
@@ -1071,22 +1073,15 @@ export async function seedSample(store: Store): Promise<void> {
     state: 'succeeded',
     requestedBy: adele,
     requestedAt: ago(29.1),
-    runner: 'adele@contoso.com on ADELE-PC',
+    runner: 'sample',
+    seenAt: ago(29),
     startedAt: ago(29.1),
     finishedAt: ago(29),
     error: '',
     steps: [
       {
-        id: 'create',
-        title: 'Create the project',
-        state: 'done',
-        command: 'wiqd plugin create --name employee-desk',
-        detail: '',
-        at: ago(29.1),
-      },
-      {
         id: 'skills',
-        title: 'Add 3 skills',
+        title: 'Add skills',
         state: 'done',
         command: 'wiqd plugin add skill --name leave-assistant',
         detail: '',
@@ -1094,7 +1089,7 @@ export async function seedSample(store: Store): Promise<void> {
       },
       {
         id: 'connections',
-        title: 'Add 2 connections',
+        title: 'Add connections',
         state: 'done',
         command: 'wiqd plugin add connector --name "Contoso HR and CRM"',
         detail: '',
@@ -1102,15 +1097,15 @@ export async function seedSample(store: Store): Promise<void> {
       },
       {
         id: 'validate',
-        title: 'Validate',
+        title: 'Check it',
         state: 'done',
         command: 'wiqd plugin validate --mode source',
         detail: 'Passed',
         at: ago(29.06),
       },
       {
-        id: 'provision',
-        title: 'Deploy to Microsoft 365',
+        id: 'deploy',
+        title: 'Deploy it',
         state: 'done',
         command: 'wiqd plugin provision --env dev',
         detail: '',
@@ -1118,7 +1113,7 @@ export async function seedSample(store: Store): Promise<void> {
       },
       {
         id: 'share',
-        title: 'Share with people',
+        title: 'Share it',
         state: 'done',
         command: 'wiqd plugin share --scope users',
         detail: '42 people',
@@ -1127,134 +1122,18 @@ export async function seedSample(store: Store): Promise<void> {
     ],
   };
   await store.put('job', job);
-  await store.put('helper', {
-    id: 'sample',
-    name: adele.name,
-    machine: 'ADELE-PC',
-    wiqd: '1.4.0',
-    seenAt: new Date().toISOString(),
+  await store.put('signing', {
+    id: 'current',
+    account: adele.upn,
+    by: adele.name,
+    at: ago(24 * 20),
+    until: new Date(Date.now() + 70 * 86_400_000).toISOString(),
   });
 }
 
 export function sampleAuth(): Auth {
-  const user: User = { ...adele, rights: ['view', 'build', 'approve', 'admin'], token: 'sample' };
+  const user: User = { ...adele, rights: ['view', 'build', 'approve', 'admin'], token: 'sample', origin: '' };
   return { verify: async () => user, tokenFor: async () => 'sample' };
-}
-
-/** Plays the part of WIQD on a PC, so people can watch a deployment without a tenant. */
-export function startSampleRunner(app: FastifyInstance): () => void {
-  const machine = 'ADELE-PC';
-  const post = async (url: string, payload: object) => {
-    const response = await app.inject({ method: 'POST', url: `/api${url}`, payload: { machine, ...payload } });
-    return response.body ? (JSON.parse(response.body) as Assignment) : null;
-  };
-  let stopped = false;
-  const work = async () => {
-    while (!stopped) {
-      const assignment = await post('/jobs/claim', { wiqd: '1.4.0' });
-      if (!assignment) {
-        await new Promise((r) => setTimeout(r, 1500));
-        continue;
-      }
-      const { job, bundle, network, server } = assignment;
-      const test: [string, string, string][] = network
-        ? [['network', 'Test the way in', "Microsoft's network test"]]
-        : [];
-      const titles: [string, string, string][] =
-        job.kind === 'plugin.withdraw'
-          ? [['delete', 'Withdraw from Microsoft 365', 'wiqd plugin delete --title-id T_sample']]
-          : job.kind === 'network.test'
-            ? test
-            : job.kind === 'server.close'
-              ? [['close', 'Remove it at Microsoft', 'externalMcpServers/delete']]
-              : server?.register
-                ? [
-                    ['apps', 'Create its apps in Microsoft Entra', 'Microsoft Entra'],
-                    ['register', 'Register it in Agent 365', 'externalMcpServers/add'],
-                    ['consent', 'Agree to what it may do', 'Microsoft Entra'],
-                    ['clear', 'Clear away failed attempts', 'Microsoft Entra'],
-                  ]
-                : server
-                  ? [
-                      ...((server.built
-                        ? [
-                            ['connectors', 'Prepare its connectors', 'Dataverse: connectors'],
-                            ['build', 'Build the server', 'MCPManagement: CreateMCPServer'],
-                          ]
-                        : []) as [string, string, string][]),
-                      ['consent', 'Agree to what it may do', 'Microsoft Entra'],
-                      ['check', 'Read its tools', 'tools/list'],
-                    ]
-                  : job.kind === 'connector.create'
-                    ? [
-                        ...test,
-                        [
-                          'create',
-                          network ? "Create it in Cowork's environment" : 'Create it at Microsoft',
-                          'wiqd connector add --input-file connector.json',
-                        ],
-                      ]
-                    : [
-                        ['create', 'Create the project', `wiqd plugin create --name ${bundle?.slug}`],
-                        ['skills', `Add ${count(bundle?.skills.length ?? 0, 'skill')}`, 'wiqd plugin add skill'],
-                        [
-                          'connections',
-                          `Add ${count(bundle?.connectors.length ?? 0, 'connection')}`,
-                          'wiqd plugin add connector',
-                        ],
-                        ['validate', 'Validate', 'wiqd plugin validate --mode source'],
-                        ...(job.kind === 'plugin.deploy'
-                          ? ([
-                              ['provision', 'Deploy to Microsoft 365', 'wiqd plugin provision --env dev'],
-                              ['share', 'Share with people', 'wiqd plugin share --scope users'],
-                            ] as [string, string, string][])
-                          : ([['package', 'Build the package', 'wiqd plugin package --offline']] as [
-                              string,
-                              string,
-                              string,
-                            ][])),
-                      ];
-      const steps: JobStep[] = titles.map(([id, title, command]) => ({
-        id,
-        title,
-        command,
-        state: 'waiting',
-        detail: '',
-        at: null,
-      }));
-      for (const step of steps) {
-        Object.assign(step, { state: 'running', at: new Date().toISOString() });
-        await post(`/jobs/${job.id}/progress`, { steps });
-        await new Promise((r) => setTimeout(r, 700));
-        if (step.id === 'build') await post(`/connections/${job.subjectId}/build`, { connectors: {} });
-        if (step.id === 'check') await post(`/connections/${job.subjectId}/opened`, {});
-        if (step.id === 'consent' && server?.register) {
-          const made = { name: `${server.register.name}_417`, appId: '90000000-0000-4000-8000-000000000098' };
-          await post(`/connections/${job.subjectId}/registered`, made);
-        }
-        step.state = 'done';
-        if (step.id === 'share' && bundle) {
-          const { scope, emails } = bundle.share;
-          step.detail = scope === 'tenant' ? 'Everyone' : count(emails.length, 'person', 'people');
-        }
-      }
-      await post(`/jobs/${job.id}/finish`, {
-        ok: true,
-        steps,
-        result: {
-          titleId: 'T_sample',
-          appId: 'sample',
-          connectorId: 'shared_sample',
-          package: { sha256: 'sample', bytes: 12_288 },
-          ...(network ? { networkTest: sampleNetworkTest(new Date().toISOString()) } : {}),
-        },
-      });
-    }
-  };
-  void work().catch(() => undefined);
-  return () => {
-    stopped = true;
-  };
 }
 
 const ANSWERS: Record<string, string> = {
@@ -1325,17 +1204,35 @@ export function sampleCloud(): Cloud {
     new Map(sampleConnections().map((c) => [c.displayName, c.deployed?.endpoint ?? c.system.url])),
   );
   const seeded = new Set(sampleConnections().map((c) => c.id));
+  /** Calls that someone sent from this Studio or through Copilot, newest first, each with its connection. */
+  const own: { call: ToolCall; since: number; of: Connection }[] = [];
   /** Nobody has used a connection that a visitor just made. */
   const arrivals = (c: Connection) =>
-    c.path === 'extended' && c.deployed && seeded.has(c.id)
-      ? sampleArrivals(
-          c,
-          [adele, alex, megan].map(({ id, name }) => ({ id, name })),
-          ago,
-        )
-      : [];
-  /** Calls that someone sent from this Studio, newest first. */
-  const own: { call: ToolCall; since: number }[] = [];
+    isPublished(c)
+      ? []
+      : [
+          ...own.filter((x) => x.of.id === c.id && Date.now() - x.since > LOG_DELAY).map(({ call }) => call),
+          ...(c.path === 'extended' && c.deployed && seeded.has(c.id)
+            ? sampleArrivals(
+                c,
+                [adele, alex, megan].map(({ id, name }) => ({ id, name })),
+                ago,
+              )
+            : []),
+        ];
+  /** Whatever Copilot calls shows up in the logs as well, like a call that somebody sent. */
+  const follow = (user: User, run: CopilotRun): CopilotRun => {
+    for (const x of run.calls) {
+      const c = [...published.values(), ...sampleConnections()].find((y) => y.displayName === x.system);
+      const tool = c ? recordedTool(c, x.tool) : '';
+      if (!c || !c.tools.some((t) => t.name === tool)) continue;
+      const answer = { text: x.returned, status: 200, ms: 180 };
+      const sent = sampleSent(c, tool, (x.sent ?? {}) as Record<string, unknown>, answer);
+      const call = sampleCall(c, tool, { id: user.id, name: user.name }, sent, '');
+      own.unshift({ call: { ...call, app: { id: 'copilot', name: 'Copilot' } }, since: Date.now(), of: c });
+    }
+    return run;
+  };
   /** What the gateways publish now, by its name there. */
   const published = new Map(
     sampleConnections()
@@ -1416,7 +1313,9 @@ export function sampleCloud(): Cloud {
           outcome: 'sign-in',
           message: 'It needs a sign-in before it lists its tools.',
           server: null,
-          signIn: signIn(listed.needs === 'admin' ? 'oauth' : 'oauth-dynamic', {
+          signIn: signIn(listed.way === 'entra' || listed.way === 'oauth-dynamic' ? listed.way : 'oauth', {
+            issuer: `https://${host}`,
+            ...(listed.way?.startsWith('oauth-') ? { registrationEndpoint: `https://${host}/register` } : {}),
             evidence: ['The server refused an anonymous request, so it needs a sign-in.', NOT_CALLED],
           }),
           tools: [],
@@ -1574,7 +1473,7 @@ export function sampleCloud(): Cloud {
         if (managed) return { ...o, sent, route: sampleTraced(c, sent, cause !== '') };
         if (isPublished(c)) {
           const mine = sampleCall(c, tool, { id: user.id, name: user.name }, sent, cause);
-          own.unshift({ call: mine, since: Date.now() });
+          own.unshift({ call: mine, since: Date.now(), of: c });
         }
         return { ...o, sent, route: null };
       };
@@ -1610,34 +1509,16 @@ export function sampleCloud(): Cloud {
       { id: 'l3', name: 'Confidential / All employees', color: '#FF8C00' },
       { id: 'l4', name: 'Highly confidential / Project', color: '#A80000' },
     ],
-    packages: async () => [
-      {
-        id: 'p1',
-        title: 'Fabrikam CRM',
-        description: 'Customer accounts and opportunities.',
-        publisher: 'Fabrikam',
-        type: 'MCPServers',
-        status: 'allowedForSome',
-      },
-      {
-        id: 'p2',
-        title: 'Finance for Cowork',
-        description: 'Close and reporting skills.',
-        publisher: 'Microsoft',
-        type: 'Skills',
-        status: 'allowedForAll',
-      },
-      {
-        id: 'p3',
-        title: 'Employee desk',
-        description: 'Leave, cases and customer briefs in one place.',
-        publisher: 'Contoso',
-        type: 'Skills, MCPServers',
-        status: 'allowedForSome',
-      },
-    ],
-    ask: (user, question) => copilot.ask(user.upn, question),
-    resume: (user, run, answer) => copilot.resume(user.upn, run, answer),
+    async portals(_, plugins) {
+      await wait(600);
+      const listed = plugins
+        .filter((p) => p.titleId)
+        .map((p) => ({ plugin: p.id, version: '1.2.0', at: ago(26), blocked: false, people: 'everyone' as const }));
+      return { admin: { listed, problem: '' }, defender: { listed, problem: '' } };
+    },
+    addresses: async () => ({ ...SAMPLE_ADDRESSES, at: new Date().toISOString() }),
+    ask: async (user, question) => follow(user, await copilot.ask(user.upn, question)),
+    resume: async (user, run, answer) => follow(user, await copilot.resume(user.upn, run, answer)),
     async trail(_, at) {
       await wait(500);
       return copilot.trail(at);
@@ -1688,6 +1569,20 @@ export function sampleCloud(): Cloud {
           Workload: 'Agent365',
           ...more,
         });
+      /** What a demo system tells Purview about a call by itself. */
+      const report = (n: number, hours: number, who: typeof adele, system: string, url: string, tool: string) =>
+        event(n, hours, who, 'ConnectedAIAppInteraction', {
+          AgentName: 'Microsoft 365 Copilot',
+          ApplicationName: system,
+          ClientIP: SAMPLE_ADDRESSES.copilot[2],
+          Workload: 'ConnectedAIApp',
+          CopilotEventData: {
+            AppHost: system,
+            ThreadId: `90000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+            AISystemPlugin: [{ Id: tool, Name: tool.replaceAll('_', ' ') }],
+            AccessedResources: [{ Name: system, SiteUrl: url, Action: 'Read', Status: 'Success' }],
+          },
+        });
       const allowed = (tool: string, always = false) => ({
         Name: tool,
         Type: `approvalGranted${always ? 'Always' : 'Once'}`,
@@ -1720,6 +1615,18 @@ export function sampleCloud(): Cloud {
         talk(4, 7.2, alex, ['order-tracking/find_order'], [allowed('order-tracking/find_order', true)]),
         talk(5, 9.8, megan, ['contoso-hr-and-crm/contoso_get_leave_balance', 'microsoft-learn/microsoft_docs_fetch']),
         talk(6, 12.5, adele, [], [{ Name: 'Weekly update.docx' }]),
+        ...sampleConnections()
+          .filter((c) => c.demo && !isPublished(c) && c.state === 'live')
+          .map((c, i) =>
+            report(
+              20 + i,
+              3 + i,
+              [alex, megan, adele][i % 3]!,
+              nameParts(c.displayName).system,
+              c.system.url,
+              c.tools[0]!.name,
+            ),
+          ),
       ];
       // Like Purview, it answers one page at a time and in no particular order.
       const page = next ? 1 : 0;
@@ -1730,7 +1637,7 @@ export function sampleCloud(): Cloud {
     },
     async activity(_, hours): Promise<CallLog> {
       const older = sampleCalls(hours);
-      const mine = own.map(({ call }) => call);
+      const mine = own.filter(({ of }) => isPublished(of)).map(({ call }) => call);
       // A busy day has many more calls than the list shows.
       const totals = older.map(({ at, server, outcome, cause }) => ({ at, server, outcome, cause, count: 19 }));
       return {
@@ -1746,6 +1653,7 @@ export function sampleCloud(): Cloud {
       const mine = own.find(({ call }) => call.trace === trace);
       // A real log needs a few seconds before it has a new call.
       if (mine && Date.now() - mine.since < LOG_DELAY) return { found: false, exchanges: [] };
+      if (mine && !isPublished(mine.of)) return sampleArrivalRoute(mine.of, mine.call);
       for (const c of sampleConnections().filter((x) => x.path === 'extended')) {
         const arrived = arrivals(c).find((x) => x.trace === trace);
         if (arrived) return sampleArrivalRoute(c, arrived);

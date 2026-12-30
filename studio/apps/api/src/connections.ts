@@ -325,7 +325,7 @@ export class Connections {
     await this.save(user, withEvidence(next, user, 'publish', 'pass', title, detail), 'Published', made.id);
   }
 
-  /** Has the helper get a server in Agent 365 ready: build or register it, and let the Studio use it. */
+  /** Gets a server in Agent 365 ready: builds or registers it, and lets the Studio use it. */
   async open(user: User, id: string): Promise<Job> {
     const item = await this.get(id);
     if (!isInAgent365(item) || !item.system.builtFrom.length) {
@@ -336,7 +336,7 @@ export class Connections {
     return this.bench.queue(user, 'server.open', item.id, item.displayName);
   }
 
-  /** Builds the server of a connection. The helper asks for this, because it does what comes before and after. */
+  /** Builds the server of a connection. See openServer for what comes before and after. */
   async build(user: User, id: string, connectors: Record<string, string>): Promise<{ appId: string }> {
     const item = await this.get(id);
     if (!isBuilt(item) || !isOwnServer(item.system.url)) throw invalid('This Studio only builds servers of its own.');
@@ -346,7 +346,7 @@ export class Connections {
     return { appId };
   }
 
-  /** Keeps what the helper has registered. The tools are known from the system itself, so they aren't read again. */
+  /** Keeps what was registered. The tools are known from the system itself, so they aren't read again. */
   async registered(user: User, id: string, { name, appId }: { name: string; appId: string }): Promise<Item> {
     const item = await this.get(id);
     if (!isRegistered(item)) throw invalid('This Studio only registers systems that it made a connection for.');
@@ -384,7 +384,7 @@ export class Connections {
     return this.save(user, saved, isRegistered(item) ? 'Approved in Agent 365' : 'Made ready in Agent 365');
   }
 
-  /** Has the helper run Microsoft's network test: from Cowork's environment, inside this tenant's network. */
+  /** Runs Microsoft's network test: from Cowork's environment, inside this tenant's network. */
   async startNetworkTest(user: User, id: string): Promise<Job> {
     const item = await this.get(id);
     if (item.path !== 'extended' || isInAgent365(item)) {
@@ -457,7 +457,7 @@ export class Connections {
     if (isBuilt(item) && isOwnServer(item.system.url)) {
       await this.cloud.demolish(user, item.system.url).catch(() => undefined);
     }
-    // The rest takes an administrator, so the helper does it.
+    // The rest takes longer than a request.
     const registered = isRegistered(item) && !needsOpening(item) ? nameInAgent365(item.system.url) : '';
     const made = isMade(item) && this.coworkEnvironmentId ? (item.reference?.id ?? '') : '';
     if (!registered && !made) return;

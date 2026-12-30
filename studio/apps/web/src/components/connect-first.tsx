@@ -21,8 +21,8 @@ const ToDoor = ({ door, quiet, onOpen }: { door: KnownDoor; quiet: boolean; onOp
 );
 
 /**
- * People connect their account once for each plugin. Copilot rarely asks for it. It leaves the plugin out instead, which
- * looks as if the plugin didn't work.
+ * People connect their account once for each plugin. Copilot asks for it only now and then. Otherwise it leaves the plugin
+ * out, which looks as if the plugin didn't work.
  */
 export function ConnectDialog({
   asking: { plugin, doors, trust },

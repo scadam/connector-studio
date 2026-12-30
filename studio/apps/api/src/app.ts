@@ -15,7 +15,6 @@ import {
   INTRODUCTION,
   isAgent365,
   isPublished,
-  JobStep,
   NotReadyError,
   offWhereRefused,
   PATHS,
@@ -36,10 +35,13 @@ import { apimOptions, type Cloud } from './cloud.ts';
 import type { Config } from './config.ts';
 import { Connections } from './connections.ts';
 import { demoBehind, Demos } from './demos.ts';
-import { FinishInput, Plugins } from './plugins.ts';
+import { Plugins } from './plugins.ts';
 import { forbidden, Problem } from './problem.ts';
 import type { ToolCall } from './services/signals.ts';
 import type { Store } from './store.ts';
+import { Signing } from './work/signing.ts';
+import type { Vault } from './work/vault.ts';
+import { Worker } from './work/worker.ts';
 import { person, Workbench } from './workbench.ts';
 import { Workspaces } from './workspaces.ts';
 
@@ -54,8 +56,15 @@ export interface AppDeps {
   store: Store;
   auth: Auth;
   cloud: Cloud;
+  vault: Vault;
+  /** Does the work that is longer than a request. Sample mode only pretends to. */
+  worker?: (parts: Parts) => Doer;
   logger?: boolean;
 }
+
+/** What a worker works with. */
+export type Parts = ConstructorParameters<typeof Worker>[0];
+export type Doer = Pick<Worker, 'watch' | 'stop'>;
 
 const LOOK_AGAIN = 15 * 60_000;
 const Id = z.object({ id: z.uuid() });
@@ -74,7 +83,15 @@ const workspaceOf = (request: FastifyRequest) =>
     .default('')
     .parse(request.headers['x-workspace']);
 
-export async function buildApp({ config, store, auth, cloud, logger = false }: AppDeps): Promise<FastifyInstance> {
+export async function buildApp({
+  config,
+  store,
+  auth,
+  cloud,
+  vault,
+  worker = (parts) => new Worker(parts),
+  logger = false,
+}: AppDeps): Promise<FastifyInstance> {
   const app = Fastify({
     logger: logger
       ? { level: 'info', redact: ['req.headers.authorization', 'req.headers["x-system-token"]', 'req.headers.cookie'] }
@@ -87,9 +104,18 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
   const connections = new Connections(store, cloud, bench, config.coworkEnvironmentId, (system) =>
     demoBehind(config, system),
   );
-  const plugins = new Plugins(store, cloud, bench, connections, config);
+  const signing = new Signing(config, store, vault);
+  const plugins = new Plugins(store, cloud, bench, connections, config, signing);
+  const work = worker({ config, store, auth, bench, plugins, connections, signing });
   const demos = new Demos(config, cloud, bench, connections);
   const workspaces = new Workspaces(store, bench);
+
+  let unwatch = () => undefined as void;
+  app.addHook('onReady', async () => void (unwatch = work.watch()));
+  app.addHook('onClose', async () => {
+    unwatch();
+    await work.stop();
+  });
 
   await app.register(helmet, {
     contentSecurityPolicy: {
@@ -161,7 +187,7 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
       // A page that was opened before an update sees by this that it is out of date.
       api.addHook('onRequest', async (_, reply) => void reply.header('x-studio-version', config.version));
       api.addHook('onRequest', async (request) => {
-        request.user = await auth.verify(request.headers.authorization);
+        request.user = { ...(await auth.verify(request.headers.authorization)), origin: originOf(request) };
       });
       const need = (right: Right) => async (request: FastifyRequest) => {
         if (request.user.rights.includes(right)) return;
@@ -192,28 +218,25 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
       }));
 
       api.get('/overview', async ({ user }) => {
-        const [all, allPlugins, spaces, jobs, recent, helpers] = await Promise.all([
+        const [all, allPlugins, spaces, jobs, recent, deployment] = await Promise.all([
           store.list('connection'),
           store.list('plugin'),
           workspaces.all(),
           store.list('job', { newestBy: 'requestedAt', limit: 20 }),
           store.list('entry', { newestBy: 'at', limit: 12 }),
-          store.list('helper'),
+          signing.state(),
         ]);
         // Nobody has to wait for this. The next look at the page has what it finds.
         if (Date.now() - looked > LOOK_AGAIN && all.some((c) => isPublished(c) && c.gateway)) {
           void look(user).catch(() => undefined);
         }
-        const { start: _, ...helper } = latest(helpers) ?? { id: '' };
-        const mine = latest(helpers.filter((h) => h.person === user.id && h.start));
         return {
           connections: all,
           plugins: allPlugins,
           workspaces: spaces,
           jobs,
           recent,
-          helper: helper.id ? helper : null,
-          pc: mine && { machine: mine.machine, start: mine.start },
+          deployment,
         };
       });
 
@@ -272,20 +295,10 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
         }));
       });
       api.get('/registry', { config: slow }, async (request) => cloud.registry(Query.parse(request.query).q));
-      api.get('/catalog', async ({ user }) => {
-        try {
-          return {
-            source: 'Microsoft 365 admin center',
-            at: new Date().toISOString(),
-            error: '',
-            entries: await cloud.packages(user),
-          };
-        } catch (error) {
-          const saved = await store.get('catalog', 'current');
-          const reason = error instanceof Problem ? error.message : 'The catalog did not answer.';
-          return saved ?? { source: '', at: null, error: reason, entries: [] };
-        }
-      });
+      /** What the admin center and Defender have about each plugin of this Studio. */
+      api.get('/portals', { config: slow }, async ({ user }) => cloud.portals(user, await store.list('plugin')));
+      /** Where the calls of Copilot come from, as Microsoft publishes it. */
+      api.get('/addresses', async ({ user }) => cloud.addresses(user));
 
       /** What an administrator enters so that Agent 365 takes in the setup's LiteLLM. Azure decides who may see its key. */
       api.get('/litellm', { ...admin, config: slow }, async ({ user }) => {
@@ -374,17 +387,7 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
       api.post('/connections/:id/open', build, async (request, reply) =>
         reply.status(202).send(await connections.open(request.user, Id.parse(request.params).id)),
       );
-      // The helper asks for these while it gets a server in Agent 365 ready.
-      api.post('/connections/:id/build', { ...build, config: slow }, async (request) => {
-        const { connectors } = z
-          .object({ connectors: z.record(z.string().max(30), z.string().max(200)).default({}) })
-          .parse(request.body);
-        return connections.build(request.user, Id.parse(request.params).id, connectors);
-      });
-      api.post('/connections/:id/registered', build, async (request) => {
-        const Registered = z.object({ name: z.string().regex(/^ext_[a-z0-9_]{1,16}$/i), appId: z.uuid() });
-        return connections.registered(request.user, Id.parse(request.params).id, Registered.parse(request.body));
-      });
+      /** Looks whether an administrator has approved a system that waits for that in Agent 365. */
       api.post('/connections/:id/opened', { ...build, config: slow }, async (r) =>
         connections.opened(r.user, Id.parse(r.params).id),
       );
@@ -491,36 +494,19 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
         return reply.status(204).send();
       });
 
-      // WIQD work
-      const Runner = z.object({
-        machine: z.string().min(1).max(100),
-        wiqd: z.string().max(40).default(''),
-        start: z.string().max(400).default(''),
-      });
-      const runnerName = (user: User, machine: string) => `${user.upn || user.id} on ${machine}`;
+      // Work that is longer than a request
       api.get('/jobs', async () => store.list('job', { newestBy: 'requestedAt', limit: 30 }));
-      api.post('/jobs/claim', build, async (request, reply) => {
-        const pc = Runner.parse(request.body);
-        const { user } = request;
-        const id = `${user.id}-${pc.machine}`.toLowerCase().replace(/[^a-z0-9-]/g, '-');
-        await store.put('helper', { ...pc, id, person: user.id, name: user.name, seenAt: new Date().toISOString() });
-        const assignment = await plugins.claim(user, runnerName(user, pc.machine), originOf(request));
-        return assignment ?? reply.status(204).send();
+      api.get('/deployment', async () => signing.state());
+      /** Takes WIQD's own sign-in. Whoever sends it has agreed to WIQD's terms. */
+      api.put('/deployment', { ...admin, config: slow }, async ({ user, body }) => {
+        const { signIn } = z.object({ signIn: z.string().max(20_000), terms: z.literal(true) }).parse(body);
+        const state = await signing.take(person(user), signIn);
+        await bench.record(user, 'Gave WIQD its sign-in', state.account);
+        return state;
       });
-      api.post('/jobs/:id/progress', build, async (request, reply) => {
-        const { machine, steps } = z
-          .object({ machine: z.string().max(100), steps: z.array(JobStep).max(30) })
-          .parse(request.body);
-        await plugins.progress(Id.parse(request.params).id, runnerName(request.user, machine), steps);
-        return reply.status(204).send();
-      });
-      api.post('/jobs/:id/finish', build, async (request, reply) => {
-        const { machine, ...input } = FinishInput.extend({ machine: z.string().max(100) }).parse(request.body);
-        await plugins.finish(request.user, Id.parse(request.params).id, runnerName(request.user, machine), input);
-        return reply.status(204).send();
-      });
-      api.post('/jobs/sync', build, async (request, reply) =>
-        reply.status(202).send(await bench.queue(request.user, 'catalog.sync', 'catalog', 'Tenant catalog')),
+      /** Takes back whatever would stay at Microsoft. Setup asks for it before it deletes the Studio. */
+      api.post('/clear', admin, async ({ user }, reply) =>
+        reply.status(202).send(await bench.queue(user, 'studio.clear', 'studio', 'Everything at Microsoft')),
       );
 
       // Governance and protection
@@ -554,7 +540,7 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
       api.get('/connections/:id/facts', async (request) =>
         cloud.facts(request.user, await connections.get(Id.parse(request.params).id)),
       );
-      /** Calls that the system itself reported, for a path that no gateway of the customer's sees. */
+      /** Calls that the system itself reported, for a route that no Azure gateway of the customer's is on. */
       api.get('/connections/:id/arrivals', async ({ user, params }) => {
         const calls = await cloud.arrivals(user, await connections.get(Id.parse(params).id));
         return calls.map((c) =>
@@ -659,9 +645,6 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
   }
   return app;
 }
-
-const latest = <T extends { seenAt: string }>(items: T[]) =>
-  items.sort((a, b) => b.seenAt.localeCompare(a.seenAt))[0] ?? null;
 
 /** Who used what is personal data, so only the people who govern the Studio see other people's calls. */
 const governs = (user: User) => user.rights.includes('approve') || user.rights.includes('admin');

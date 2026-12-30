@@ -1,0 +1,10 @@
+{
+  "name": "@studio/setup",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The setup page. It uses only what Node.js includes, so it runs straight after a clone.",
+  "type": "module",
+  "scripts": {
+    "start": "node src/main.ts"
+  }
+}

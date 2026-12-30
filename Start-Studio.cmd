@@ -8,7 +8,7 @@ cd /d "%~dp0studio" || exit /b 1
 where node >nul 2>nul || goto :nonode
 node -e "const [a,b]=process.versions.node.split('.').map(Number);process.exit(a>24||(a===24&&b>=15)?0:1)" || goto :nonode
 
-node apps\local\src\main.ts %*
+node apps\setup\src\main.ts %*
 if errorlevel 1 pause
 exit /b
 

@@ -30,6 +30,7 @@ param exchangeClientId string
 param gatewayIdentityClientId string
 param copilotClientId string
 param cosmosEndpoint string
+param vaultUrl string
 param logWorkspaceId string
 param gatewayId string
 @description('Where the demo systems send their side of each call. Empty until the call log is ready.')
@@ -57,9 +58,17 @@ var demoIdentities = {
   type: 'UserAssigned'
   userAssignedIdentities: { '${pullIdentityId}': {}, '${demoIdentityId}': {} }
 }
-var tracing = [
+// The demo systems tell the call log and Microsoft Purview about each call, and by which program it came.
+var programs = {
+  '${copilotClientId}': 'Microsoft 365 Copilot'
+  '${exchangeClientId}': 'Your gateway in Azure'
+  '${studioClientId}': 'Copilot Connector Studio'
+}
+var reporting = [
   { name: 'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT', value: tracesEndpoint }
   { name: 'AZURE_CLIENT_ID', value: demoIdentityClientId }
+  { name: 'PURVIEW_REPORTS', value: 'true' }
+  { name: 'KNOWN_PROGRAMS', value: string(programs) }
 ]
 
 func probes(path string, port int) array => [
@@ -121,7 +130,8 @@ resource studio 'Microsoft.App/containerApps@2024-03-01' = {
         {
           name: 'studio'
           image: studioImage
-          resources: { cpu: json('0.5'), memory: '1Gi' }
+          // WIQD needs most of this while it deploys a plugin.
+          resources: { cpu: json('1.0'), memory: '2Gi' }
           env: [
             { name: 'STUDIO_MODE', value: 'azure' }
             { name: 'STUDIO_VERSION', value: version }
@@ -129,6 +139,7 @@ resource studio 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'STUDIO_CLIENT_ID', value: studioClientId }
             { name: 'STUDIO_IDENTITY_CLIENT_ID', value: appIdentityClientId }
             { name: 'COSMOS_ENDPOINT', value: cosmosEndpoint }
+            { name: 'VAULT_URL', value: vaultUrl }
             { name: 'LOG_WORKSPACE_ID', value: logWorkspaceId }
             { name: 'EXCHANGE_CLIENT_ID', value: exchangeClientId }
             { name: 'GATEWAY_IDENTITY_CLIENT_ID', value: gatewayIdentityClientId }
@@ -150,11 +161,9 @@ resource studio 'Microsoft.App/containerApps@2024-03-01' = {
           probes: probes('/healthz', 8080)
         }
       ]
-      scale: {
-        minReplicas: 1
-        maxReplicas: 3
-        rules: [ { name: 'http', http: { metadata: { concurrentRequests: '50' } } } ]
-      }
+      // Exactly one copy, because it works on one deployment at a time. It has two minutes to finish when it is replaced.
+      terminationGracePeriodSeconds: 120
+      scale: { minReplicas: 1, maxReplicas: 1 }
     }
   }
 }
@@ -178,7 +187,7 @@ resource demo 'Microsoft.App/containerApps@2024-03-01' = {
           name: 'contoso-hr-and-crm'
           image: demoImage
           resources: { cpu: json('0.25'), memory: '0.5Gi' }
-          env: concat(demoSettings(demoName, tenantId, demoClientId, 'https://ca-contoso-hr-and-crm.${environmentDomain}', location), tracing)
+          env: concat(demoSettings(demoName, tenantId, demoClientId, 'https://ca-contoso-hr-and-crm.${environmentDomain}', location), reporting)
           probes: probes('/healthz', 8080)
         }
       ]
@@ -208,7 +217,7 @@ resource demoPrivate 'Microsoft.App/containerApps@2024-03-01' = if (!empty(priva
           name: 'contoso-hr-and-crm'
           image: demoImage
           resources: { cpu: json('0.25'), memory: '0.5Gi' }
-          env: concat(demoSettings(demoPrivateName, tenantId, demoClientId, 'https://ca-contoso-hr-and-crm-private.${privateEnvironmentDomain}', location), tracing)
+          env: concat(demoSettings(demoPrivateName, tenantId, demoClientId, 'https://ca-contoso-hr-and-crm-private.${privateEnvironmentDomain}', location), reporting)
           probes: probes('/healthz', 8080)
         }
       ]
@@ -237,7 +246,7 @@ resource systems 'Microsoft.App/containerApps@2024-03-01' = {
           image: demoImage
           command: systemsCommand
           resources: { cpu: json('0.25'), memory: '0.5Gi' }
-          env: concat(signInSettings(tenantId, demoClientId, systemsUrl), records, tracing)
+          env: concat(signInSettings(tenantId, demoClientId, systemsUrl), records, reporting)
           probes: probes('/healthz', 8080)
         }
       ]
@@ -267,7 +276,7 @@ resource systemsPrivate 'Microsoft.App/containerApps@2024-03-01' = if (!empty(pr
           image: demoImage
           command: systemsCommand
           resources: { cpu: json('0.25'), memory: '0.5Gi' }
-          env: concat(signInSettings(tenantId, demoClientId, systemsPrivateUrl), records, tracing)
+          env: concat(signInSettings(tenantId, demoClientId, systemsPrivateUrl), records, reporting)
           probes: probes('/healthz', 8080)
         }
       ]

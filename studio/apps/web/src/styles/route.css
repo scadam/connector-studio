@@ -1,8 +1,8 @@
-/* The route of one call, with a numbered stop wherever it can be inspected */
+/* The way of a question, with a number wherever somebody can look inside */
 .route {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(390px, 0.56fr);
-  gap: 18px;
+  grid-template-columns: minmax(0, 1fr) minmax(390px, 0.58fr);
+  gap: 16px;
   min-height: 0;
 }
 
@@ -11,9 +11,13 @@
 }
 
 .route-panel {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.route-panel > .route-map {
+  flex: 1;
 }
 
 .route-bar .input {
@@ -36,18 +40,18 @@
   display: grid;
   min-height: 0;
   grid-template:
-    'caller in gateway ask checks' minmax(0, 1fr)
-    '. . down . .' 56px
-    'web wall net net net' minmax(0, 1.12fr)
-    / minmax(0, 1fr) 62px minmax(0, 1.15fr) 62px minmax(0, 1fr);
+    'caller in gateway ask checks' minmax(0, 1.12fr)
+    '. . down . .' 50px
+    'web wall net net net' minmax(0, 1fr)
+    / minmax(0, 1.04fr) 92px minmax(0, 1.1fr) 44px minmax(0, 0.92fr);
 }
 
 .route-map.straight {
   align-content: center;
   grid-template:
-    'caller in net' minmax(0, 300px)
+    'caller in net' minmax(0, 270px)
     'web web web' auto
-    / minmax(0, 1fr) 96px minmax(0, 1.3fr);
+    / minmax(0, 1fr) 110px minmax(0, 1.25fr);
   row-gap: 18px;
 }
 
@@ -56,16 +60,8 @@
   grid-template:
     'caller in gateway ask net' minmax(0, 260px)
     'web web web web web' auto
-    / minmax(0, 1fr) 96px minmax(0, 1fr) 96px minmax(0, 1.15fr);
+    / minmax(0, 1.05fr) 92px minmax(0, 1fr) 44px minmax(0, 1.05fr);
   row-gap: 18px;
-}
-
-.route.single {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.single .route-panel {
-  grid-template-rows: minmax(0, 1fr);
 }
 
 .zone {
@@ -94,11 +90,6 @@
   border-color: #d5dce6;
 }
 
-.zone.halted {
-  border-color: var(--stop);
-  box-shadow: 0 0 0 1.5px var(--stop);
-}
-
 .zone.ghost {
   justify-content: center;
   border: 1.5px dashed #b4bfce;
@@ -107,6 +98,25 @@
 .zone.ghost .tile {
   filter: grayscale(1);
   opacity: 0.45;
+}
+
+/* The last question never got this far. */
+.zone.unreached:not(.locked, .clear) {
+  background: #f7f8fa;
+  border-color: #dfe5ee;
+}
+
+.unreached .tile {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+
+.unreached :is(h3, b.mono) {
+  color: var(--muted);
+}
+
+.route-map .unreached .wire {
+  color: #a5b0c1;
 }
 
 .zone-label {
@@ -170,6 +180,43 @@
   gap: 4px;
 }
 
+/* A place that somebody can look into. Its number takes a press anywhere on it. */
+.place.numbered {
+  position: relative;
+}
+
+.numbered .inspect {
+  position: static;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  font-size: 12.5px;
+}
+
+.numbered .inspect::before {
+  content: '';
+  position: absolute;
+  inset: -5px -8px;
+  border-radius: 12px;
+}
+
+.numbered:hover .inspect {
+  box-shadow: 0 0 0 4px rgb(42 68 111 / 0.14);
+}
+
+.numbered .inspect:hover {
+  transform: none;
+}
+
+.place .does {
+  color: var(--body);
+}
+
+.arrived b {
+  color: var(--ink);
+  font-size: 13px;
+}
+
 /* The fence around the private network. Only the gateway's line crosses it. */
 .zone.network {
   position: relative;
@@ -187,11 +234,6 @@
 .zone-label.safe {
   font-size: 13px;
   color: var(--safe-ink);
-}
-
-/* The parts of Copilot that a call can come from */
-.place .covers {
-  color: var(--muted);
 }
 
 /* A private path that WIQD made: Microsoft's zone above, and the customer's fence rising into it. */
@@ -227,7 +269,7 @@
 .joined .tower {
   grid-area: 1 / 3 / 3 / 4;
   /* Its open end covers the fence below, so the two become one. */
-  inset: 28px 0 -18px;
+  inset: 28px 0 -7px;
   z-index: 1;
   border: 6px solid transparent;
   border-bottom: 0;
@@ -348,7 +390,10 @@
   position: relative;
   z-index: 1;
   align-content: stretch;
-  /* Crosses the fence. */
+}
+
+/* Crosses the fence. */
+.closed .hop.down {
   margin-bottom: -12px;
 }
 
@@ -440,16 +485,30 @@
   white-space: normal;
 }
 
-.route-map .wire.never,
-.route-map .wire.idle {
+/* From the person to Copilot */
+.wire.step {
+  flex: none;
+  width: 26px;
+  min-height: 15px;
+}
+
+.wire.step::before {
+  inset: 0 auto 4px calc(50% - 1px);
+}
+
+.route-map .wire.off {
   color: #a5b0c1;
 }
 
-.wire.never::before {
+.route-map .wire.stop {
+  color: var(--stop);
+}
+
+.wire.off::before {
   background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 9px);
 }
 
-.wire.down.never::before {
+.wire.down.off::before {
   background: repeating-linear-gradient(180deg, currentColor 0 4px, transparent 4px 9px);
 }
 
@@ -487,12 +546,22 @@
     box-shadow 0.18s;
 }
 
-.closed .down .inspect {
-  color: var(--safe-ink);
+.inspect.ok {
+  border-color: #1f8a4d;
+  color: #14663a;
 }
 
-.route-map .never .inspect,
-.route-map .idle .inspect {
+.inspect.stop {
+  border-color: var(--stop);
+  color: var(--stop);
+}
+
+.inspect.wait {
+  border-color: #c77700;
+  color: #7d4400;
+}
+
+.inspect.off {
   border-color: #a5b0c1;
   color: #5d6675;
 }
@@ -577,142 +646,23 @@
   color: #fff;
 }
 
-/* The route in plain words, with a line from one step to the next */
-.story {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  container: story / size;
-}
-
-.story ol {
-  display: grid;
-  margin: 0 -8px;
-  padding: 0;
-  list-style: none;
-}
-
-.story li {
-  position: relative;
-}
-
-.story li::before,
-.story li::after {
-  content: '';
-  position: absolute;
-  left: 24px;
-  width: 2px;
-  background: #cbd6e6;
-}
-
-.story li::before {
-  inset-block: 0 calc(50% + 20px);
-}
-
-.story li::after {
-  inset-block: calc(50% + 20px) 0;
-}
-
-.story li:first-child::before,
-.story li:last-child::after {
-  display: none;
-}
-
-.told {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  min-height: 60px;
-  padding: 6px 4px 6px 8px;
-  border: 0;
-  border-radius: 12px;
-  background: none;
-  text-align: left;
-}
-
-.told:hover {
-  background: var(--tint);
-}
-
-.told b {
-  display: block;
-  color: var(--ink);
-  font-size: 15px;
-  line-height: 20px;
-}
-
-.told .grow small {
-  display: block;
-  color: var(--body);
-  font-size: 13px;
-  line-height: 18px;
-}
-
-.told > svg,
-.told-ms {
-  flex: none;
-}
-
-.halted .stop-number {
-  background: var(--stop);
-}
-
-.halted b {
-  color: var(--stop);
-}
-
-.never .stop-number {
-  background: #a5b0c1;
-}
-
-.never b,
-.never .told .grow small {
-  color: #5d6675;
-}
-
-.story-gives {
-  display: grid;
-  gap: 8px;
-  margin-top: auto;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-}
-
-.story-gives h3 {
-  font-size: 14px;
-}
-
-/* A low window keeps the steps. What the path gives is on the overview as well. */
-@container story (max-height: 520px) {
-  .story-hint {
-    display: none;
-  }
-}
-
-@container story (max-height: 470px) {
-  .story:not(.few) .story-gives {
-    display: none;
-  }
-}
-
 /* What passed one stop */
-.inspector {
+.details {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-.inspector > .empty,
-.inspector > .paged {
+.details > .empty,
+.details > .paged {
   flex: 1;
 }
 
-.inspector > .facts {
+.details > .facts {
   margin-top: 0;
 }
 
-.inspector .facts dd {
+.details .facts dd {
   overflow-wrap: anywhere;
 }
 
@@ -746,8 +696,20 @@
   font: 700 16px/1 var(--display);
 }
 
-.stop-number.private {
-  background: #0c6b3c;
+.stop-number.ok {
+  background: #1f8a4d;
+}
+
+.stop-number.stop {
+  background: var(--stop);
+}
+
+.stop-number.wait {
+  background: #b86e00;
+}
+
+.stop-number.off {
+  background: #8a96a8;
 }
 
 .request-line {
@@ -839,8 +801,8 @@
   word-break: break-all;
 }
 
-.inspector > .btn,
-.inspector > a {
+.details > .btn,
+.details > a {
   align-self: start;
 }
 
@@ -856,13 +818,13 @@
   margin-right: auto;
 }
 
-/* A short window keeps names and addresses. The rest is one press away, in the inspector. */
+/* A short window keeps names and addresses. The rest is one press away, in the panel. */
 @media (max-height: 699px) {
   .route-map .does {
     display: none;
   }
 
-  .inspector .facts dd {
+  .details .facts dd {
     -webkit-line-clamp: 1;
     line-clamp: 1;
   }
@@ -870,5 +832,18 @@
   .route .host {
     -webkit-line-clamp: 1;
     line-clamp: 1;
+  }
+
+  .header-full {
+    min-height: 44px;
+    overflow: hidden;
+  }
+
+  .header-full .mono {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
   }
 }
