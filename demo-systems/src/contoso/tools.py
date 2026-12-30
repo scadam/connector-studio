@@ -27,6 +27,10 @@ CaseCategory = Literal["conflict_of_interest", "gifts_and_hospitality", "data_pr
 CaseSeverity = Literal["low", "medium", "high"]
 
 
+WRITES = frozenset({"book_leave", "create_case"})
+"""The two tools that change something."""
+
+
 def _hints(title: str, *, read_only: bool, idempotent: bool = False) -> dict[str, Any]:
     return {
         "title": title,

@@ -13,6 +13,7 @@ from starlette.responses import JSONResponse
 
 from .identity import CALLER_SCOPE_KEY, REQUEST_ID_SCOPE_KEY, Caller
 from .logging import get_logger
+from .purview import Purview
 from .tracing import Tracing, describe
 
 LOGGER = get_logger("contoso.request")
@@ -161,14 +162,27 @@ def _summarise_rpc(body: bytes) -> dict[str, Any]:
 class RequestLogMiddleware:
     """One structured log line per request: client identity and correlation ids, never secrets.
 
-    With tracing on, each accepted request also adds this server's side to the caller's trace.
+    With tracing on, each accepted request also adds this server's side to the caller's trace. With reports to Purview
+    on, each tool that ran is reported there. `writes` are the tools that change something.
     """
 
-    def __init__(self, app: Any, clients: ClientRegistry, auth_mode: str, tracing: Tracing | None = None) -> None:
+    def __init__(
+        self,
+        app: Any,
+        clients: ClientRegistry,
+        auth_mode: str,
+        tracing: Tracing | None = None,
+        purview: Purview | None = None,
+        name: str = "",
+        writes: frozenset[str] = frozenset(),
+    ) -> None:
         self.app = app
         self.clients = clients
         self.auth_mode = auth_mode
         self.tracing = tracing
+        self.purview = purview
+        self.name = name
+        self.writes = writes
 
     async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
         if scope["type"] != "http" or scope["path"] == "/healthz":
@@ -196,8 +210,14 @@ class RequestLogMiddleware:
         finally:
             self._log(scope, status, started, rpc)
             # Refused requests stay out of the trace, so strangers can't fill it.
-            if self.tracing and isinstance(scope.get(CALLER_SCOPE_KEY), Caller):
-                self.tracing.record(scope, began, describe(scope, status, answered, rpc))
+            caller = scope.get(CALLER_SCOPE_KEY)
+            if isinstance(caller, Caller) and (self.tracing or self.purview):
+                seen = describe(scope, status, answered, rpc)
+                if self.tracing:
+                    self.tracing.record(scope, began, seen)
+                if self.purview:
+                    changes = seen.get("gen_ai.tool.name") in self.writes
+                    self.purview.record(caller=caller, system=self.name, seen=seen, ok=status < 400, changes=changes)
 
     def _log(self, scope: dict, status: int, started: float, rpc: dict[str, Any]) -> None:
         caller = scope.get(CALLER_SCOPE_KEY)

@@ -10,11 +10,11 @@ from __future__ import annotations
 
 import os
 import re
-import time
 from typing import Any
 
 from . import __version__
 from .identity import CALLER_SCOPE_KEY, Caller
+from .managed_identity import ManagedIdentity
 
 _SECRET = re.compile(
     r"authorization$|cookie|api-?key|(subscription|functions)-key|token|secret|password|session-id", re.I
@@ -114,32 +114,16 @@ def start(name: str) -> Tracing | None:
 
     session = requests.Session()
     if os.environ.get("IDENTITY_ENDPOINT"):
-        session.auth = _ManagedIdentity("https://monitor.azure.com")
+        session.auth = _Signed(ManagedIdentity("https://monitor.azure.com"))
     return Tracing(OTLPSpanExporter(endpoint=endpoint, session=session), name)
 
 
-class _ManagedIdentity:
-    """Puts a token for the container's managed identity on each request, and renews it before it ends."""
+class _Signed:
+    """Puts a token for the container's managed identity on each request."""
 
-    def __init__(self, resource: str) -> None:
-        self._resource = resource
-        self._token = ""
-        self._until = 0.0
+    def __init__(self, identity: ManagedIdentity) -> None:
+        self._identity = identity
 
     def __call__(self, request: Any) -> Any:
-        if time.time() > self._until - 300:
-            self._renew()
-        request.headers["Authorization"] = f"Bearer {self._token}"
+        request.headers["Authorization"] = f"Bearer {self._identity.token()}"
         return request
-
-    def _renew(self) -> None:
-        import requests
-
-        query = {"resource": self._resource, "api-version": "2019-08-01"}
-        if os.environ.get("AZURE_CLIENT_ID"):
-            query["client_id"] = os.environ["AZURE_CLIENT_ID"]
-        headers = {"X-IDENTITY-HEADER": os.environ.get("IDENTITY_HEADER", "")}
-        answer = requests.get(os.environ["IDENTITY_ENDPOINT"], params=query, headers=headers, timeout=10)
-        answer.raise_for_status()
-        body = answer.json()
-        self._token, self._until = body["access_token"], float(body["expires_on"])

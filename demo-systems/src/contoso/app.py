@@ -18,9 +18,11 @@ from .middleware import (
     StatelessGetMiddleware,
     TrailingSlashMiddleware,
 )
+from .purview import Purview
+from .purview import start as start_purview
 from .settings import Settings
 from .store import DemoStore
-from .tools import register_tools
+from .tools import WRITES, register_tools
 from .tracing import Tracing, start
 
 INSTRUCTIONS = (
@@ -72,14 +74,16 @@ def build_app(
     store: DemoStore | None = None,
     validator: EntraValidator | None = None,
     tracing: Tracing | None = None,
+    purview: Purview | None = None,
 ) -> Starlette:
-    """Build the ASGI app. `store`, `validator` and `tracing` are injection points for tests."""
+    """Build the ASGI app. `store`, `validator`, `tracing` and `purview` are injection points for tests."""
     settings = settings or Settings.from_env()
     settings.validate()
     clients = ClientRegistry()
     mcp = build_server(settings, store, clients)
     register_routes(mcp, settings)
-    return serve(mcp, settings, clients, validator, tracing or start(settings.display_name))
+    tracing = tracing or start(settings.display_name)
+    return serve(mcp, settings, clients, validator, tracing, purview or start_purview(), writes=WRITES)
 
 
 def serve(
@@ -88,9 +92,11 @@ def serve(
     clients: ClientRegistry,
     validator: EntraValidator | None = None,
     tracing: Tracing | None = None,
+    purview: Purview | None = None,
     protected: tuple[str, ...] = ("/mcp",),
+    writes: frozenset[str] = frozenset(),
 ) -> Starlette:
-    """Puts sign-in, logging and tracing around an MCP server."""
+    """Puts sign-in, logging, tracing and reports to Purview around an MCP server."""
     # Outermost first. CORS answers preflights before auth; TrailingSlash is outside the log and
     # auth middlewares so those two share one ASGI scope (auth records the caller, the log reads it).
     middleware = [
@@ -102,7 +108,15 @@ def serve(
             expose_headers=["mcp-session-id", "mcp-protocol-version", "www-authenticate"],
         ),
         Middleware(TrailingSlashMiddleware),
-        Middleware(RequestLogMiddleware, clients=clients, auth_mode=settings.auth_mode, tracing=tracing),
+        Middleware(
+            RequestLogMiddleware,
+            clients=clients,
+            auth_mode=settings.auth_mode,
+            tracing=tracing,
+            purview=purview,
+            name=settings.display_name,
+            writes=writes,
+        ),
         Middleware(AuthMiddleware, settings=settings, validator=validator, protected=protected),
     ]
     if settings.stateless_http:

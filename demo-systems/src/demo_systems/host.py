@@ -25,6 +25,8 @@ from contoso.app import register_routes, serve
 from contoso.auth import EntraValidator
 from contoso.identity import Caller, caller_from_request
 from contoso.middleware import ClientRegistry
+from contoso.purview import Purview
+from contoso.purview import start as start_purview
 from contoso.settings import Settings
 from contoso.tracing import Tracing, start
 
@@ -147,6 +149,7 @@ def build_host(
     systems: Iterable[System] = SYSTEMS,
     validator: EntraValidator | None = None,
     tracing: Tracing | None = None,
+    purview: Purview | None = None,
     today: Callable[[], date] = utc_today,
 ) -> Starlette:
     settings = settings or Settings.from_env()
@@ -154,6 +157,7 @@ def build_host(
     shelf = shelf or MemoryShelf()
     validator = validator or (EntraValidator(settings) if settings.auth_mode == "entra" else None)
     tracing = tracing or start("Demo systems")
+    purview = purview or start_purview()
     apps: dict[str, Starlette] = {}
     for system in systems:
         own = replace(
@@ -166,7 +170,8 @@ def build_host(
         register_routes(mcp, own)
         _add_studio_routes(mcp, desk)
         guarded = ("/mcp", "/data", "/ask", "/reset")
-        apps[system.id] = serve(mcp, own, ClientRegistry(), validator, tracing, guarded)
+        writes = frozenset(t.name for t in system.tools.values() if t.access != "read")
+        apps[system.id] = serve(mcp, own, ClientRegistry(), validator, tracing, purview, guarded, writes)
 
     async def index(_: Request) -> Response:
         return JSONResponse({"version": __version__, "systems": [f"/{name}/mcp" for name in apps]})
