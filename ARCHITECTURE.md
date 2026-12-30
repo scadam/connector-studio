@@ -1,19 +1,22 @@
-# How it works
+# Architecture
 
-What Copilot Connector Studio sets up, what it may do, and where its limits are. As of December 30, 2026. Measurements come from a demo tenant.
+How Copilot Connector Studio works: what runs where, which way a call takes, how a plugin gets into Copilot, and where the limits are. As of December 30, 2026. Measurements come from a demo tenant.
 
-**On this page:** [What runs where](#what-runs-where) · [What it costs](#what-it-costs) · [Permissions](#permissions) · [Who a system sees](#who-a-system-sees) · [Network](#network) · [How your network reaches into Cowork](#how-your-network-reaches-into-cowork) · [Four ways to Microsoft](#four-ways-to-microsoft) · [People connect once for every plugin](#people-connect-once-for-every-plugin) · [What reaches the gateway](#what-reaches-the-gateway) · [What stops a call](#what-stops-a-call) · [When a supplier changes a tool](#when-a-supplier-changes-a-tool) · [Following a call](#following-a-call) · [Records of a call](#records-of-a-call) · [Workspaces](#workspaces) · [Demo systems](#demo-systems) · [How a plugin is made](#how-a-plugin-is-made) · [Known limits](#known-limits) · [What isn't proven](#what-isnt-proven)
+What the Studio may do, which secrets it has and where data goes is on a page of its own: [Security and privacy](SECURITY.md).
 
-## What runs where
+**On this page:** [The parts](#the-parts) · [The way of a call](#the-way-of-a-call) · [How a plugin gets into Copilot](#how-a-plugin-gets-into-copilot) · [Network](#network) · [How your network reaches into Cowork](#how-your-network-reaches-into-cowork) · [Four ways to Microsoft](#four-ways-to-microsoft) · [What reaches the gateway](#what-reaches-the-gateway) · [What stops a call](#what-stops-a-call) · [When a supplier changes a tool](#when-a-supplier-changes-a-tool) · [How the Studio follows a question](#how-the-studio-follows-a-question) · [Who records what](#who-records-what) · [Demos](#demos) · [Known limits](#known-limits) · [What isn't proven](#what-isnt-proven)
+
+## The parts
 
 ```mermaid
 flowchart TB
     COPILOT["Copilot<br/>Chat, Cowork, Autopilot, Code"]
     subgraph azure["One resource group in your Azure"]
-        PRIV["Private systems<br/>without a public address"]
         GW["Azure AI Gateway<br/>registered in Agent 365"]
         APIM["API Management and Kong<br/>Agent 365 doesn't know them"]
         LITE["LiteLLM<br/>until you add it to Agent 365"]
+        PRIV["Private systems<br/>without a public address"]
+        STUDIO["The Studio"]
     end
     ATG["Microsoft<br/>Agent 365, and Cowork's environment"]
     CHECK["Purview and Defender"]
@@ -34,64 +37,26 @@ flowchart TB
     ATG -. "each call in Agent 365" .-> CHECK
 ```
 
-The Studio itself is on none of these ways. It publishes approved tools to both of the Azure gateways, and the Start-Studio window on your PC deploys the plugins.
+**The Studio itself is on none of these ways.** You could switch it off, and every plugin would still work. It publishes approved tools to the gateways, has plugins deployed, and shows what happens.
 
-| Part | Runs as | Holds |
+| Part | What it is | Runs as |
 | --- | --- | --- |
-| **The Studio**, a web app and its API on Azure Container Apps | A managed identity for its own data. For everything else, the person who is signed in | Connections, approvals, plugins and history. No secrets |
-| **Start-Studio window**, with a page that only your PC can open | You | A sign-in for the Azure CLI of its own, apart from the one you normally use |
-| **Azure AI Gateway** | Managed identities | A supplier's key, if a connection needs one |
-| **API Management**, in the Consumption tier | The same managed identity | Nothing. It takes only systems with a work account or without a sign-in |
-| **Kong and LiteLLM**, two gateways of other vendors, both open source | Two small apps. They hand on the person's own sign-in | Only the key with which LiteLLM lists its systems |
-| **Demo systems**, and **Contoso HR and CRM** | A managed identity that may use one database | Made-up records |
+| **The Studio** | A web app and its API in one container on Azure Container Apps. It also does all the longer work, such as deploying a plugin | A managed identity for its own data. For everything else, the person who is signed in |
+| **Database** | Azure Cosmos DB, serverless: connections, approvals, plugins and history | |
+| **Key vault** | One secret: the sign-in with which WIQD deploys | |
+| **Azure AI Gateway** | One tool server for each connection on path 3 | Managed identities |
+| **API Management**, in the Consumption tier | A gateway that Agent 365 doesn't know, for path 2 | A managed identity |
+| **Kong and LiteLLM** | Two gateways of other vendors, both open source, as containers | They pass on the person's own sign-in |
+| **Demo systems** | 17 systems and Contoso HR and CRM, in Python. Once on the internet, and once without a public address | A managed identity that may use one database, and may report to Purview |
+| **Setup** | A page on your PC that creates all of this. Nothing of it runs afterwards | You |
 
-The Studio's address is on the internet. Every request that returns data needs a signed-in person with one of its four roles: Viewer, Builder, Approver or Administrator. To let a colleague in, open **Enterprise applications** in the Microsoft Entra admin center, choose **Copilot Connector Studio**, and give them a role.
+The code is in TypeScript and Python. The infrastructure is in Bicep. [Work on the code](docs/development.md) says what is in which folder.
 
 **An open page notices an update.** When setup has brought a newer version, each open page of the Studio reloads by itself, as soon as nothing in it is unsaved.
 
-## What it costs
+## The way of a call
 
-| What | A month |
-| --- | --- |
-| The Studio, the demo systems, database, network and call log | $60 |
-| Azure AI Gateway | Free up to 10,000 requests, then $500 for each gateway |
-| Option: Microsoft's gateway | Free |
-| Option: API Management, for path 2 | Free up to 1 million calls |
-| Option: Kong and LiteLLM | $25 |
-| Option: Private system | $30 |
-| Option: Microsoft's gateway, private | Free, apart from the data that moves between the networks |
-
-These are list prices for East US 2 in December 2026. All gateways in a subscription share the free requests, and Azure starts to bill for more on January 1, 2027.
-
-## Permissions
-
-**Setup creates four sign-in apps** in Microsoft Entra:
-
-| App | What it is for |
-| --- | --- |
-| Copilot Connector Studio | Signs people in to the Studio |
-| Copilot Connector Studio gateway | Stands for both gateways, so that they can pass on who asked |
-| Copilot Connector Studio connections | Signs people in when Copilot first uses a connection. It gets a client secret when a plugin is first deployed, and only Microsoft 365 keeps that |
-| Contoso HR and CRM (demo system) | Stands for all demo systems |
-
-**It agrees these permissions for everyone in the tenant.** All of them are delegated, so the Studio can never do more than the person who uses it.
-
-| Service | Permissions |
-| --- | --- |
-| Azure Resource Manager | `user_impersonation` |
-| Microsoft Graph | `User.Read`, `User.ReadBasic.All`, `GroupMember.Read.All`, `AuditLogsQuery.Read.All`, `ThreatHunting.Read.All`, `InformationProtectionPolicy.Read`, `CopilotPackages.Read.All` |
-| Azure AI Gateway | `Data.All` |
-| API Management | `Tools.Call` |
-| The demo systems | `Tools.Access` |
-| Agent 365, so that the Studio can build servers there | `McpServers.Management.All` |
-| Work IQ, so that the Studio can ask Copilot | `WorkIQAgent.Ask` |
-| Agent 365, for WIQD, with an option for Microsoft's gateway | `AgentTools.PublishMCPServer.All` |
-
-**Each system in Agent 365 brings apps of its own.** A server that the Studio builds gets one, and may use exactly what its tools need, such as `Calendars.Read`. A system that the Studio registers gets four, two of them with a client secret for Agent 365.
-
-## Who a system sees
-
-If a system accepts Microsoft Entra sign-in, it sees the person who asked, on every path. So its own permissions apply. On your gateway, that works like this:
+This is path 3, where most happens. The other paths leave out some of it.
 
 ```mermaid
 sequenceDiagram
@@ -103,6 +68,7 @@ sequenceDiagram
     participant S as System
 
     P->>C: Asks a question
+    C->>C: A rule in Purview, and checks of its own
     C->>G: Calls a tool, as the person
     G->>G: Approved? Allowed? Within the limit?
     G->>E: Exchanges the sign-in
@@ -112,13 +78,44 @@ sequenceDiagram
     S-->>G: Answers
     G->>D: Checks what came back
     G-->>C: Passes the answer on
+    C-->>P: Answers
 ```
 
-API Management does the same, without the checks of Purview and Defender. It has no exchange of its own, so its policy asks Microsoft Entra for the second sign-in. A managed identity vouches for it, so there is no secret to keep.
+| Path | What is different |
+| --- | --- |
+| **1. Direct** | Copilot calls the system. Nothing of yours is in between |
+| **2. Your API gateway** | Your gateway checks and limits. Purview and Defender don't read the call |
+| **3. Your API gateway, registered** | As in the picture |
+| **4. Microsoft's gateway** | Microsoft calls the system. Registered in Agent 365, each call is checked and recorded. Connected with WIQD, it isn't |
+| **5. Microsoft's gateway, private** | The same, but the call starts inside your network |
 
-For a system with an API key or an app of your own, a gateway uses one shared account. The Studio says so before anyone approves the connection.
+API Management has no exchange of its own, so its policy asks Microsoft Entra for the second sign-in. A managed identity vouches for it, so there is no secret to keep.
 
-**If each person signs in at the supplier,** as for most MCP servers, an Azure gateway can't pass that on yet. The Studio then advises the direct path or Microsoft's gateway. To show what such a system can do, it asks you to sign in once on the supplier's page, reads the list of tools, and forgets the sign-in.
+Copilot reaches each system with the person's own account. So everybody connects theirs once, for every plugin and every system in it. Two plugins with the same system need it twice.
+
+- **Copilot doesn't always say that this is missing.** On December 30, 2026, we asked about 16 plugins that weren't connected. For nine of them, Copilot asked for the sign-in. It left the others out, took another plugin, or gave up without an answer.
+- **The Studio leads there first.** It opens Microsoft's own page for each connection, and remembers in your browser which ones you made.
+- **Each question names the plugin and its skill:** "Use the count-working-days skill of the Working days (demo) plugin." Of eight wordings, this one worked best.
+
+## How a plugin gets into Copilot
+
+The Studio writes the project of the plugin: its manifest, its skills, its connections and its icons. Then it has [WIQD](https://microsoft.github.io/wiqd/), Microsoft's tool for plugins, do the rest. All of that runs in the Studio's own container.
+
+```mermaid
+flowchart LR
+    A["Plugin in the Studio<br/>skills and approved connections"] --> B["Project for WIQD"]
+    B --> C["WIQD checks it"]
+    C --> D["WIQD registers<br/>the sign-ins"]
+    D --> E["WIQD deploys it"]
+    E --> F["WIQD shares it"]
+    F --> G["People switch it on<br/>in Copilot"]
+```
+
+- **WIQD has a sign-in of its own.** Microsoft offers no way to deploy a plugin in the name of whoever uses the Studio. So an administrator gives the Studio a sign-in for WIQD, about every three months.
+- **Everything else happens in the name of the person:** apps in Entra, servers in Agent 365, connectors in Power Platform. The Studio exchanges the person's own sign-in for that.
+- **Work waits in line.** One plugin at a time gets deployed, and next to it one system registered. It goes on when somebody closes the browser. If the container restarts in the middle, the job ends after three minutes, and somebody can start it again.
+- **A new plugin is shared with you alone,** until you choose people, groups or everybody. WIQD shares with people, not groups. So the Studio shares with everyone who is in the group at that moment, up to 200 people. Deploy again when the group changes.
+- **Copilot finds the tools by itself.** The plugin names the address of each connection, and Copilot asks there what it offers.
 
 ## Network
 
@@ -127,9 +124,11 @@ For a system with an API key or an app of your own, a gateway uses one shared ac
 | `snet-apps` | 10.50.0.0/26 | The Studio and the public demo systems |
 | `snet-private` | 10.50.1.0/26 | The private copies, which have no public address |
 | `snet-gateway` | 10.50.2.0/24 | Everything that the Azure AI Gateway calls |
-| `snet-endpoints` | 10.50.3.0/27 | The private connection to the database |
+| `snet-endpoints` | 10.50.3.0/27 | The private connections to the database and the key vault |
 
-The database has no public address, and signing in to it with a key is switched off. Every call of the Azure AI Gateway leaves through `snet-gateway`, so that is the place for a firewall or a fixed outbound address. Setup adds neither, to keep a demo cheap. The gateway's link to a virtual network is still a preview. The free tier of API Management can't join a network at all, so it reaches only systems on the internet.
+Neither the database nor the key vault has a public address. Every call of the Azure AI Gateway leaves through `snet-gateway`, so that is the place for a firewall or a fixed outbound address. Setup adds neither, to keep a demo cheap. The gateway's link to a virtual network is still a preview. The free tier of API Management can't join a network at all, so it reaches only systems on the internet.
+
+[Which addresses Copilot's calls come from](SECURITY.md#let-in-only-copilot) is on the page about security.
 
 ## How your network reaches into Cowork
 
@@ -145,6 +144,8 @@ This is path 5, **Microsoft's gateway, private**. The system has no public addre
 | **Status** | Preview | Preview |
 
 Use your own gateway, unless not even that may face the internet.
+
+![Path 5 in the Studio: the fence of your network reaches up into Microsoft 365, around Cowork's environment](docs/images/route-private.png)
 
 **The subnet makes the difference.** Power Platform runs Cowork's connections in an environment that Microsoft manages. [Subnet delegation](https://learn.microsoft.com/en-us/azure/virtual-network/subnet-delegation-overview) gives Microsoft one subnet of your network, and a policy joins the environment to it. From then on, Microsoft's containers get an address there, and calls start inside your network.
 
@@ -171,7 +172,7 @@ flowchart TB
     NET -. "doesn't know the name" .-x SYS
 ```
 
-A private connection from Copilot to a system on Azure is in preview. **It takes a module from Microsoft** that joins Cowork's environment, and that isn't published yet. [The `vendor` folder](../vendor/README.md) says how to get it and where to put it. Without it, setup leaves this option out, and everything else works.
+A private connection from Copilot to a system on Azure is in preview. **It takes a module from Microsoft** that joins Cowork's environment, and that isn't published yet. [The `vendor` folder](vendor/README.md) says how to get it and where to put it. Without it, setup leaves this option out, and everything else works.
 
 **With the option switched on,** setup does this, in this order:
 
@@ -190,7 +191,7 @@ The standard demo also registers a private system in Agent 365. For that, setup 
 - **An environment can be joined to one policy only.** If yours is joined already, setup uses that network. It adds connections to it and changes nothing else.
 - **Every connection in that environment leaves through the subnet,** also those to public systems. Give the subnet a way out to the internet. The networks that setup makes have one.
 - **Remove everything** disconnects the networks. It takes the environment out only if setup had joined it.
-- **To see it work,** open **Contoso HR and CRM (private, via Microsoft)**, **Route**, and press **Test the way in**. Microsoft's network test then runs from your subnet, and the map shows its address there.
+- **To see it work,** open the connection **Contoso HR and CRM (private, via Microsoft)**, and press **Test the way in**. Microsoft's network test then runs from your subnet. Or ask Copilot something under **Show**: the map has the address in your subnet that the call came from.
 
 ## Four ways to Microsoft
 
@@ -208,14 +209,6 @@ On paths 4 and 5, Microsoft calls the system. There are four ways to get a syste
 **Registering a system** is what Microsoft's own command does, `a365 develop-mcp register-external-mcp-server`. Most attempts fail, because one part of Agent 365 can't find yet what another part has just created. [It's a known problem](https://github.com/microsoft/Agent365-devTools/issues/544). So the Studio tries again every few seconds, each time with a new name, and clears away what the failed attempts left behind. In our tenant that took about two minutes. Then an administrator approves the system in the Microsoft 365 admin center, under **Agents**, **Tools**, **Requests**. Before that, nobody can use it.
 
 **Building a server** goes through [Microsoft's own server for that](https://learn.microsoft.com/en-us/microsoft-copilot-studio/mcp-management), in the default environment of Power Platform, in your name. The Studio agrees to what the new server needs, puts it on the allow list for connectors, and connects you to everything that wants no sign-in. The example in the standard demo looks up customers in Dataverse. If you have none, the Studio puts three made-up ones there.
-
-## People connect once for every plugin
-
-Copilot reaches each system with the person's own account. So everybody connects theirs once, for every plugin and every system in it. Two plugins with the same system need it twice.
-
-- **Copilot rarely says that this is missing.** It leaves the plugin out, takes another one, or gives up without an answer. We asked 144 questions about eight plugins. The one that was connected was used in 17 of 18 tries, and the others never.
-- **The Studio leads there first.** It opens Microsoft's own page for each connection, and remembers in your browser which ones you made.
-- **Each question names the plugin and its skill:** "Use the count-working-days skill of the Working days (demo) plugin." Of eight wordings, this one worked best.
 
 ## What reaches the gateway
 
@@ -253,7 +246,7 @@ On an Azure AI Gateway, each connection becomes one tool server. This is an exam
 2. It refuses a tool that nobody approved, and takes it off the list that Copilot gets.
 3. It swaps the sign-in for one that the system accepts, still in the person's name.
 
-**To register the gateway in Agent 365,** a Global Administrator agrees once, on the **Tools Gateway** page of the Microsoft 365 admin center. That covers every Azure AI Gateway in the tenant, and API Management in a v2 tier. The Studio's page **Choose**, **Your gateways** shows how. The route of a call stays the same.
+**To register the gateway in Agent 365,** a Global Administrator agrees once, on the **Tools Gateway** page of the Microsoft 365 admin center. That covers every Azure AI Gateway in the tenant, and API Management in a v2 tier. The page **Systems**, **Gateways** shows how. The route of a call stays the same.
 
 **Why path 2 has a gateway of its own:** once somebody gave that consent, an Azure AI Gateway is always on path 3. The Consumption tier of API Management can't be registered. So it shows what you have, and what you miss, with a gateway that Agent 365 doesn't know.
 
@@ -277,11 +270,11 @@ With an Azure AI Gateway, on path 2 or 3:
 
 **Only an Azure gateway keeps to the Studio's list.** On the other paths, Copilot can reach every tool that the system offers, whatever was approved here. The Studio marks the others as **Still reachable**. If the system is registered in Agent 365, an administrator can block single tools in the admin center. Otherwise only the system itself stops a call.
 
-So by default, nobody can approve a tool that changes data where it can't be blocked. Demo systems are exempt, because nothing real can change. You decide about such rules on the page **Govern**, **Rules**.
+So by default, nobody can approve a tool that changes data where it can't be blocked. Demo systems are exempt, because nothing real can change. You decide about such rules under **Settings**, **Rules**.
 
 ## When a supplier changes a tool
 
-The Studio reads a system's tools again when somebody presses **Check now** or **Check all now**, and compares every name, description and input with what was approved.
+The Studio reads a system's tools again when somebody presses **Check now** or **Look for changes now**, and compares every name, description and input with what was approved.
 
 | What it finds | On your Azure gateway | Everywhere else |
 | --- | --- | --- |
@@ -293,35 +286,38 @@ If somebody refuses a tool that other connections have too, the same press can r
 
 **Whether a tool changes data** is up to the system: what it says about a tool is the minimum, and people can only be stricter. If it says nothing, the Studio judges by the tool's name, and shows the approver when somebody disagreed.
 
-## Following a call
+## How the Studio follows a question
 
-Each connection has a **Route** view: a map of who owns which part, and what happens in plain words.
+The page **Show** puts together what six sources say about the same question:
 
-![The route to a private system: only the gateway gets in, and everybody else can't even find it](images/route.png)
+| What you see | Where it comes from | After |
+| --- | --- | --- |
+| **The question, the tools that Copilot looked at, what it sent, what came back, the answer** | Copilot itself. The Studio asks it through [Work IQ](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/a2a/overview), in your name | Right away |
+| **What your gateway did with the call** | The log of the Azure AI Gateway, `OTelSpans` in Log Analytics | About 10 seconds |
+| **What arrived at the system, and from which address** | The system's own traces in the same workspace. The demo systems send them, and yours can too | About 5 seconds |
+| **Whose address that is** | The lists that Microsoft publishes, read once a day | Right away |
+| **What Microsoft Entra signed in** | Advanced hunting in Defender | About 2 minutes |
+| **What Purview recorded** | The audit log, through Microsoft Graph | 10 to 90 minutes |
 
-There is a numbered stop wherever a call can be seen. Choose one to see the request itself, with its addresses, every header, the certificate and the rules that were applied. Each stop says who recorded that, or why nobody can see it.
+**Compare** adds two more: the list of plugins in the admin center, and Defender's inventory.
 
-![Stop 3 on the same route: the request as the system received it, with every header](images/route-headers.png)
-
-- **Azure AI Gateway doesn't log headers.** So for Copilot's own calls, they are visible one stop later, where the system receives the gateway's request.
+- **The Studio finds the call in the logs** by the connection, the tool and the time. No log knows the question.
+- **Azure AI Gateway doesn't log headers.** They are visible one stop later, where the system receives the gateway's request.
 - **API Management can record a single call at both ends.** The Studio asks for that when it sends a call itself.
-- **On path 5, there is a stop where the call enters your network.** It shows the address in the delegated subnet, the certificate, the policy and both subnets.
 - **Your own system can take part** by sending OpenTelemetry traces to the same Log Analytics workspace, with `server.address`, `http.request.header.*` and `mcp.method.name`.
 - **Tokens, keys and cookies are never shown or stored,** only their kind and length.
 
-## Records of a call
+## Who records what
 
-| | The gateway's log | The system's own record | Purview's audit log |
+| | Purview: the question | Purview: a call at a gateway | Purview: a call, reported by the system |
 | --- | --- | --- | --- |
-| **Where** | `OTelSpans` in Log Analytics | The same table | Event `ExecuteToolByGateway` |
-| **Appears after** | About 10 seconds | About 5 seconds | 10 to 50 minutes |
-| **Records** | Every request, refused ones too | Every request that arrives | Every call to a system in Agent 365, and every checked call at an Azure AI Gateway. None for a connection that WIQD made |
-| **Who** | Person and program | Person and program | Person and program |
-| **What was sent and came back** | Never | Never | Never |
+| **Activity in the audit log** | `CopilotInteraction` | `ExecuteToolByGateway` | `ConnectedAIAppInteraction` |
+| **Who writes it** | Copilot | Microsoft's gateway, or an Azure AI Gateway for each check | The system itself |
+| **On which path** | Every one | 3 with an Azure AI Gateway. 4 and 5, if the system is in Agent 365 | Every one, if the system does it. All demo systems do |
+| **What is in it** | Who, when, which tools, which files, labels, whether there was a trick in it | Who, when, which tool of which server, and the error if there was one | Who, when, which tool, the address of the system, the address that the call came from, and the number of the trace |
+| **What isn't** | The words. Those are in Purview's DSPM for AI, for people who may read them | What was sent and answered | What was sent and answered |
 
-Purview also has a record of each answer that Copilot gives, on every path, with the names of the tools that it used.
-
-**What was sent and what came back** is on the page **Show**, for the questions that you ask there. The Studio asks Copilot through [Work IQ](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/a2a/overview), in your name, and Copilot says which plugins it looked at, what it sent to a tool, and what the tool answered. The Studio keeps none of that.
+**Why the demo systems report by themselves:** on some routes, nobody in between leaves a record of the single call. A system knows best who asked for what. So the demo systems tell Purview about each call, with [Microsoft's own API for that](https://learn.microsoft.com/en-us/graph/api/activitiescontainer-post-contentactivities). It takes one permission, `ContentActivity.Write`, and costs nothing. In our tenant such a record arrived after 7 to 40 minutes. Your own system can do the same: [`purview.py`](demo-systems/src/contoso/purview.py) has all it takes.
 
 To count calls in `OTelSpans`, count request spans, not traces: a program can put many calls into one trace.
 
@@ -335,7 +331,7 @@ POST /default/toolservers/contoso-hr-and-crm/mcp   the request: who, which progr
       └─ tool threat protection post               the check after, with its verdict
 ```
 
-## Workspaces
+## Demos
 
 A workspace is one demo: a name, a story, things to ask, and the connections and plugins that it needs. It's a selection, not a copy. Gateways, networks and demo systems exist once, for all workspaces.
 
@@ -344,7 +340,7 @@ A workspace is one demo: a name, a story, things to ask, and the connections and
 - **Removing one** can also remove what was made for it. Whatever another workspace or plugin still uses stays.
 - **A workspace never decides who may do what.** It only changes what you see.
 
-## Demo systems
+### Demo systems
 
 17 well-known business systems, each with its own tools, rules and made-up records: 281 tools, of which 110 change data.
 
@@ -365,14 +361,6 @@ A workspace is one demo: a name, a story, things to ask, and the connections and
 - **Tool names follow the supplier's own MCP server or API,** where that is public. Limits, some statuses and all records are invented. Nobody's logo or artwork is used.
 - **They run in two small apps,** one public and one private. So one more demo takes seconds and costs nothing.
 
-## How a plugin is made
-
-The Studio describes the plugin and puts a job in line. The Start-Studio window on your PC picks it up and has [WIQD](https://microsoft.github.io/wiqd/) create the project, add skills and connections, check it, set up sign-in, deploy it and share it. The Studio shows each step.
-
-- **A new plugin is shared with you alone,** until you choose people, groups or everybody.
-- **The client secret for Copilot** is made on your PC and handed to Microsoft 365. It lasts 180 days, and is renewed when a plugin is deployed within 30 days of the end.
-- **WIQD shares with people, not groups.** The Studio shares with everyone who is in the group at that moment, up to 200 people. Deploy again when the group changes.
-
 ## Known limits
 
 | Limit | What it means for you |
@@ -387,20 +375,21 @@ The Studio describes the plugin and puts a job in line. The Start-Studio window 
 | After three failed calls in about a minute, the gateway refuses a connection for a minute | Let your MCP server answer "nothing found" as a normal result, and keep errors for real failures |
 | In our test, blocking a whole system at Microsoft's gateway had no effect within 20 minutes | Block its tools one by one. That took about eight minutes |
 | An Azure AI Gateway can't sign in to every supplier. That is true of 17 of the 74 REST APIs in the list | The list says why, and leads to the supplier's MCP server if there is one |
+| Copilot can register itself at a supplier only if it gets a client secret there. 14 of the 118 MCP servers in the list that sign people in give none | Four of them take a key instead, and two an app that an administrator creates. The other eight can't be connected yet, and the list says so |
 | WIQD can't delete a connection that it made | If path 5 is set up, the Studio deletes it through Power Platform. Otherwise it stays at Microsoft, unused. Either way, Microsoft keeps its name, so the next one gets a number behind it |
 | A data policy of Power Platform can block a connector in a server that you build | The Studio says so. Whoever looks after Power Platform can allow it. Microsoft needs up to a day for such a change, mostly less than an hour |
 | Agent 365 remembers a built server and its tools by their names, also after they were deleted | The Studio never uses the name of a server twice. A tool's name has to be unique in the environment, and the Studio says so when it isn't |
 | Copilot often keeps an answer from Microsoft Learn to itself, although the call worked | No demo begins with such a question. Other systems weren't affected |
 | When several systems of a plugin still wait for the person's account, Copilot mostly gives up without a word | The Studio says what is missing. Connect all of them first |
 | LiteLLM opens a new session with the system for every call | An answer takes about a second longer |
-| On path 5, calls fail with HTTP 503 after a quiet time, until Microsoft has started its containers. That took up to two minutes | Try again. The example skill says so to Copilot too |
+| On path 5, calls can fail with HTTP 503 after a quiet time, until Microsoft has started its containers. That took up to two minutes | Try again. The example skill says so to Copilot too |
 | Microsoft's network test for path 5 says "Subnet information not found" about one time in four, although the subnet is there | The Studio asks again, and believes it only after six in a row |
 | Purview returns an audit search in no particular order | The Studio reads up to 5,000 records before it shows the list |
 
 ## What isn't proven
 
+- **Deploying a plugin from the cloud.** In the same container as the Studio's, but on a PC, WIQD put together and checked four real plugins, in 25 to 42 seconds each. The upload comes after that. It needs WIQD's own sign-in, which only a person can make, and our Studio has none yet. The plugins in our tenant were uploaded with the same WIQD from a PC. The same is true of new connections that WIQD makes.
 - **The same answers everywhere.** The Studio asks Copilot through Work IQ, and plugins of this Studio answered there. We haven't compared that with Chat, Cowork, Autopilot and Code.
-- **Connections that WIQD makes, in use by Copilot.** Everything else answered at least one question when the Studio asked. Nobody but Copilot can call a connection that WIQD made, and we haven't seen it do that yet. On path 5, a script called a system from inside Cowork's environment, and it answered.
 - **The two demo systems that get registered in Agent 365,** because that takes an administrator's approval. Systems that we registered by hand in October work, in Cowork too.
 - **Joining an environment to a new network with this setup.** Ours was joined in October, with the same module. We tested on its own that setup creates the networks and the policy.
 - **A Defender rule that stops a call.**

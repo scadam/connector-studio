@@ -6,13 +6,15 @@ You need [Node.js](https://nodejs.org) 24.15 or later. For the demo systems, als
 
 | Folder | What is in it |
 | --- | --- |
-| `Start-Studio.cmd`, `start-studio.sh` | Open the setup page |
-| `studio/packages/core` | The model, the checks, the recommendations, and the builders for gateway settings, plugins and workspaces |
+| `Start-Studio.cmd`, `start-studio.sh` | Open the page of setup |
+| `studio/packages/core` | The model, the checks, the recommendations, what each portal has about a connection, and the builders for gateway settings, plugins and workspaces |
+| `studio/packages/microsoft` | How to talk to Microsoft Entra: apps, consents, and patience until they exist everywhere |
 | `studio/packages/core/data` | The lists of systems, and what the demo systems offer |
 | `studio/apps/web` | The web app |
 | `studio/apps/web/public/apis` | A short description of each REST API in the list |
-| `studio/apps/api` | Its API: sign-in, storage, Azure, Microsoft Graph and the gateway |
-| `studio/apps/local` | The setup page. It needs nothing but Node.js, so it opens right after somebody got the code |
+| `studio/apps/api` | Its API: sign-in, storage, Azure, Microsoft Graph and the gateways |
+| `studio/apps/api/src/work` | The longer work, one job after the other: WIQD, Agent 365 and Power Platform |
+| `studio/apps/setup` | Setup. It needs nothing but Node.js, so it opens right after somebody got the code |
 | `studio/infra` | Bicep for everything in Azure |
 | `studio/e2e` | The screen test |
 | `vendor` | Empty. [Microsoft's module for path 5](../vendor/README.md) goes here |
@@ -28,7 +30,7 @@ npm run build
 npm run test:ui    # opens every screen in six sizes. Fails on scrolling, overlap or an accessibility problem
 ```
 
-To run it with made-up data, build it, then set `STUDIO_MODE=sample`, `WEB_ROOT=apps/web/dist` and `PORT=8080`, and run `node apps/api/dist/server.mjs`.
+**To run it without a tenant,** for work on the pages, build it, then set `STUDIO_MODE=sample`, `WEB_ROOT=apps/web/dist` and `PORT=8080`, and run `node apps/api/dist/server.mjs`. Everything is made up then, and nothing leaves your PC.
 
 The screen test uses Microsoft Edge. Set `BROWSER_CHANNEL` to `chrome` for Chrome.
 
