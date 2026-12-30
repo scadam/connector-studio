@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AzureError, explain } from '../../../packages/microsoft/src/index.ts';
 import type { Azure } from '../src/azure.ts';
 import {
+  choicesOf,
   ensureGroup,
   findStudios,
   formerId,
@@ -139,6 +140,17 @@ describe('the resource group', () => {
 
     const ours = { app: TAG, options: 'private managed studio' };
     expect(await holdsForeignStudio(azure({ tags: ours }), choice)).toBe(false);
+  });
+
+  it('keeps what somebody wanted when it opens again, although WIQD had no sign-in for it at first', () => {
+    const there = { subscriptionId: 's1', resourceGroup: 'rg', region: 'eastus2' };
+    const open = (options: string, last = choice) => choicesOf({ ...there, options: options.split(' ') }, last);
+    expect(open('private apim studio')).toMatchObject({ privateSystem: true, extended: false, managed: true });
+    expect(open('private studio', { ...choice, managed: false })).toMatchObject({
+      apiManagement: false,
+      managed: false,
+    });
+    expect(open('managed studio', { ...choice, managed: false })).toMatchObject({ managed: true });
   });
 
   it("isn't one that Azure manages itself, although Azure copies the Studio's tag to it", async () => {

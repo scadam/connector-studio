@@ -63,6 +63,37 @@ export async function holdsForeignStudio(azure: Azure, choice: Choice): Promise<
   return found !== null && isForeign(found);
 }
 
+/**
+ * What is chosen when setup opens for a Studio that exists. Two options can be wanted without being there: the gateways
+ * of other vendors are newer than some Studios, and WIQD may have got its sign-in only afterwards. Both then come with
+ * the next update, unless somebody doesn't want them.
+ */
+export function choicesOf(
+  {
+    subscriptionId,
+    resourceGroup,
+    region,
+    options,
+  }: Pick<Existing, 'subscriptionId' | 'resourceGroup' | 'region' | 'options'>,
+  last: Pick<Choice, 'vendors' | 'managed'>,
+): Partial<Choice> {
+  const has = (option: string) => options.includes(option);
+  return {
+    subscriptionId,
+    resourceGroup,
+    region,
+    ...(options.length
+      ? {
+          privateSystem: has('private'),
+          extended: has('extended'),
+          apiManagement: has('apim'),
+          vendors: has('vendors') || last.vendors,
+          managed: has('managed') || last.managed,
+        }
+      : {}),
+  };
+}
+
 /** Creates the resource group, or checks that an existing one belongs to the Studio. */
 export async function ensureGroup(
   azure: Azure,

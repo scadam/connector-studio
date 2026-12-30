@@ -7,6 +7,7 @@ import { extend, retract, missingForExtended } from './cowork.ts';
 import {
   build,
   callLog,
+  choicesOf,
   connectTelemetry,
   deploy,
   ensureGroup,
@@ -339,21 +340,7 @@ export class Setup {
     view.unfinished = Boolean(known && !known.url);
     view.added = known?.options ?? [];
     if (known) {
-      this.choose({
-        subscriptionId: known.subscriptionId,
-        resourceGroup: known.resourceGroup,
-        region: known.region,
-        ...(known.options.length
-          ? {
-              privateSystem: known.options.includes('private'),
-              extended: known.options.includes('extended'),
-              apiManagement: known.options.includes('apim'),
-              // It is newer than some Studios. Whoever wants the whole standard demo gets it with the next update.
-              vendors: known.options.includes('vendors') || choice.vendors,
-              managed: known.options.includes('managed'),
-            }
-          : {}),
-      });
+      this.choose(choicesOf(known, choice));
       if (known.url) {
         const api = await this.open(known.url);
         // Whoever took the standard demo away doesn't get it back with the next update.
