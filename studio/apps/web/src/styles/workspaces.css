@@ -1,31 +1,36 @@
-/* Which demo somebody looks at, below the name of the app */
+/* Which workspace somebody looks at, next to the name of the app */
 .switcher {
   position: relative;
   min-width: 0;
 }
 
 .brand > a {
-  display: block;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
   border-radius: 4px;
+  color: var(--ink);
+  font: 600 13px/16px var(--display);
+  text-decoration: none;
 }
 
 .switcher-button {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 1px;
   max-width: 236px;
-  margin-left: -8px;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: 10px;
-  background: none;
+  margin-left: 6px;
+  padding: 3px 10px 4px 12px;
+  border: 1px solid #c3cfe2;
+  border-radius: 12px;
+  background: #fff;
   color: var(--ink);
   text-align: left;
 }
 
 .switcher-button:hover,
 .switcher-button[aria-expanded='true'] {
-  background: var(--tint);
+  border-color: var(--navy);
 }
 
 .switcher-button small {
@@ -42,9 +47,9 @@
 .switcher-button b {
   display: flex;
   align-items: center;
-  gap: 5px;
-  font: 600 15.5px/20px var(--display);
-  letter-spacing: -0.15px;
+  gap: 6px;
+  font: 600 14.5px/19px var(--display);
+  letter-spacing: -0.1px;
 }
 
 .switcher-button .spin {
@@ -61,8 +66,8 @@
   position: absolute;
   z-index: 30;
   top: calc(100% + 6px);
-  left: -8px;
-  width: 312px;
+  left: 6px;
+  width: 330px;
   padding: 8px;
   border-radius: 16px;
   background: #fff;
@@ -110,9 +115,8 @@
 }
 
 .switcher-more {
-  display: block;
   margin-top: 6px;
-  padding: 9px 8px 5px;
+  padding: 9px 4px 2px 8px;
   border-top: 1px solid var(--line);
   font-size: 13.5px;
 }
@@ -401,6 +405,14 @@
   flex: none;
 }
 
+.first-system {
+  gap: 10px;
+}
+
+.first-system h2 {
+  font-size: 17px;
+}
+
 /* The story of a workspace, on Home */
 .story-copy {
   gap: clamp(10px, 1.9vh, 20px);
@@ -409,6 +421,12 @@
 .home .story-copy h1 {
   font-size: clamp(27px, min(2.7vw, 5.4vh), 42px);
   line-height: 1.12;
+}
+
+.textual.back-to-all {
+  display: flex;
+  gap: 2px;
+  margin-left: -3px;
 }
 
 .story-copy .lead {
@@ -506,10 +524,6 @@
 }
 
 @media (min-width: 560px) and (max-width: 1099px) and (min-height: 860px) {
-  .switcher-button {
-    max-width: 260px;
-  }
-
   .plan.many,
   .tasks,
   .tasks.many {

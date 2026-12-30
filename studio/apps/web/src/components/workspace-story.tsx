@@ -1,23 +1,26 @@
 import {
+  Add20Regular,
   ArrowCounterclockwise20Regular,
   Checkmark16Regular,
+  ChevronLeft16Regular,
   Copy16Regular,
   Edit20Regular,
-  GridDots20Regular,
   Open16Regular,
   PlugConnected20Regular,
   Sparkle16Regular,
 } from '@fluentui/react-icons';
 import { answererOf, type Connection, type Plugin, type Workspace } from '@studio/core';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link } from 'react-router';
 import { api, type Etag } from '../lib/api.ts';
 import { useAsker } from '../lib/asking.ts';
 import { startBuilding } from '../lib/building.ts';
+import { choose } from '../lib/chosen.ts';
 import { useQuery } from '../lib/query.ts';
 import { useStudio } from '../lib/studio.ts';
 import { AreaIcon } from './area.tsx';
 import { gapsOf } from './connect-first.tsx';
+import { AddSystem, FindBox, type Found } from './find-system.tsx';
 import { areaOf } from './switcher.tsx';
 import { Button } from './ui.tsx';
 import { BuildDialog, EditDialog, RestartDialog } from './workspace-dialogs.tsx';
@@ -53,8 +56,9 @@ export function WorkspaceStory({
   plugins: Plugin[];
 }) {
   const { me, config } = useStudio();
-  const navigate = useNavigate();
   const [asking, setAsking] = useState<'restart' | 'edit' | null>(null);
+  /** A system that somebody picked, or "find" while they still look for one. */
+  const [adding, setAdding] = useState<Found | 'find' | null>(null);
   const [order, setOrder] = useState<Parameters<typeof startBuilding>[0] | null>(null);
   const [copied, setCopied] = useState('');
   const copy = (text: string) =>
@@ -78,9 +82,20 @@ export function WorkspaceStory({
     <div className="stack home-copy story-copy" ref={column}>
       <div className="row">
         <AreaIcon area={areaOf(w)} size="big" />
-        <h1>{w.name}</h1>
+        <div>
+          <button type="button" className="textual small back-to-all" onClick={() => choose('')}>
+            <ChevronLeft16Regular /> All workspaces
+          </button>
+          <h1>{w.name}</h1>
+        </div>
       </div>
       {w.about ? <p className="lead">{w.about}</p> : null}
+      {build && !connections.length ? (
+        <section className="stack first-system" aria-label="The first system">
+          <h2>Which systems does it need?</h2>
+          <FindBox onPick={setAdding} />
+        </section>
+      ) : null}
       {w.asks.length ? (
         <section className="script" aria-label="What to ask Copilot">
           <div className="row">
@@ -159,17 +174,18 @@ export function WorkspaceStory({
             <ArrowCounterclockwise20Regular /> Start again
           </button>
         ) : null}
+        {build && connections.length ? (
+          <button type="button" className="chip" onClick={() => setAdding('find')}>
+            <Add20Regular /> Add a system
+          </button>
+        ) : null}
         {build ? (
           <button type="button" className="chip" onClick={() => setAsking('edit')}>
             <Edit20Regular /> {w.asks.length ? 'Change it' : 'Add questions'}
           </button>
         ) : null}
-        {plugin ? null : (
-          <button type="button" className="chip" onClick={() => void navigate('/workspaces')}>
-            <GridDots20Regular /> Other demos
-          </button>
-        )}
       </div>
+      {adding ? <AddSystem found={adding === 'find' ? null : adding} onClose={() => setAdding(null)} /> : null}
       {asking === 'restart' ? (
         <RestartDialog workspace={w} connections={connections} onClose={() => setAsking(null)} />
       ) : null}

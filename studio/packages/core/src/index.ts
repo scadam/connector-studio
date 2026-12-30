@@ -12,6 +12,7 @@ export * from './demos.ts';
 export * from './discovery.ts';
 export * from './examples.ts';
 export * from './facts.ts';
+export * from './find.ts';
 export * from './fingerprint.ts';
 export * from './flow.ts';
 export * from './gateway.ts';

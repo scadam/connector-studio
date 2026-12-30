@@ -500,7 +500,7 @@ function Members({
         minWidth={360}
         maxColumns={3}
         keyOf={(c) => c.id}
-        empty={<Empty title="No connections yet" action={<Link to="/connect">Connect a system</Link>} />}
+        empty={<Empty title="No connections yet" action={<Link to="/connections?connect">Connect a system</Link>} />}
         render={(c) => (
           <button
             type="button"

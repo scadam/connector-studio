@@ -29,7 +29,7 @@ const argument = (name) => {
 };
 const shots = argument('shots');
 const only = argument('only').split(',');
-/** Tests one window size, such as 1280x640. */
+/** Tests one window size, such as 1280x640. It may be one that isn't in the list below. */
 const size = argument('size');
 const MAIN = '40000000-0000-4000-8000-000000000001';
 /** A REST API that needs no sign-in. */
@@ -239,6 +239,31 @@ const withNothing = async (page) => {
     await route.fulfill({ json: { ...overview, connections: [], plugins: [], workspaces: [] } });
   });
 };
+/** A workspace that somebody has just made, without a system in it. */
+const withEmptyWorkspace = async (page) => {
+  await page.route('**/api/overview', async (route) => {
+    const overview = await (await route.fetch()).json();
+    const workspaces = overview.workspaces.map((w) => ({ ...w, connections: [], plugins: [], asks: [] }));
+    await route.fulfill({ json: { ...overview, workspaces } });
+  });
+};
+/** The tile of a workspace on Home, whether it's there already or ready-made. */
+const tile = (page, name) => page.locator('.space', { hasText: name });
+/** Types into the search on Home, and waits for a result, or for what it says. */
+const findSystem = (text, result) => async (page) => {
+  await page.getByLabel('Find a system').fill(text);
+  const list = page.getByRole('list', { name: 'Search results' });
+  await (result instanceof RegExp ? list.getByRole('button', { name: result }) : list.getByText(result))
+    .first()
+    .waitFor();
+  // The public registry answers a little later.
+  await page.locator('.connect-box .spin').waitFor({ state: 'detached' });
+};
+const addSystem = (text, result) => async (page) => {
+  await findSystem(text, result)(page);
+  await page.getByRole('list', { name: 'Search results' }).getByRole('button', { name: result }).first().click();
+  await page.getByRole('dialog').getByText('Goes into').waitFor();
+};
 /** The Studio's API, for what a screen needs beforehand. */
 const clientOf = (page) => ({
   call: async (method, path, data) => {
@@ -427,7 +452,99 @@ const SCREENS = [
   { name: 'home', path: '/' },
   { name: 'about', path: '/', act: click('About this app') },
   { name: 'home-parts', path: '/', act: click('One plugin works in all four') },
-  { name: 'home-empty', path: '/', before: withNothing, act: (p) => p.getByText('Create the standard demo').waitFor() },
+  { name: 'home-empty', path: '/', before: withNothing, act: (p) => tile(p, 'Standard demo').waitFor() },
+  { name: 'home-many', path: '/', before: withStories(9), act: (p) => tile(p, 'Standard demo').waitFor() },
+  // Finding a system: in every list, by a typo, only in the public registry, and an address, which isn't a name.
+  { name: 'home-find', path: '/', act: findSystem('sales', /^Salesforce/) },
+  { name: 'home-find-many', path: '/', act: findSystem('sap', 'See all') },
+  { name: 'home-find-guess', path: '/', act: findSystem('workdya', /^Workday/) },
+  { name: 'home-find-registry', path: '/', act: findSystem('north', /^Northwind Stock/) },
+  { name: 'home-find-none', path: '/', act: findSystem('zzzzzz', "We don't know a system") },
+  { name: 'home-find-address', path: '/', act: findSystem('https://mcp.contoso.com/mcp', 'That is an address') },
+  // Every way to it, and the workspace that it goes into.
+  { name: 'add-ways', path: '/', act: addSystem('servicenow', /^ServiceNow/) },
+  { name: 'add-connected', path: '/', act: addSystem('contoso', /^Contoso HR and CRM/) },
+  { name: 'add-later', path: '/', act: addSystem('bigcommerce', /^BigCommerce/) },
+  {
+    name: 'add-new-workspace',
+    path: '/',
+    act: async (p) => (
+      await addSystem('jira', /^Jira/)(p),
+      await p.getByLabel('Workspace', { exact: true }).selectOption({ label: 'A new workspace' }),
+      await p.getByLabel('Name of the new workspace').waitFor()
+    ),
+  },
+  {
+    name: 'add-asks',
+    path: '/',
+    act: async (p) => (
+      await addSystem('snowflake', /^Snowflake/)(p),
+      await p.locator('.way-to').first().getByRole('button', { name: 'Connect' }).click(),
+      await p.getByText('Your address for Snowflake').waitFor()
+    ),
+  },
+  {
+    name: 'add-done',
+    path: '/',
+    act: async (p) => (
+      await addSystem('contoso', /^Contoso HR and CRM/)(p),
+      await p.getByLabel('Workspace', { exact: true }).selectOption({ label: 'Employee services' }),
+      await p.getByRole('button', { name: 'Add', exact: true }).first().click(),
+      await p.getByRole('button', { name: 'Open “Employee services”' }).waitFor()
+    ),
+  },
+  // "Connect a system" begins with a search on every page. Having an address is the exception.
+  {
+    name: 'connect-find',
+    path: '/connections?connect',
+    act: (p) => p.getByText('Some that many people know').waitFor(),
+  },
+  {
+    name: 'connect-find-picked',
+    path: '/gateways',
+    act: async (p) => (
+      await click('Add a system')(p),
+      await p.getByLabel('Find a system').fill('workday'),
+      await p
+        .getByRole('dialog')
+        .getByRole('button', { name: /^Workday/ })
+        .first()
+        .click(),
+      await p.getByRole('dialog').getByText('Goes into').waitFor()
+    ),
+  },
+  { name: 'story-add', path: `/?workspace=${WORKSPACE}`, act: click('Add a system') },
+  // From a workspace back to all of them, and with the keyboard through what the search found.
+  {
+    name: 'story-back',
+    path: `/?workspace=${WORKSPACE}`,
+    act: async (p) => (
+      await click('All workspaces')(p),
+      await findSystem('sap', 'See all')(p),
+      await p.keyboard.press('ArrowDown'),
+      await p.keyboard.press('ArrowDown'),
+      await p.keyboard.press('Enter'),
+      await p.getByRole('dialog').getByText('Goes into').waitFor()
+    ),
+  },
+  {
+    name: 'story-add-found',
+    path: `/?workspace=${WORKSPACE}`,
+    act: async (p) => (
+      await click('Add a system')(p),
+      await p.getByRole('dialog').getByLabel('Find a system').fill('service'),
+      await p
+        .getByRole('dialog')
+        .getByRole('button', { name: /^ServiceNow/ })
+        .waitFor()
+    ),
+  },
+  {
+    name: 'story-empty',
+    path: `/?workspace=${WORKSPACE}`,
+    before: withEmptyWorkspace,
+    act: findSystem('hubspot', /^HubSpot/),
+  },
   // Workspaces: each story, the list, what a ready-made one needs, and how it comes together.
   ...STORIES.map(({ id, workspace }) => ({
     name: `home-story-${id || 'long'}`,
@@ -439,6 +556,9 @@ const SCREENS = [
   { name: 'switcher', path: '/', act: click('Choose a workspace') },
   { name: 'switcher-many', path: '/workspaces', before: withStories(5), act: click('Choose a workspace') },
   { name: 'workspaces', path: '/workspaces' },
+  { name: 'workspaces-ready', path: '/workspaces', act: (p) => p.getByRole('tab', { name: /^Ready-made/ }).click() },
+  { name: 'workspaces-own', path: '/workspaces', act: (p) => p.getByRole('tab', { name: /^Your own/ }).click() },
+  { name: 'workspaces-own-empty', path: '/workspaces?view=own', before: withNothing },
   { name: 'workspaces-many', path: '/workspaces', before: withStories(9) },
   { name: 'workspaces-empty', path: '/workspaces', before: withNothing },
   { name: 'workspaces-menu', path: '/workspaces', act: onWorkspace('Employee services') },
@@ -459,6 +579,7 @@ const SCREENS = [
     ),
   },
   { name: 'workspace-new', path: '/workspaces', act: ownWorkspace },
+  { name: 'workspace-new-link', path: '/workspaces?create=new', act: (p) => p.getByLabel('What it shows').waitFor() },
   {
     name: 'workspace-new-plan',
     path: '/workspaces',
@@ -584,34 +705,7 @@ const SCREENS = [
   { name: 'settings-missing', path: '/settings', before: withoutWiqd() },
   { name: 'settings-rules', path: '/settings?view=rules' },
   { name: 'settings-history', path: '/settings?view=history' },
-  {
-    name: 'home-guess',
-    path: '/',
-    act: async (p) => (
-      await p.getByLabel('Server address or system name').fill('workdya'),
-      await p
-        .getByRole('button', { name: /^Workday/ })
-        .first()
-        .waitFor()
-    ),
-  },
-  {
-    name: 'home-search',
-    path: '/',
-    act: async (p) => (
-      await p.getByLabel('Server address or system name').fill('north'),
-      await p.getByText('Northwind Stock').waitFor()
-    ),
-  },
-  {
-    name: 'home-known',
-    path: '/',
-    act: async (p) => (
-      await p.getByLabel('Server address or system name').fill('sap'),
-      await p.getByText('SAP Ariba').first().waitFor()
-    ),
-  },
-  { name: 'import', path: '/', act: click('Import a list') },
+  { name: 'import', path: '/connect', act: click('Import a list') },
   { name: 'systems-mcp', path: '/systems' },
   { name: 'systems-mcp-later', path: '/systems?q=bigcommerce' },
   { name: 'systems-api', path: '/systems?view=api' },
@@ -907,6 +1001,20 @@ const SCREENS = [
   { name: 'connect-5-problems', path: '/connect?id=40000000-0000-4000-8000-000000000006&step=review' },
   { name: 'connections', path: '/connections' },
   { name: 'connection-overview', path: `/connections/${MAIN}` },
+  {
+    name: 'connection-menu',
+    path: `/connections/${MAIN}`,
+    act: (p) => p.getByRole('button', { name: 'More actions' }).click(),
+  },
+  {
+    name: 'connection-into-workspace',
+    path: `/connections/${MAIN}`,
+    act: async (p) => (
+      await p.getByRole('button', { name: 'More actions' }).click(),
+      await click('Add to a workspace')(p),
+      await p.getByRole('dialog').getByText('Goes into').waitFor()
+    ),
+  },
   { name: 'connection-private', path: `/connections/${PRIVATE}` },
   { name: 'connection-other', path: `/connections/${OTHER}` },
   { name: 'connection-other-tools', path: `/connections/${OTHER}?view=tools` },
@@ -1217,7 +1325,7 @@ const SCREENS = [
     name: 'waits-litellm',
     path: '/show?tab=ready&of=tenant',
     act: async (p) => (
-      await p.locator('.ready', { hasText: 'LiteLLM' }).getByRole('button', { name: 'Show how' }).click(),
+      await p.locator('.tenant-check', { hasText: 'LiteLLM' }).getByRole('button', { name: 'Show how' }).click(),
       await p.getByText('sk-made').waitFor()
     ),
   },
@@ -1354,7 +1462,9 @@ function inspect() {
     }
   }
   // The map places its parts itself, so they are compared with each other as well.
-  const parts = [...document.querySelectorAll('.map-hub, .map-system, .map-head, .map-empty, .map-copilot')];
+  const parts = [
+    ...document.querySelectorAll('.map-hub, .map-system, .map-head, .map-empty, .map-copilot, .home-map > .fine-print'),
+  ];
   parts.forEach((a, i) => {
     for (const b of parts.slice(i + 1)) {
       const [x, y] = [a.getBoundingClientRect(), b.getBoundingClientRect()];
@@ -1363,6 +1473,10 @@ function inspect() {
       if (down > 1 && across > 1) problems.push(`overlap on the map: ${label(a)} and ${label(b)}`);
     }
   });
+  // What has no room in the header breaks into a further line, and covers the page.
+  const bar = document.querySelector('.bar')?.getBoundingClientRect();
+  for (const el of document.querySelectorAll('.bar > *'))
+    if (el.getBoundingClientRect().bottom > bar.bottom + 1) problems.push(`below the header: ${label(el)}`);
   // Buttons and words side by side that are wider than their column.
   for (const row of document.querySelectorAll('#root .row, #root .uses')) {
     // The number of a path sticks out of its sign on purpose.
@@ -1519,7 +1633,7 @@ async function walkThrough(browser, [width, height], port) {
 try {
   if (shots) mkdirSync(shots, { recursive: true });
   const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'msedge' });
-  const sizes = SIZES.filter(([w, h]) => !size || size === `${w}x${h}`);
+  const sizes = size ? [size.split('x').map(Number)] : SIZES;
   const failed = (await Promise.all(sizes.map((s, i) => walkThrough(browser, s, 8792 + i)))).reduce((a, b) => a + b, 0);
   await browser.close();
   console.log(failed ? `\n${failed} screens have problems.` : '\nAll screens fit at every size.');

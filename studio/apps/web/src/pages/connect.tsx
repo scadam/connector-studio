@@ -51,9 +51,11 @@ import { Flow } from '../components/flow.tsx';
 import { toast } from '../components/toast.tsx';
 import { Button, Dialog, Field, Loading, Name } from '../components/ui.tsx';
 import { api, type Etag, type Gateway } from '../lib/api.ts';
+import { choose } from '../lib/chosen.ts';
 import { newest, onlyLooks } from '../lib/format.ts';
 import { messageOf, setQuery, useAction, useQuery } from '../lib/query.ts';
 import { useStudio } from '../lib/studio.ts';
+import { useWorkspace } from '../lib/workspace.ts';
 import { hold } from '../lib/version.ts';
 import { signInAt } from '../lib/visit.ts';
 import { AccessStep, PathStep, ReviewStep, SystemStep, ToolsStep } from './connect-steps.tsx';
@@ -221,6 +223,7 @@ interface WizardProps {
 
 function Wizard({ start, known, step, onStep }: WizardProps) {
   const { me, config } = useStudio();
+  const { all: workspaces, now } = useWorkspace();
   const navigate = useNavigate();
   const [draft, setDraft] = useState<Draft>(() => (start ? ConnectionInput.parse(start) : blank(known)));
   const [saved, setSaved] = useState(start);
@@ -702,6 +705,21 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
           <Button kind="ghost" icon={<ArrowLeft20Regular />} onClick={() => go(index - 1)}>
             Back
           </Button>
+        ) : null}
+        {saved || !workspaces.length ? null : step === 'system' ? (
+          <label className="row small goes-into">
+            Goes into
+            <select className="input" value={now?.id ?? ''} onChange={(e) => choose(e.target.value)}>
+              {workspaces.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                </option>
+              ))}
+              <option value="">No workspace</option>
+            </select>
+          </label>
+        ) : now ? (
+          <span className="small muted clip">Goes into “{now.name}”</span>
         ) : null}
         <span className="end">
           {step === 'review' ? (

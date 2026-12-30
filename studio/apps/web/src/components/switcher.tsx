@@ -1,4 +1,4 @@
-import { Checkmark16Filled, ChevronDown16Regular, GridDots24Regular } from '@fluentui/react-icons';
+import { Add20Regular, Checkmark16Filled, ChevronDown16Regular, GridDots24Regular } from '@fluentui/react-icons';
 import { recipeOf, type Workspace } from '@studio/core';
 import { type ReactNode, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
@@ -7,6 +7,7 @@ import { useBuilding } from '../lib/building.ts';
 import { choose } from '../lib/chosen.ts';
 import { count } from '../lib/format.ts';
 import { useQuery } from '../lib/query.ts';
+import { useStudio } from '../lib/studio.ts';
 import { useWorkspace } from '../lib/workspace.ts';
 import { AreaIcon } from './area.tsx';
 import { useSheet } from './ui.tsx';
@@ -20,8 +21,9 @@ export const areaOf = ({ recipe }: Pick<Workspace, 'recipe'>): string => recipeO
 /** As many as fit into the list without scrolling. */
 const MOST = 8;
 
-/** Below the name of the app: which demo somebody looks at. Choosing another one changes every page. */
+/** Next to the name of the app: which workspace somebody looks at. Choosing another one changes every page. */
 export function Switcher() {
+  const { me } = useStudio();
   const { all, now } = useWorkspace();
   const overview = useQuery('overview', api.overview).data;
   const building = useBuilding();
@@ -48,7 +50,7 @@ export function Switcher() {
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        <small>Copilot Connector Studio</small>
+        <small>Workspace</small>
         <b>
           <span className="clip">{now?.name ?? EVERYTHING}</span>
           {busy ? <span className="spin" /> : <ChevronDown16Regular />}
@@ -81,9 +83,20 @@ export function Switcher() {
               {count(systems, 'connection')}, {count(overview?.plugins.length ?? 0, 'plugin')}
             </small>
           </Choice>
-          <Link to="/workspaces" className="switcher-more" onClick={() => setOpen(false)}>
-            {all.length > MOST ? `All ${all.length} workspaces, or a new one` : 'Workspaces and ready-made demos'}
-          </Link>
+          <div className="row switcher-more">
+            <Link
+              to={all.length > MOST ? '/workspaces' : '/workspaces?view=ready'}
+              className="grow"
+              onClick={() => setOpen(false)}
+            >
+              {all.length > MOST ? `All ${all.length} workspaces` : 'All ready-made demos'}
+            </Link>
+            {me.rights.includes('build') ? (
+              <Link to="/workspaces?create=new" className="btn ghost compact" onClick={() => setOpen(false)}>
+                <Add20Regular /> New workspace
+              </Link>
+            ) : null}
+          </div>
         </div>
       ) : null}
     </div>

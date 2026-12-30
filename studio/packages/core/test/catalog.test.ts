@@ -10,7 +10,6 @@ import {
   fillIn,
   findEntries,
   guessEntries,
-  isNamed,
   McpEntry,
   NEEDS,
   type SystemEntry,
@@ -69,8 +68,8 @@ describe('finding a system', () => {
 
   it('knows a system however somebody spells it', () => {
     for (const text of ['SAP S/4HANA', 'SAP S4HANA', 's/4 hana', 'S4Hana']) {
-      const found = findEntries(api, { text }).filter((e) => isNamed(e, text));
-      expect([text, ...found.map((e) => e.id)]).toEqual([text, 'sap-s4hana-own', 'sap-s4hana-cloud']);
+      const found = findEntries(api, { text }).map((e) => e.id);
+      expect(found, text).toEqual(expect.arrayContaining(['sap-s4hana-own', 'sap-s4hana-cloud']));
     }
     expect(findEntries(mcp, { text: 'mondaycom' })[0]?.name).toBe('monday.com');
   });

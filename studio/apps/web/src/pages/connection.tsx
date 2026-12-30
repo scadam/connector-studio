@@ -4,6 +4,7 @@ import {
   DocumentArrowDown20Regular,
   Edit20Regular,
   Flash20Regular,
+  FolderAdd20Regular,
   History20Regular,
   HourglassHalf20Regular,
   Key20Regular,
@@ -45,6 +46,7 @@ import {
   isSimple,
   listOf,
   methodOf,
+  nameParts,
   newTools,
   onlyCowork,
   registersApps,
@@ -61,6 +63,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApproveDialog, WaitLine } from '../components/admin-first.tsx';
 import { Compare, type Input, inputsOf, neededBy } from '../components/compare.tsx';
 import { Mark } from '../components/controls.tsx';
+import { AddSystem } from '../components/find-system.tsx';
 import { Flow } from '../components/flow.tsx';
 import { Details } from '../components/inspector.tsx';
 import {
@@ -170,6 +173,7 @@ function Actions({ c }: { c: Etag<Connection> }) {
   const [asking, setAsking] = useState(false);
   const [confirm, setConfirm] = useState<'retire' | 'delete' | null>(null);
   const [approving, setApproving] = useState(false);
+  const [adding, setAdding] = useState(false);
   const keep = (next: Etag<Connection>) => {
     setQuery(`connection-${c.id}`, next, 'overview', 'connections');
     return next;
@@ -261,6 +265,11 @@ function Actions({ c }: { c: Etag<Connection> }) {
               <Edit20Regular /> Edit
             </button>
           ) : null}
+          {c.state !== 'retired' ? (
+            <button type="button" onClick={() => setAdding(true)}>
+              <FolderAdd20Regular /> Add to a workspace
+            </button>
+          ) : null}
           {renewable ? (
             <button type="button" onClick={() => setAsking(true)}>
               <Key20Regular /> {RENEW}
@@ -286,6 +295,18 @@ function Actions({ c }: { c: Etag<Connection> }) {
         </Menu>
       ) : null}
       {approving ? <ApproveDialog connection={c} onClose={() => setApproving(false)} /> : null}
+      {adding ? (
+        <AddSystem
+          found={{
+            key: c.id,
+            name: nameParts(c.displayName).system,
+            area: '',
+            does: c.description,
+            ways: [{ kind: 'connected', connection: c }],
+          }}
+          onClose={() => setAdding(false)}
+        />
+      ) : null}
       {asking ? (
         <SecretDialog
           asks={asksOf(c.signIn)}
@@ -571,7 +592,7 @@ function Tools({ c }: { c: Etag<Connection> }) {
       Decide about it
     </Link>
   ) : (
-    <Note>An approver decides about it, under Govern.</Note>
+    <Note>An approver decides about it, under Connections, To decide.</Note>
   );
   return (
     <div className="split">

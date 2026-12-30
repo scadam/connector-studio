@@ -367,6 +367,9 @@ export const api = {
   createWorkspace: (input: WorkspaceInput) => post<Etag<Workspace>>('/workspaces', input),
   updateWorkspace: (id: string, input: WorkspaceInput & { etag?: string }) =>
     request<Etag<Workspace>>('PUT', `/workspaces/${id}`, input),
+  /** Puts connections that exist into a workspace. Nothing gets copied. */
+  addToWorkspace: (id: string, connections: string[]) =>
+    post<Etag<Workspace>>(`/workspaces/${id}/add`, { connections }),
   deleteWorkspace: (id: string) => request<void>('DELETE', `/workspaces/${id}`),
   /** For the builder, which makes requests of all kinds. */
   send: request,

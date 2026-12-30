@@ -177,9 +177,6 @@ export interface CatalogFilter {
   area?: string;
 }
 
-/** Whether an entry is the system that somebody named, however they spell it. */
-export const isNamed = (e: SystemEntry, text: string) => squash(`${e.name} ${e.vendor}`).includes(squash(text));
-
 /** Entries that match, the easiest to connect first. A search puts names that start with the words on top. */
 export function findEntries<E extends SystemEntry>(entries: readonly E[], filter: CatalogFilter): E[] {
   const { needs = 'all', area = '' } = filter;

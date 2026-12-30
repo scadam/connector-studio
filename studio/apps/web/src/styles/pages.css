@@ -12,6 +12,88 @@
   padding-left: clamp(4px, 1.6vw, 34px);
 }
 
+/* In the corner of the picture that is always free */
+.fine-print {
+  position: absolute;
+  left: 18px;
+  bottom: 14px;
+  width: 154px;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.fine-print .textual {
+  font-size: 12px;
+}
+
+/* What doesn't shrink comes first. The workspaces take what is left, and turn pages when that isn't enough. */
+.home-start:has(.home-hero) {
+  align-content: stretch;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.home-hero {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 0;
+}
+
+.home-hero > * {
+  flex: none;
+}
+
+.home-hero > .home-spaces {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 10px;
+  flex: 0 1 auto;
+  min-height: 0;
+}
+
+.home-spaces h2 {
+  font-size: 18px;
+  line-height: 24px;
+}
+
+.space {
+  gap: 11px;
+  padding: 0 12px 0 9px;
+  box-shadow: var(--shadow-1);
+}
+
+.space:hover {
+  border-color: var(--link);
+}
+
+.space small {
+  display: block;
+}
+
+.space b.clip-2 {
+  display: -webkit-box;
+  font-size: 14.5px;
+  line-height: 17px;
+  color: var(--ink);
+}
+
+.space small {
+  font-size: 12.5px;
+  line-height: 16px;
+}
+
+.space > svg {
+  flex: none;
+  color: var(--link);
+}
+
+/* Ready-made, but nobody has created it yet */
+.space.offer {
+  border: 1.5px dashed #b4c2d9;
+  background: rgb(255 255 255 / 0.62);
+  box-shadow: none;
+}
+
 .home-copy {
   gap: clamp(12px, 2.2vh, 22px);
   max-width: 640px;
@@ -23,6 +105,10 @@
   line-height: 1.06;
   font-weight: 500;
   letter-spacing: -0.028em;
+}
+
+.home .home-hero h1 {
+  font-size: clamp(32px, min(3.3vw, 6vh), 56px);
 }
 
 .home h1 em {
@@ -60,6 +146,81 @@
   color: var(--navy);
 }
 
+.connect-box > .btn {
+  flex: none;
+}
+
+/* Every way to a system, and where it goes */
+.ways {
+  display: grid;
+  min-height: 66px;
+}
+
+.way-to {
+  gap: 13px;
+  padding-inline: 12px;
+}
+
+.way-to b {
+  display: block;
+}
+
+.way-to .grow small {
+  line-height: 17px;
+}
+
+.way-to > :is(a, .btn, .in-it) {
+  flex: none;
+}
+
+.way-to.off {
+  background: none;
+  color: var(--muted);
+}
+
+.way-to.off b {
+  color: var(--body);
+}
+
+.in-it {
+  gap: 6px;
+  color: #186c3b;
+  font-weight: 600;
+}
+
+.into {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--tint);
+}
+
+.into > b {
+  flex: none;
+  color: var(--ink);
+}
+
+.into > .input {
+  flex: 0 1 250px;
+  min-width: 0;
+}
+
+.finder {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 8px;
+  height: min(440px, calc(100dvh - 244px));
+}
+
+.finder .search,
+.finder .input {
+  width: 100%;
+}
+
+.finder .search svg {
+  top: calc(50% - 10px);
+}
+
 .connect-box input {
   flex: 1;
   min-width: 0;
@@ -85,30 +246,32 @@
   animation: rise 0.18s var(--ease);
 }
 
-.found button {
+.found-row {
   display: flex;
   align-items: center;
   gap: 12px;
   width: 100%;
-  padding: 8px 10px;
+  min-width: 0;
+  min-height: 54px;
+  padding: 6px 10px;
   border: 0;
   border-radius: 10px;
   background: none;
+  color: inherit;
   text-align: left;
 }
 
-.found button:hover {
+.found-row:hover {
   background: var(--tint);
 }
 
-.found b,
-.found .grow small {
+.found-row b,
+.found-row .grow small {
   display: block;
 }
 
-.found svg {
+.found-row .pill {
   flex: none;
-  color: var(--navy);
 }
 
 .found .none {
@@ -177,6 +340,19 @@
   .lead {
     font-size: 16px;
   }
+
+  .space {
+    gap: 9px;
+    padding-inline: 8px 10px;
+  }
+
+  .space b.clip-2 {
+    font-size: 13.5px;
+  }
+
+  .space small {
+    font-size: 12px;
+  }
 }
 
 .chips {
@@ -186,6 +362,7 @@
 }
 
 .home-map {
+  position: relative;
   display: grid;
   min-width: 0;
   min-height: 0;
@@ -737,6 +914,17 @@
 
 .wizard-foot .btn {
   min-width: 118px;
+}
+
+.goes-into {
+  flex: 0 1 300px;
+  white-space: nowrap;
+}
+
+.goes-into .input {
+  flex: 1;
+  min-width: 90px;
+  text-overflow: ellipsis;
 }
 
 .side-flow {
@@ -1717,10 +1905,6 @@ input[type='range'] {
 }
 
 @media (max-width: 1240px) {
-  .brand b {
-    font-size: 15px;
-  }
-
   .nav a {
     padding-inline: 10px;
   }

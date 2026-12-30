@@ -2,23 +2,17 @@ import {
   ArrowRight20Regular,
   Beaker20Regular,
   BoxMultipleSearch24Regular,
-  Checkmark16Regular,
-  Copy16Regular,
   Open16Regular,
   Search20Regular,
 } from '@fluentui/react-icons';
 import {
   type Account,
   ACCOUNTS,
-  blankName,
-  blanksIn,
   canConnect,
   closestDemo,
-  fillIn,
   findDemos,
   findEntries,
   guessEntries,
-  HttpsUrl,
   isApi,
   NEED_TEXT,
   type Need,
@@ -32,7 +26,8 @@ import {
 import { type ReactNode, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { AreaIcon, NeedIcon, NeedPill, needTone } from '../components/area.tsx';
-import { Button, Dialog, Empty, Field, Paged, Tabs } from '../components/ui.tsx';
+import { Address, AsksDialog, connectTo } from '../components/asks.tsx';
+import { Button, Empty, Paged, Tabs } from '../components/ui.tsx';
 import { api as studio } from '../lib/api.ts';
 import { count, day, onlyLooks } from '../lib/format.ts';
 import { useQuery } from '../lib/query.ts';
@@ -258,11 +253,7 @@ function Details({ entry, tested, onOther }: { entry: SystemEntry; tested: strin
   const demo = closestDemo(entry);
   const { label, detail } = needText(entry);
 
-  const connect = (answers: Record<string, string>) => {
-    const given = Object.entries(answers).map(([ask, answer]) => [`in-${ask}`, answer]);
-    const to = new URLSearchParams([...(api ? [['kind', 'api']] : []), ['system', entry.id], ...given]);
-    void navigate(`/connect?${to}`);
-  };
+  const connect = (answers: Record<string, string>) => void navigate(connectTo(entry, answers));
 
   return (
     <section className="card system-details" aria-label={entry.name}>
@@ -394,100 +385,3 @@ const testOf = (e: SystemEntry, tested: string) =>
     absent: '',
     unconfirmed: '',
   })[e.seen ?? 'pattern'];
-
-/** An address on one line, with the parts that differ for each customer marked. */
-function Address({ url }: { url: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <span className="row address">
-      <code className="clip" title={url}>
-        {url.split(/(\{[^{}]+\})/).map((part, i) => (part.startsWith('{') ? <mark key={i}>{part}</mark> : part))}
-      </code>
-      <button
-        type="button"
-        className="copy"
-        aria-label={copied ? 'Copied' : 'Copy the address'}
-        onClick={() =>
-          void navigator.clipboard.writeText(url).then(() => {
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1500);
-          })
-        }
-      >
-        {copied ? <Checkmark16Regular /> : <Copy16Regular />}
-      </button>
-    </span>
-  );
-}
-
-/** Asks for what only the customer knows, which is mostly a part of the address. */
-function AsksDialog({
-  entry,
-  asks,
-  demo,
-  onClose,
-  onUse,
-}: {
-  entry: SystemEntry;
-  asks: Record<string, string>;
-  /** The demo for people who don't have the system. */
-  demo: string | undefined;
-  onClose: () => void;
-  onUse: (answers: Record<string, string>) => void;
-}) {
-  const navigate = useNavigate();
-  const [values, setValues] = useState<Record<string, string>>({});
-  const url = fillIn(entry.url, values);
-  const own = blanksIn(entry.url).length > 0;
-  const ready =
-    Object.keys(asks).every((ask) => values[ask]?.trim()) && !blanksIn(url).length && HttpsUrl.safeParse(url).success;
-  return (
-    <Dialog
-      title={own ? `Your address for ${entry.name}` : `Before you connect ${entry.name}`}
-      onClose={onClose}
-      foot={
-        <>
-          {demo ? (
-            <Button kind="quiet" onClick={() => void navigate(`/systems/${demo}`)}>
-              I don't have it. Show me a demo
-            </Button>
-          ) : null}
-          <span className="end">
-            <Button kind="quiet" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button disabled={!ready} onClick={() => onUse(values)}>
-              Connect it
-            </Button>
-          </span>
-        </>
-      }
-    >
-      <form
-        className="asks"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (ready) onUse(values);
-        }}
-      >
-        {own ? <p>Every customer of {entry.vendor} has an address of their own. Fill in your part.</p> : null}
-        <div className={Object.keys(asks).length > 1 ? 'two' : ''}>
-          {Object.entries(asks).map(([ask, hint]) => (
-            <Field key={ask} label={blankName(ask)} hint={hint}>
-              <input
-                className="input"
-                spellCheck={false}
-                autoComplete="off"
-                value={values[ask] ?? ''}
-                onChange={(e) => setValues((v) => ({ ...v, [ask]: e.target.value }))}
-              />
-            </Field>
-          ))}
-        </div>
-        {own ? <Address url={url} /> : null}
-        {/* Enter in a field sends a form only if it has a button. The visible one is outside of it. */}
-        <button type="submit" hidden />
-      </form>
-    </Dialog>
-  );
-}

@@ -25,7 +25,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { AreaIcon } from '../components/area.tsx';
 import { areaOf } from '../components/switcher.tsx';
 import { toast } from '../components/toast.tsx';
-import { Button, Loading, Menu, Note, Paged, PathTile, Pill, type Tone } from '../components/ui.tsx';
+import { Button, Empty, Loading, Menu, Note, Paged, PathTile, Pill, Tabs, type Tone } from '../components/ui.tsx';
 import { BuildDialog, EditDialog, RemoveDialog, RestartDialog } from '../components/workspace-dialogs.tsx';
 import { api, type Etag } from '../lib/api.ts';
 import { useBuilding } from '../lib/building.ts';
@@ -55,6 +55,16 @@ export function Workspaces() {
   const names = useNames();
   const [params, setParams] = useSearchParams();
   const [asked, setAsking] = useState<Asking | null>(null);
+  const view = (['ready', 'own'] as const).find((v) => v === params.get('view')) ?? 'all';
+  const turnTo = (key: string, value: string) =>
+    setParams(
+      (was) => {
+        if (value) was.set(key, value);
+        else was.delete(key);
+        return was;
+      },
+      { replace: true },
+    );
   const build = me.rights.includes('build');
   if (overview.error && !overview.data) return <Note tone="stop">{overview.error.message}</Note>;
   if (!overview.data || !shared || !names.size) return <Loading />;
@@ -72,18 +82,36 @@ export function Workspaces() {
       recipe: r,
     })),
   ];
-  // A link can ask for one of the ready-made demos.
-  const link = build ? recipeOf(params.get('create') ?? '') : undefined;
+  const ready = cards.filter((c) => c.recipe);
+  const own = cards.filter((c) => !c.recipe);
+  // A link can ask for one of the ready-made demos, or for a new workspace.
+  const create = build ? (params.get('create') ?? '') : '';
+  const link = recipeOf(create);
   const asking: Asking | null =
-    asked ?? (link ? { kind: 'build', order: orderOf(link, all.find((w) => w.recipe === link.id) ?? null) } : null);
+    asked ??
+    (link
+      ? { kind: 'build', order: orderOf(link, all.find((w) => w.recipe === link.id) ?? null) }
+      : create === 'new'
+        ? { kind: 'edit' }
+        : null);
   const close = () => {
     setAsking(null);
-    if (link) setParams({}, { replace: true });
+    if (create) turnTo('create', '');
   };
   return (
     <div className="screen explained">
       <header className="head">
-        <h1>Demos</h1>
+        <h1>Workspaces</h1>
+        <Tabs
+          label="Which ones"
+          value={view}
+          onChange={(v) => turnTo('view', v === 'all' ? '' : v)}
+          options={[
+            { id: 'all', label: 'All' },
+            { id: 'ready', label: 'Ready-made demos', count: ready.length },
+            { id: 'own', label: 'Your own', count: own.length },
+          ]}
+        />
         <span className="end">
           {build ? (
             <Button icon={<Add20Regular />} onClick={() => setAsking({ kind: 'edit' })}>
@@ -92,14 +120,23 @@ export function Workspaces() {
           ) : null}
         </span>
         <p className="purpose muted">
-          One for each demo. A workspace shows only the systems, plugins and questions of its story. Nothing in it is a
-          copy, so several workspaces can use the same system.
+          One for each demo, with its own systems, plugins and questions. Create a ready-made one, or put your own
+          together. Nothing in it is a copy, so several can use the same system.
         </p>
       </header>
       <div className="workspaces">
         <Paged
+          key={view}
           label="Workspaces"
-          items={cards}
+          items={view === 'own' ? own : view === 'ready' ? ready : cards}
+          empty={
+            <Empty
+              title="None of your own yet"
+              action={build ? <Button onClick={() => setAsking({ kind: 'edit' })}>New workspace</Button> : undefined}
+            >
+              Put one together from the systems that you need.
+            </Empty>
+          }
           height={172}
           minWidth={330}
           maxColumns={4}

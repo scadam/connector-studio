@@ -1,7 +1,8 @@
 import { Add20Regular, PlugConnected24Regular, Search20Regular } from '@fluentui/react-icons';
 import { callable, type Connection, PATH_FACTS, PATHS } from '@studio/core';
 import { useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
+import { AddSystem } from '../components/find-system.tsx';
 import { OnlyIn } from '../components/switcher.tsx';
 import { Button, Empty, Loading, Name, Note, Paged, PathTile, Standing, Tabs } from '../components/ui.tsx';
 import { api } from '../lib/api.ts';
@@ -16,7 +17,6 @@ export function Connections() {
   const path = PATHS.find((p) => p === params.get('path')) ?? 'all';
   const [text, setText] = useState('');
   const { data, error } = useQuery('connections', api.connections, 20_000);
-  const navigate = useNavigate();
   const { now, shows } = useWorkspace();
   const all = (data ?? [])
     .filter(shows)
@@ -30,6 +30,16 @@ export function Connections() {
       (path === 'all' || c.path === path) &&
       (!term || `${c.displayName} ${c.description} ${c.system.publisher} ${c.system.url}`.toLowerCase().includes(term)),
   );
+  // It begins with a search, because few people know the address of a system. Other pages link to it.
+  const connecting = (on: boolean) =>
+    setParams(
+      (was) => {
+        if (on) was.set('connect', '');
+        else was.delete('connect');
+        return was;
+      },
+      { replace: !on },
+    );
   return (
     <div className="screen explained">
       <header className="head">
@@ -71,7 +81,7 @@ export function Connections() {
               </select>
             </>
           ) : null}
-          <Button icon={<Add20Regular />} onClick={() => void navigate('/connect')}>
+          <Button icon={<Add20Regular />} onClick={() => connecting(true)}>
             Connect a system
           </Button>
         </span>
@@ -111,15 +121,14 @@ export function Connections() {
             <Empty
               icon={<PlugConnected24Regular />}
               title={all.length ? 'Nothing matches' : 'No connections yet'}
-              action={
-                all.length ? undefined : <Button onClick={() => void navigate('/connect')}>Connect a system</Button>
-              }
+              action={all.length ? undefined : <Button onClick={() => connecting(true)}>Connect a system</Button>}
             >
-              {all.length ? 'Try another path or a different word.' : 'Paste an address and the Studio does the rest.'}
+              {all.length ? 'Try another path or a different word.' : 'Say which system, and see every way to it.'}
             </Empty>
           }
         />
       )}
+      {params.has('connect') ? <AddSystem onClose={() => connecting(false)} /> : null}
     </div>
   );
 }

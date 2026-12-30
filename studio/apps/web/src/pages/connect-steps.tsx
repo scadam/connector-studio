@@ -96,6 +96,7 @@ import { useAction, useQuery } from '../lib/query.ts';
 import { MODULE_GUIDE, SETUP_GUIDE, useStudio } from '../lib/studio.ts';
 import { PieceAccounts, ServerParts } from './connect-server.tsx';
 import { atAgent365, type Change, type Draft, type Finding } from './connect.tsx';
+import { ImportDialog } from './import.tsx';
 
 export interface StepProps {
   draft: Draft;
@@ -501,6 +502,7 @@ function Findings({
 }) {
   const { config } = useStudio();
   const navigate = useNavigate();
+  const [importing, setImporting] = useState(false);
   const { state, message, warnings, needs = '', link = '' } = finding;
   const { system, signIn, tools } = draft;
   if (state === 'idle') {
@@ -512,6 +514,15 @@ function Findings({
             ? 'Most business systems have a REST API. A gateway turns it into tools. For the ones in our list, you need no address.'
             : 'An MCP server is made for AI assistants and says what it can do. For the ones in our list, you need no address.'}
         </p>
+        {rest ? null : (
+          <Button
+            kind="quiet"
+            title="From a file with several servers, or with a plugin"
+            onClick={() => setImporting(true)}
+          >
+            Import a list
+          </Button>
+        )}
         <Button
           kind="ghost"
           icon={<AppsListDetail20Regular />}
@@ -519,6 +530,7 @@ function Findings({
         >
           Pick from the list
         </Button>
+        {importing ? <ImportDialog onClose={() => setImporting(false)} /> : null}
       </div>
     );
   }
@@ -1665,7 +1677,7 @@ export function ReviewStep({
         <h2>{stops ? `${count(stops, 'thing')} to fix first` : 'Ready for approval'}</h2>
         {alone ? null : (
           <p className="small muted">
-            Then somebody else says yes, under Govern: an approver or an administrator of this Studio.
+            Then somebody else says yes, under Connections, To decide: an approver or an administrator of this Studio.
           </p>
         )}
       </div>

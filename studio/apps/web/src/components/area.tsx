@@ -19,6 +19,7 @@ import {
   Person16Regular,
   PersonSettings16Regular,
   PlugConnected20Regular,
+  PlugConnected24Regular,
   PlugDisconnected16Regular,
   Prohibited16Regular,
   Server20Regular,
@@ -48,6 +49,8 @@ const AREAS: Record<string, { icon: typeof Cart24Regular; hue: number }> = {
   'Public information': { icon: BookGlobe24Regular, hue: 200 },
   Automation: { icon: Flow24Regular, hue: 280 },
   Industry: { icon: BuildingFactory24Regular, hue: 60 },
+  // What only the list of connectors has. It doesn't say what kind of work each one is for.
+  Connector: { icon: PlugConnected24Regular, hue: 250 },
   // What a workspace is about, where that isn't one kind of work.
   'Every path': { icon: BranchFork24Regular, hue: 215 },
   'Your own demo': { icon: Sparkle24Regular, hue: 268 },

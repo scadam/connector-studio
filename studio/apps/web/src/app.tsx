@@ -186,7 +186,7 @@ function Shell() {
   const { deployment, ready, soon } = useWiqd();
   useEffect(() => {
     const names: [string, string][] = [
-      ['/workspaces', 'Demos'],
+      ['/workspaces', 'Workspaces'],
       ['/guide', 'Guide'],
       ['/settings', 'Settings'],
       ...STEPS.map(([to, name]): [string, string] => [to, name]),
@@ -201,6 +201,11 @@ function Shell() {
         <span className="brand">
           <Link to="/" aria-label="Copilot Connector Studio, Home">
             <img src="/favicon.svg" alt="" width={34} height={34} />
+            <span aria-hidden="true">
+              Copilot
+              <br />
+              Connector Studio
+            </span>
           </Link>
           <Switcher />
         </span>
@@ -208,6 +213,7 @@ function Shell() {
           <NavLink to="/" end>
             Home
           </NavLink>
+          <NavLink to="/workspaces">Workspaces</NavLink>
           <span className="nav-steps">
             {STEPS.map(([to, label], i) => (
               <Fragment key={to}>

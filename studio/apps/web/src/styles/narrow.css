@@ -11,8 +11,10 @@
     padding: 9px 20px 0;
   }
 
-  .brand b {
-    font-size: 16px;
+  /* Takes what the buttons beside it leave, so a long name of a workspace never pushes them into a line of their own. */
+  .brand {
+    flex: 1 1 0;
+    min-width: 0;
   }
 
   .bar .end {
@@ -29,12 +31,32 @@
   .nav a {
     flex: 1 1 auto;
     justify-content: center;
-    padding: 0 6px;
+    padding: 0 4px;
     font-size: 13.5px;
   }
 
   .nav a::after {
-    inset: auto 6px 0;
+    inset: auto 4px 0;
+  }
+
+  /* Seven entries need the whole line, also with a sign next to one of them. */
+  .nav-steps a {
+    gap: 6px;
+  }
+
+  .nav .count,
+  .nav .spin {
+    margin-left: 2px;
+  }
+
+  .nav-steps {
+    flex: 1 1 auto;
+    margin: 0;
+    padding: 0;
+  }
+
+  .nav-steps > svg {
+    display: none;
   }
 
   .screen {
@@ -126,6 +148,38 @@
 
   .home h1 {
     font-size: 44px;
+  }
+
+  /* Four rows of workspaces. More than that would leave no room for the picture. */
+  .home-spaces {
+    max-height: 298px;
+  }
+
+  .home-hero:has(> .note) .home-spaces {
+    max-height: 234px;
+  }
+
+  /* No corner of the picture is free here, so this gets a line of its own below it. */
+  .home-map {
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 8px;
+    padding-bottom: 10px;
+  }
+
+  .fine-print {
+    position: static;
+    order: 1;
+    width: auto;
+    text-align: center;
+  }
+
+  /* Leaves room for the button beside them. */
+  .screen:has(> .workspaces) .tabs .count {
+    display: none;
+  }
+
+  .screen:has(> .workspaces) .tabs button {
+    padding: 0 7px;
   }
 
   .thirds {
@@ -678,5 +732,29 @@
 
   .demo-screen .head .end {
     margin-left: 0;
+  }
+}
+
+/* Half of a monitor is too low for the picture as well. What somebody can do there comes first. */
+@media (min-width: 560px) and (max-width: 1099px) and (min-height: 860px) and (max-height: 1149px) {
+  .home {
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  .home-map {
+    display: none;
+  }
+
+  .home-spaces,
+  .home-hero:has(> .note) .home-spaces {
+    max-height: none;
+  }
+
+  .home-start:has(.story-copy) {
+    max-height: none;
+  }
+
+  .home-copy {
+    max-width: none;
   }
 }

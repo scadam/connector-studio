@@ -56,7 +56,7 @@ export function YourGateways() {
         />
         <p className="small muted">
           These are in Azure. You choose a gateway of another vendor when you{' '}
-          <Link to="/connect">connect a system</Link>.
+          <Link to="/connections?connect">connect a system</Link>.
         </p>
       </section>
       <Detail key={g.id} gateway={g} />
@@ -149,7 +149,10 @@ function Detail({ gateway: g }: { gateway: Gateway }) {
           gap={8}
           keyOf={(s) => s.id}
           empty={
-            <Empty title="No tools on this gateway yet" action={<Link to="/connect">Connect a system</Link>}>
+            <Empty
+              title="No tools on this gateway yet"
+              action={<Link to="/connections?connect">Connect a system</Link>}
+            >
               Connections that use this gateway appear here.
             </Empty>
           }
@@ -185,7 +188,7 @@ function Detail({ gateway: g }: { gateway: Gateway }) {
           {data?.connected ? `How to block a ${ai ? 'tool' : 'system'}` : 'Register it in Agent 365'}
         </Button>
         <span className="end">
-          <Button icon={<Add20Regular />} onClick={() => void navigate('/connect')}>
+          <Button icon={<Add20Regular />} onClick={() => void navigate('/connections?connect')}>
             Add a system
           </Button>
         </span>

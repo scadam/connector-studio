@@ -101,7 +101,9 @@ function Rehearsal() {
   if (!ready) return <Loading label="Looking at your plugins" />;
   if (!rows.length) {
     return (
-      <Empty title="No plugins to try yet">Deploy one first, or choose a demo at the top left that has some.</Empty>
+      <Empty title="No plugins to try yet">
+        Deploy one first, or choose a workspace at the top left that has some.
+      </Empty>
     );
   }
   return (
@@ -291,7 +293,7 @@ function Tenant() {
           const state = found?.state ?? 'ask';
           const test = TRY[r.id];
           return (
-            <section className={`card ready is-${state}`}>
+            <section className={`card tenant-check is-${state}`}>
               <div className="row">
                 <span title={STATE[state].label} role="img" aria-label={STATE[state].label}>
                   {STATE[state].icon}

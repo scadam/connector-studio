@@ -55,4 +55,4 @@ export function aboutOption({ path, method, kind, api }: Option): {
 
 /** Where somebody starts with an option. Ready-made and built servers begin with a connector. */
 export const startOf = ({ method }: Option): string =>
-  method === 'composed' || method === 'ready' ? '/systems?view=connectors' : '/connect';
+  method === 'composed' || method === 'ready' ? '/systems?view=connectors' : '/connections?connect';
