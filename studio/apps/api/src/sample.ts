@@ -1,17 +1,22 @@
 import {
+  type Action,
   type Audience,
   type AuditEntry,
   azureGateway,
   callable,
+  connectAtMicrosoft,
   Connection,
   type ConnectionInput,
   count,
   describeNetworkError,
   discoverOpenApi,
+  exampleOf,
   isAgent365,
-  isManaged,
+  isBuilt,
+  isInAgent365,
+  isMade,
   isPublished,
-  isRegistered,
+  nameInAgent365,
   type Job,
   type JobStep,
   type McpDiscovery,
@@ -22,20 +27,22 @@ import {
   RETURN_PAGE,
   securityHash,
   type SignIn,
-  type System,
   STOPPED,
+  type System,
   type SystemList,
   type Tool,
   toolServerUrl,
   toTool,
+  USE_PERMISSION,
   Workspace,
 } from '@studio/core';
 import systems from '@studio/core/data/mcp-servers.json';
 import type { FastifyInstance } from 'fastify';
 import type { Auth, User } from './auth.ts';
-import type { CallOutcome, Cloud } from './cloud.ts';
+import { type CallOutcome, type Cloud, notApproved } from './cloud.ts';
 import type { Assignment } from './plugins.ts';
 import { Problem } from './problem.ts';
+import { SampleCopilot } from './sample-copilot.ts';
 import { SampleDemos } from './sample-demos.ts';
 import {
   hex,
@@ -222,6 +229,15 @@ const ORDERS: RawTool[] = [
   }),
   read('get_delivery_date', 'Get delivery date', 'Say when an order will arrive.', { order: str('Order number') }),
 ];
+/** LiteLLM puts the name of the server in front of each tool. */
+const RETURNS: RawTool[] = [
+  read('returns-find_return', 'Find a return', 'Find a parcel that a customer sent back.', {
+    text: str('Return number or customer'),
+  }),
+  read('returns-get_refund', 'Get refund', 'Say when a customer gets the money back.', {
+    number: str('Return number'),
+  }),
+];
 const EXPENSES: RawTool[] = [
   read('list_my_expenses', 'List my expenses', "List the person's expense reports and where each one stands."),
   read('get_policy_limit', 'Get policy limit', 'Say how much may be spent on something, such as a hotel night.', {
@@ -235,6 +251,30 @@ const EXPENSES: RawTool[] = [
 /** How Agent 365 addresses a system that is registered there. The tenant in it is made up. */
 const EXPENSES_URL =
   'https://agent365.svc.cloud.microsoft/agents/servers/ext_expenses/tenants/90000000-0000-4000-8000-000000000001';
+const SAFETY_URL = EXPENSES_URL.replace('ext_expenses', 'ext_plantsafety');
+const SAFETY: RawTool[] = [
+  read('list_inspections', 'List inspections', 'List safety inspections of a plant, and what each one found.', {
+    plant: str('Name of the plant'),
+  }),
+  write('report_hazard', 'Report a hazard', 'Report something dangerous in a plant.', {
+    plant: str('Name of the plant'),
+    what: str('What is dangerous, and where'),
+  }),
+];
+const PRICES: RawTool[] = [
+  read('search_prices', 'Search Azure prices', 'Finds public retail prices for Azure services.', {
+    $filter: str("For example: serviceName eq 'Azure Container Apps' and armRegionName eq 'eastus2'"),
+  }),
+];
+const WORKDAYS: RawTool[] = [
+  read('DateInXWorkingDays', 'Date In X Working Days', 'Determines the date that will be X working days from a date.', {
+    date: str('The date in YYYY-MM-DD format'),
+    x_working_days: { type: 'integer', description: 'How many working days' },
+  }),
+  read('NextWorkingDay', 'Next Working Day', 'Determines the next working day after a date.', {
+    date: str('The date in YYYY-MM-DD format'),
+  }),
+];
 const PAYROLL: RawTool[] = [
   read('get_payslip', 'Get payslip', "Get the person's latest payslip.", { month: str('Month, as YYYY-MM') }),
   read('get_tax_code', 'Get tax code', "Show the person's current tax code."),
@@ -274,7 +314,10 @@ interface Seed {
   n: number;
   slug: string;
   state: Connection['state'];
-  input: Partial<Omit<ConnectionInput, 'system'>> & { displayName: string; system: Omit<System, 'entry'> };
+  input: Partial<Omit<ConnectionInput, 'system'>> & {
+    displayName: string;
+    system: Omit<System, 'entry' | 'builtFrom'> & Partial<Pick<System, 'builtFrom'>>;
+  };
   review?: Partial<Connection['review']>;
   by?: typeof adele;
   hours: number;
@@ -307,9 +350,10 @@ function seedConnection({ n, slug, state, input, review, by = adele, hours, comm
   };
   const published = isPublished(base);
   const endpoint = published ? toolServerUrl(base) : base.system.url;
-  const networkTest = base.path === 'extended' ? sampleNetworkTest(ago(Math.min(hours, 5))) : null;
+  const networkTest =
+    base.path === 'extended' && !isInAgent365(base) ? sampleNetworkTest(ago(Math.min(hours, 5))) : null;
   // The Studio can only try out what it holds a sign-in for.
-  const tested = published || isRegistered(base) || (base.path === 'direct' && base.signIn.kind === 'none');
+  const tested = published || isInAgent365(base) || (base.path === 'direct' && base.signIn.kind === 'none');
   const proofs = networkTest
     ? [
         {
@@ -321,10 +365,14 @@ function seedConnection({ n, slug, state, input, review, by = adele, hours, comm
     : tested
       ? [{ kind: 'test', title: `${callable(base.tools)[0]?.name} answered in 318 ms`, detail: '' }]
       : [];
+  const lastScan = base.system.builtFrom.length
+    ? { at: agreed, via: 'gateway' as const, added: [], removed: [], changed: [] }
+    : null;
   return {
     ...base,
     approval,
     networkTest,
+    lastScan,
     deployed: { hash: approval.hash, at, by, endpoint, tools: callable(base.tools).map((t) => t.name) },
     evidence: [
       ...proofs.map((proof) => ({ at: ago(Math.min(hours, 5)), by: by.name, result: 'pass' as const, ...proof })),
@@ -337,8 +385,8 @@ function seedConnection({ n, slug, state, input, review, by = adele, hours, comm
           ? `Published ${count(callable(base.tools).length, 'tool')}`
           : networkTest
             ? "Created in Cowork's environment"
-            : isManaged(base.path) && !isRegistered(base)
-              ? 'Created in Agent 365'
+            : isMade(base)
+              ? "Created at Microsoft's connector service"
               : 'Ready for plugins, which call this address themselves',
         detail: endpoint,
       },
@@ -753,6 +801,115 @@ export function sampleConnections(): Connection[] {
         business: business('Show what a gateway does by itself, without Agent 365.', 'general'),
       },
     }),
+    seedConnection({
+      n: 13,
+      slug: 'azure-prices-via-microsoft',
+      state: 'live',
+      hours: 26,
+      input: {
+        displayName: 'Azure prices (via Microsoft)',
+        description: 'The same public prices, as a REST API that WIQD connected. Nobody runs a gateway for it.',
+        system: {
+          kind: 'openapi',
+          url: 'https://prices.azure.com/api/retail',
+          publisher: 'Microsoft',
+          reachable: 'internet',
+          serverName: '',
+          serverVersion: '',
+          protocolVersion: '',
+          specUrl: '',
+          source: 'url',
+        },
+        path: 'managed',
+        signIn: signIn('none'),
+        tools: tools(PRICES),
+        protection: protection({ purview: 'off', callsPerMinute: 0 }),
+        audience: groups(0),
+        business: business('Shows a REST API that needs no gateway of your own.', 'public'),
+      },
+    }),
+    seedConnection({
+      n: 14,
+      slug: 'working-days',
+      state: 'live',
+      hours: 25,
+      input: {
+        ...connectAtMicrosoft(exampleOf('workdays')!, 'Default-sample', 'working-days'),
+        tools: tools(WORKDAYS),
+        audience: groups(0),
+        business: business('Helps teams plan deadlines.', 'public', { thirdParties: 'Tweed Technology' }),
+      },
+    }),
+    seedConnection({
+      n: 15,
+      slug: 'customer-visit-helper',
+      state: 'live',
+      hours: 24,
+      input: {
+        ...connectAtMicrosoft(exampleOf('visit')!, 'Default-sample', 'customer-visit-helper'),
+        signIn: signIn('entra', { scopes: [`90000000-0000-4000-8000-000000000015/${USE_PERMISSION}`] }),
+        audience: groups(0),
+        business: business('Prepares customer visits with one small server.', 'general'),
+      },
+    }),
+    seedConnection({
+      n: 16,
+      slug: 'plant-safety',
+      state: 'live',
+      hours: 23,
+      by: alex,
+      input: {
+        displayName: 'Plant safety',
+        description:
+          'Safety inspections of every plant. Registered in Agent 365, and only reachable inside the network.',
+        system: {
+          kind: 'mcp',
+          url: SAFETY_URL,
+          publisher: 'Contoso',
+          reachable: 'private',
+          serverName: 'ext_plantsafety',
+          serverVersion: '1.0',
+          protocolVersion: '2025-11-25',
+          specUrl: '',
+          source: 'url',
+        },
+        path: 'extended',
+        signIn: signIn('entra', { scopes: [`${SAFETY_URL}/${USE_PERMISSION}`] }),
+        tools: tools(SAFETY, ['report_hazard']),
+        protection: protection({ purview: 'off', callsPerMinute: 0 }),
+        audience: groups(3),
+        business: business('Let plant managers look up inspections and report hazards.', 'general'),
+      },
+    }),
+    seedConnection({
+      n: 17,
+      slug: 'returns-desk',
+      state: 'live',
+      hours: 21,
+      by: alex,
+      input: {
+        displayName: 'Returns desk',
+        description: 'Parcels that customers send back, through the LiteLLM gateway of the web shop.',
+        system: {
+          kind: 'mcp',
+          url: 'https://litellm.contoso.com/returns/mcp',
+          publisher: 'Contoso',
+          reachable: 'internet',
+          serverName: 'returns',
+          serverVersion: '1.2',
+          protocolVersion: '2025-11-25',
+          specUrl: '',
+          source: 'url',
+        },
+        path: 'registered',
+        gateway: { kind: 'other', product: 'litellm' },
+        signIn: signIn('entra', { scopes: ['api://contoso-returns/Returns.Read'] }),
+        tools: tools(RETURNS),
+        protection: protection({ purview: 'off', callsPerMinute: 0 }),
+        audience: groups(1),
+        business: business('Tell customers when they get their money back.', 'general'),
+      },
+    }),
   ];
 }
 
@@ -805,6 +962,7 @@ export async function seedSample(store: Store): Promise<void> {
       audience: groups(0),
       titleId: 'T_sample-employee-desk',
       appId: '60000000-0000-4000-8000-000000000001',
+      copilotId: 'desk',
       package: { sha256: '9f2c4e1ab07d', bytes: 18_432, at: ago(29) },
       evidence: [
         {
@@ -998,7 +1156,7 @@ export function startSampleRunner(app: FastifyInstance): () => void {
         await new Promise((r) => setTimeout(r, 1500));
         continue;
       }
-      const { job, bundle, network } = assignment;
+      const { job, bundle, network, server } = assignment;
       const test: [string, string, string][] = network
         ? [['network', 'Test the way in', "Microsoft's network test"]]
         : [];
@@ -1007,35 +1165,55 @@ export function startSampleRunner(app: FastifyInstance): () => void {
           ? [['delete', 'Withdraw from Microsoft 365', 'wiqd plugin delete --title-id T_sample']]
           : job.kind === 'network.test'
             ? test
-            : job.kind === 'connector.create'
-              ? [
-                  ...test,
-                  [
-                    'create',
-                    network ? "Create it in Cowork's environment" : 'Create it in Agent 365',
-                    'wiqd connector add --input-file connector.json',
-                  ],
-                ]
-              : [
-                  ['create', 'Create the project', `wiqd plugin create --name ${bundle?.slug}`],
-                  ['skills', `Add ${count(bundle?.skills.length ?? 0, 'skill')}`, 'wiqd plugin add skill'],
-                  [
-                    'connections',
-                    `Add ${count(bundle?.connectors.length ?? 0, 'connection')}`,
-                    'wiqd plugin add connector',
-                  ],
-                  ['validate', 'Validate', 'wiqd plugin validate --mode source'],
-                  ...(job.kind === 'plugin.deploy'
-                    ? ([
-                        ['provision', 'Deploy to Microsoft 365', 'wiqd plugin provision --env dev'],
-                        ['share', 'Share with people', 'wiqd plugin share --scope users'],
-                      ] as [string, string, string][])
-                    : ([['package', 'Build the package', 'wiqd plugin package --offline']] as [
-                        string,
-                        string,
-                        string,
-                      ][])),
-                ];
+            : job.kind === 'server.close'
+              ? [['close', 'Remove it at Microsoft', 'externalMcpServers/delete']]
+              : server?.register
+                ? [
+                    ['apps', 'Create its apps in Microsoft Entra', 'Microsoft Entra'],
+                    ['register', 'Register it in Agent 365', 'externalMcpServers/add'],
+                    ['consent', 'Agree to what it may do', 'Microsoft Entra'],
+                    ['clear', 'Clear away failed attempts', 'Microsoft Entra'],
+                  ]
+                : server
+                  ? [
+                      ...((server.built
+                        ? [
+                            ['connectors', 'Prepare its connectors', 'Dataverse: connectors'],
+                            ['build', 'Build the server', 'MCPManagement: CreateMCPServer'],
+                          ]
+                        : []) as [string, string, string][]),
+                      ['consent', 'Agree to what it may do', 'Microsoft Entra'],
+                      ['check', 'Read its tools', 'tools/list'],
+                    ]
+                  : job.kind === 'connector.create'
+                    ? [
+                        ...test,
+                        [
+                          'create',
+                          network ? "Create it in Cowork's environment" : 'Create it at Microsoft',
+                          'wiqd connector add --input-file connector.json',
+                        ],
+                      ]
+                    : [
+                        ['create', 'Create the project', `wiqd plugin create --name ${bundle?.slug}`],
+                        ['skills', `Add ${count(bundle?.skills.length ?? 0, 'skill')}`, 'wiqd plugin add skill'],
+                        [
+                          'connections',
+                          `Add ${count(bundle?.connectors.length ?? 0, 'connection')}`,
+                          'wiqd plugin add connector',
+                        ],
+                        ['validate', 'Validate', 'wiqd plugin validate --mode source'],
+                        ...(job.kind === 'plugin.deploy'
+                          ? ([
+                              ['provision', 'Deploy to Microsoft 365', 'wiqd plugin provision --env dev'],
+                              ['share', 'Share with people', 'wiqd plugin share --scope users'],
+                            ] as [string, string, string][])
+                          : ([['package', 'Build the package', 'wiqd plugin package --offline']] as [
+                              string,
+                              string,
+                              string,
+                            ][])),
+                      ];
       const steps: JobStep[] = titles.map(([id, title, command]) => ({
         id,
         title,
@@ -1048,6 +1226,12 @@ export function startSampleRunner(app: FastifyInstance): () => void {
         Object.assign(step, { state: 'running', at: new Date().toISOString() });
         await post(`/jobs/${job.id}/progress`, { steps });
         await new Promise((r) => setTimeout(r, 700));
+        if (step.id === 'build') await post(`/connections/${job.subjectId}/build`, { connectors: {} });
+        if (step.id === 'check') await post(`/connections/${job.subjectId}/opened`, {});
+        if (step.id === 'consent' && server?.register) {
+          const made = { name: `${server.register.name}_417`, appId: '90000000-0000-4000-8000-000000000098' };
+          await post(`/connections/${job.subjectId}/registered`, made);
+        }
         step.state = 'done';
         if (step.id === 'share' && bundle) {
           const { scope, emails } = bundle.share;
@@ -1083,12 +1267,63 @@ const ANSWERS: Record<string, string> = {
   list_my_expenses: 'Hotel in Lisbon  USD 412  Approved\nTrain to Porto  USD 38  Waiting for your manager',
   get_policy_limit: 'A hotel night may cost up to USD 260.',
   submit_expense: 'Sent to your manager. Report EX-2207.',
+  search_prices: 'Azure Container Apps  Standard vCPU Active Usage  East US 2  0.000024 USD per second',
+  DateInXWorkingDays: '2027-01-18',
+  NextWorkingDay: '2027-01-05',
+  visit_weather_now: 'Seattle, WA: 43 °F, light rain. Wind 9 mph from the south.',
+  visit_customers: 'Fourth Coffee  Seattle  (206) 555-0142\nAdventure Works  Portland  (503) 555-0119',
+  visit_calendar: 'No meetings',
+  visit_draft_email: 'Saved as a draft. Nothing was sent.',
+  visit_price_list: 'Azure Container Apps  Standard vCPU Active Usage  East US 2  0.000024 USD per second',
+  list_inspections: 'Portland  December 11, 2026  passed\nTacoma  December 3, 2026  1 finding, fixed',
   list_prices: 'Standard_D2s_v5  East US 2  0.096 USD per hour\nStandard_D4s_v5  East US 2  0.192 USD per hour',
+};
+
+const act = (id: string, title: string, description: string, access: Action['access'] = 'read'): Action => ({
+  id,
+  title,
+  description,
+  access,
+});
+/** What a few connectors can do, for a server that somebody builds. */
+const ACTIONS: Record<string, Action[]> = {
+  shared_msnweather: [
+    act('CurrentWeather', 'Current weather', 'The weather in a place right now.'),
+    act('TodaysForecast', 'Todays forecast', 'The forecast for today.'),
+    act('TomorrowsForecast', 'Tomorrows forecast', 'The forecast for tomorrow.'),
+  ],
+  shared_salesforce: [
+    act('GetItems', 'Get records', 'Lists records of one kind, such as accounts.'),
+    act('GetItem', 'Get record', 'Gets one record.'),
+    act('PostItem_V2', 'Create record', 'Creates a record.', 'write'),
+    act('PatchItem_V3', 'Update record', 'Changes a record.', 'write'),
+    act('DeleteItem', 'Delete record', 'Deletes a record.', 'destructive'),
+  ],
+  graph: [
+    act('graph.getMe', 'Get my profile', 'The profile of the person who asks.'),
+    act('graph.getMyManager', 'Get my manager', 'The manager of the person who asks.'),
+    act('graph.listCalendarView', 'List calendar view', 'Meetings between two points in time.'),
+    act('graph.mail.createMessage', 'Create draft message', 'Saves a draft email. It sends nothing.', 'write'),
+    act('graph.mail.sendMail', 'Send mail', 'Sends an email right away.', 'write'),
+  ],
+  dataverse: [
+    act('ListTables', 'List tables', 'Every table in the environment.'),
+    act('McpExecuteSqlQuery', 'Mcp execute sql query', 'Reads rows with one SELECT statement.'),
+    act('McpCreateRecord', 'Mcp create record', 'Adds a row to a table.', 'write'),
+  ],
+  other: [
+    act('ListItems', 'List items', 'Lists items.'),
+    act('GetItem', 'Get item', 'Gets one item.'),
+    act('CreateItem', 'Create item', 'Creates an item.', 'write'),
+  ],
 };
 
 export function sampleCloud(): Cloud {
   const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
   const demos = new SampleDemos();
+  const copilot = new SampleCopilot(
+    new Map(sampleConnections().map((c) => [c.displayName, c.deployed?.endpoint ?? c.system.url])),
+  );
   const seeded = new Set(sampleConnections().map((c) => c.id));
   /** Nobody has used a connection that a visitor just made. */
   const arrivals = (c: Connection) =>
@@ -1111,6 +1346,14 @@ export function sampleCloud(): Cloud {
     'learn.microsoft.com': { raw: LEARN, name: 'Microsoft Learn' },
     'hr-crm.contoso.com': { raw: HR_CRM_NOW, name: 'Contoso HR and CRM' },
   };
+  /** The registered systems that an administrator has approved since, by address. */
+  const approved = new Set<string>();
+  /** Tools of the servers that were built in Agent 365, by address. */
+  const built = new Map(
+    sampleConnections()
+      .filter((c) => isBuilt(c))
+      .map((c) => [c.system.url, c.tools]),
+  );
   const servers = (g: GatewaySummary): GatewayServer[] =>
     [...published.values()]
       .filter((c) => azureGateway(c)!.id === g.id)
@@ -1280,9 +1523,42 @@ export function sampleCloud(): Cloud {
       // What the supplier changed stays changed, until somebody decides about it.
       return c.tools.map((t) => ({ ...(c.pending.find((p) => p.name === t.name) ?? t), held: false }));
     },
-    async registered() {
+    async actions(_, { kind, ref }) {
+      await wait(500);
+      return kind === 'connector' ? (ACTIONS[ref] ?? ACTIONS.other!) : ACTIONS[kind]!;
+    },
+    async build(_, c) {
+      await wait(500);
+      built.set(c.system.url, c.tools);
+      return { appId: '90000000-0000-4000-8000-000000000099' };
+    },
+    async demolish(_, url) {
+      built.delete(url);
+    },
+    litellmKey: async () => 'sk-made-up-key-for-the-made-up-tenant',
+    async registered(_, { system }) {
       await wait(600);
-      return EXPENSES.map((t) => toTool(t));
+      const { url } = system;
+      const own = system.builtFrom?.find((p) => p.kind === 'mcp')?.ref;
+      if (own) {
+        // The made-up administrator needs a moment, so the first look comes too early.
+        if (!approved.has(url)) {
+          approved.add(url);
+          throw notApproved();
+        }
+        return demos.tools(new URL(own).pathname.split('/')[1]!).map((t) => toTool(t));
+      }
+      const made = built.get(url);
+      if (made) return callable(made).map((t) => ({ ...t, inputSchema: { type: 'object', properties: {} } }));
+      const name = nameInAgent365(url);
+      const raw = name.startsWith('mcp_Calculate')
+        ? WORKDAYS
+        : name.startsWith('mcp_')
+          ? CRM
+          : name === 'ext_plantsafety'
+            ? SAFETY
+            : EXPENSES;
+      return raw.map((t) => toTool(t));
     },
     async call(user, c, tool, args): Promise<CallOutcome> {
       await wait(450);
@@ -1360,6 +1636,21 @@ export function sampleCloud(): Cloud {
         status: 'allowedForSome',
       },
     ],
+    ask: (user, question) => copilot.ask(user.upn, question),
+    resume: (user, run, answer) => copilot.resume(user.upn, run, answer),
+    async trail(_, at) {
+      await wait(500);
+      return copilot.trail(at);
+    },
+    async ready() {
+      await wait(500);
+      return [
+        { id: 'copilot', state: 'on', detail: 'Copilot knows this Studio.' },
+        { id: 'audit', state: 'on', detail: 'Purview lets you search.' },
+        { id: 'inventory', state: 'on', detail: 'Defender lists 214 agents and plugins.' },
+        { id: 'activities', state: 'off', detail: 'Not one activity in the last week.' },
+      ];
+    },
     startAudit: async () => 'a0000000-0000-4000-8000-000000000001',
     async readAudit(_, __, next) {
       await wait(400);
@@ -1432,7 +1723,10 @@ export function sampleCloud(): Cloud {
       ];
       // Like Purview, it answers one page at a time and in no particular order.
       const page = next ? 1 : 0;
-      return { state: 'done', records: all.filter((_, i) => i % 2 === page), next: page ? '' : 'page=2' };
+      const older = all.filter((_, i) => i % 2 === page);
+      return page
+        ? { state: 'done', records: older, next: '' }
+        : { state: 'done', records: [...copilot.records(), ...older], next: 'page=2' };
     },
     async activity(_, hours): Promise<CallLog> {
       const older = sampleCalls(hours);

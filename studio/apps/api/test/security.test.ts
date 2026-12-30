@@ -255,6 +255,30 @@ it('reads from an audit record which tools ran, what the person allowed, and why
     { ...tool, answer: 'once' },
   ]);
 
+  // Outside of Cowork, a tool is the end of an ID, and the name says that it is a connector.
+  const chat = readRecord({
+    operation: 'CopilotInteraction',
+    auditData: {
+      CopilotEventData: {
+        AppHost: 'ThirdPartyCopilot',
+        ConversationId: '9dc8817b',
+        AISystemPlugin: [
+          { Name: 'BuiltIn', Id: 'BingWebSearch' },
+          { Name: 'FederatedConnector_Contoso HR and CRM', Id: 'b829' },
+          { Name: 'FederatedConnector_Contoso HR and CRM', Id: 'b829.contoso_list_my_cases' },
+        ],
+        Messages: [{ isPrompt: true, JailbreakDetected: true }, { isPrompt: false }],
+      },
+    },
+  });
+  expect(chat).toMatchObject({
+    plugins: ['Contoso HR and CRM'],
+    tools: [{ server: 'Contoso HR and CRM', tool: 'contoso_list_my_cases' }],
+    conversation: '9dc8817b',
+    tricked: true,
+  });
+  expect(answer).toMatchObject({ conversation: '', tricked: false });
+
   const call = readRecord({
     operation: 'ExecuteToolByGateway',
     auditData: { ToolServerName: 'ext_hr', ToolName: 'book_leave', ErrorMessage: 'No such day.' },

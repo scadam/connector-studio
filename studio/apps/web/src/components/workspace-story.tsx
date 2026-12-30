@@ -5,14 +5,19 @@ import {
   Edit20Regular,
   GridDots20Regular,
   Open16Regular,
+  PlugConnected20Regular,
+  Sparkle16Regular,
 } from '@fluentui/react-icons';
-import type { Connection, Plugin, Workspace } from '@studio/core';
+import { answererOf, type Connection, type Plugin, type Workspace } from '@studio/core';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import type { Etag } from '../lib/api.ts';
+import { api, type Etag } from '../lib/api.ts';
+import { useAsker } from '../lib/asking.ts';
 import { startBuilding } from '../lib/building.ts';
+import { useQuery } from '../lib/query.ts';
 import { useStudio } from '../lib/studio.ts';
 import { AreaIcon } from './area.tsx';
+import { gapsOf } from './connect-first.tsx';
 import { areaOf } from './switcher.tsx';
 import { Button } from './ui.tsx';
 import { BuildDialog, EditDialog, RestartDialog } from './workspace-dialogs.tsx';
@@ -62,6 +67,13 @@ export function WorkspaceStory({
   const build = me.rights.includes('build');
   const ready = plugins.filter((p) => p.state === 'deployed');
   const [plugin] = ready;
+  const asker = useAsker();
+  /** Until the person has connected their account, Copilot leaves the plugins out. */
+  const unconnected = ready.some((p) => gapsOf(asker(p)).length);
+  const demos = useQuery('demos', api.demos).data ?? [];
+  /** The plugin that a question is for. Any other one would only confuse Copilot. */
+  const answerer = (ask: Workspace['asks'][number]) =>
+    answererOf(ask, ready, { connections, workspaces: [w], demos })?.name ?? '';
   return (
     <div className="stack home-copy story-copy" ref={column}>
       <div className="row">
@@ -103,6 +115,16 @@ export function WorkspaceStory({
                   </span>
                   {a.uses.length ? <small className="muted clip">{a.uses.join(', ')}</small> : null}
                 </span>
+                {plugin ? (
+                  <Link
+                    className="btn quiet icon"
+                    to={`/show?${new URLSearchParams({ q: a.text, with: answerer(a) })}`}
+                    aria-label={`Ask it here: ${a.text}`}
+                    title="Ask it here, and see what happens"
+                  >
+                    <Sparkle16Regular />
+                  </Link>
+                ) : null}
                 <Button
                   kind="quiet"
                   size="icon"
@@ -118,14 +140,19 @@ export function WorkspaceStory({
       ) : null}
       <div className="row home-more">
         {plugin ? (
-          <a
-            className="chip on"
-            href={plugin.shareLink || 'https://m365.cloud.microsoft/cowork'}
-            target="_blank"
-            rel="noreferrer"
-          >
-            Open Copilot <Open16Regular />
-          </a>
+          <>
+            <Link className={`chip ${unconnected ? 'on' : ''}`} to="/show?view=ready">
+              <PlugConnected20Regular /> Get ready
+            </Link>
+            <a
+              className={`chip ${unconnected ? '' : 'on'}`}
+              href={plugin.shareLink || 'https://m365.cloud.microsoft/cowork'}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open Copilot <Open16Regular />
+            </a>
+          </>
         ) : null}
         {build && config.demos.public && connections.some((c) => c.demo) ? (
           <button type="button" className="chip" onClick={() => setAsking('restart')}>
@@ -137,9 +164,11 @@ export function WorkspaceStory({
             <Edit20Regular /> {w.asks.length ? 'Change it' : 'Add questions'}
           </button>
         ) : null}
-        <button type="button" className="chip" onClick={() => void navigate('/workspaces')}>
-          <GridDots20Regular /> Other demos
-        </button>
+        {plugin ? null : (
+          <button type="button" className="chip" onClick={() => void navigate('/workspaces')}>
+            <GridDots20Regular /> Other demos
+          </button>
+        )}
       </div>
       {asking === 'restart' ? (
         <RestartDialog workspace={w} connections={connections} onClose={() => setAsking(null)} />

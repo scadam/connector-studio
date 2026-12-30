@@ -5,8 +5,10 @@ import {
   Edit20Regular,
   Flash20Regular,
   History20Regular,
+  HourglassHalf20Regular,
   Key20Regular,
   NetworkCheck20Regular,
+  Open16Regular,
   Pause20Regular,
   Play20Regular,
   PuzzlePiece20Regular,
@@ -18,6 +20,7 @@ import {
   approvalStatus,
   asksOf,
   audienceOf,
+  awaitsAdmin,
   azureGateway,
   callable,
   calledByCopilot,
@@ -29,16 +32,21 @@ import {
   describeFlow,
   endsSoon,
   exampleIn,
+  factsOf,
   type Has,
+  isBuilt,
+  isExact,
+  isInAgent365,
+  isMade,
   isManaged,
   isOwnGateway,
   isPublished,
   isReady,
-  isRegistered,
   isSimple,
+  listOf,
+  methodOf,
   newTools,
   onlyCowork,
-  PATH_FACTS,
   pointsOf,
   RENEW,
   type Tool,
@@ -48,6 +56,7 @@ import {
 } from '@studio/core';
 import { useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { ApproveDialog, WaitLine } from '../components/admin-first.tsx';
 import { Compare, type Input, inputsOf, neededBy } from '../components/compare.tsx';
 import { answersFor, Mark, Meters } from '../components/controls.tsx';
 import { Flow } from '../components/flow.tsx';
@@ -68,18 +77,16 @@ import {
   StatusPill,
   Tabs,
 } from '../components/ui.tsx';
-import { api, type CallOutcome, type Etag, openFile, readAgain } from '../lib/api.ts';
+import { api, ApiError, type CallOutcome, type Etag, openFile, readAgain } from '../lib/api.ts';
 import { ago, count, day, newest, tally, time } from '../lib/format.ts';
 import { setQuery, useAction, useQuery } from '../lib/query.ts';
 import { useStudio } from '../lib/studio.ts';
+import { tokenForSystem } from '../lib/auth.ts';
 import { signInAt } from '../lib/visit.ts';
 import { useWorkspace } from '../lib/workspace.ts';
 import { ToolRow } from './connect-steps.tsx';
 import { SecretDialog } from './connect.tsx';
 import { RouteView } from './route.tsx';
-
-/** Connections that WIQD makes, and that Microsoft runs from then on. */
-const isMade = (c: Connection) => isManaged(c.path) && !isRegistered(c);
 
 type View = 'overview' | 'route' | 'tools' | 'test' | 'history';
 
@@ -87,13 +94,13 @@ type View = 'overview' | 'route' | 'tools' | 'test' | 'history';
 const purposeOf = (view: View, c: Connection): string =>
   ({
     overview: 'What Copilot reaches here, who the system sees, and what protects it.',
-    route: PATH_FACTS[c.path].line,
+    route: factsOf(c).line,
     tools: `A tool is one thing that the system can do. ${
-      isPublished(c)
+      isExact(c)
         ? 'Copilot sees only the ones that are switched on here.'
-        : isRegistered(c)
+        : isInAgent365(c) && methodOf(c) !== 'ready'
           ? 'Copilot sees every one that no administrator blocked.'
-          : 'On this path, Copilot sees all of them.'
+          : 'Here, Copilot sees all of them.'
     }`,
     test: 'Make sure that it works before people use it.',
     history: 'Everything that happened to this connection, and who did it.',
@@ -114,7 +121,7 @@ export function ConnectionPage() {
     );
   }
   if (!c) return <Loading />;
-  const { status, warning } = PATH_FACTS[c.path];
+  const { status, warning } = factsOf(c);
   return (
     <div className="screen explained">
       <header className="head">
@@ -161,6 +168,7 @@ function Actions({ c }: { c: Etag<Connection> }) {
   const navigate = useNavigate();
   const [asking, setAsking] = useState(false);
   const [confirm, setConfirm] = useState<'retire' | 'delete' | null>(null);
+  const [approving, setApproving] = useState(false);
   const keep = (next: Etag<Connection>) => {
     setQuery(`connection-${c.id}`, next, 'overview', 'connections');
     return next;
@@ -180,7 +188,7 @@ function Actions({ c }: { c: Etag<Connection> }) {
     (n) =>
       n.state === 'live' && !isMade(n)
         ? finding(n)
-        : `WIQD is creating it in ${n.path === 'extended' ? "Cowork's environment" : 'Agent 365'}.`,
+        : `WIQD is creating it ${n.path === 'extended' ? "in Cowork's environment" : 'at Microsoft'}.`,
   );
   const [remove] = useAction(async () => {
     await api.deleteConnection(c.id);
@@ -198,7 +206,7 @@ function Actions({ c }: { c: Etag<Connection> }) {
   const renewable = needsSecret && c.state === 'live' && approved;
   const signedOut = renewable && c.evidence.find((e) => e.kind === 'gateway')?.result === 'fail';
   const main = !build ? null : c.state === 'retired' ? null : c.review.state === 'waiting' ? (
-    me.rights.includes('approve') && <Button onClick={() => void navigate(`/governance?id=${c.id}`)}>Review</Button>
+    me.rights.includes('approve') && <Button onClick={() => void navigate(`/govern?id=${c.id}`)}>Review</Button>
   ) : c.state === 'paused' ? (
     <Button busy={busy} icon={<Play20Regular />} onClick={() => void act('resume')}>
       Resume
@@ -216,6 +224,10 @@ function Actions({ c }: { c: Etag<Connection> }) {
   ) : !approved ? (
     <Button onClick={() => void navigate(`/connect?id=${c.id}&step=review`)}>
       {c.state === 'draft' ? 'Finish' : 'Get approval'}
+    </Button>
+  ) : awaitsAdmin(c) ? (
+    <Button icon={<HourglassHalf20Regular />} onClick={() => setApproving(true)}>
+      Get it approved
     </Button>
   ) : (
     <Button icon={<PuzzlePiece20Regular />} onClick={() => void navigate(`/plugins/new?connection=${c.id}`)}>
@@ -257,6 +269,7 @@ function Actions({ c }: { c: Etag<Connection> }) {
           )}
         </Menu>
       ) : null}
+      {approving ? <ApproveDialog connection={c} onClose={() => setApproving(false)} /> : null}
       {asking ? (
         <SecretDialog
           asks={asksOf(c.signIn)}
@@ -294,10 +307,12 @@ function Actions({ c }: { c: Etag<Connection> }) {
                 ? 'The address on your gateway is removed, so nothing can call it. The history stays.'
                 : `New plugins can no longer use it. The history stays.${
                     isMade(c)
-                      ? ` The connection itself stays in ${c.path === 'extended' ? "Cowork's environment" : 'Agent 365'} with nothing using it, because WIQD has no way to delete one yet.`
-                      : isRegistered(c)
-                        ? ' The system stays registered in Agent 365, where an administrator can remove it.'
-                        : ''
+                      ? ` The connection itself stays ${c.path === 'extended' ? "in Cowork's environment" : 'at Microsoft'} with nothing using it, because WIQD has no way to delete one yet.`
+                      : isBuilt(c)
+                        ? ' The server in Agent 365 is deleted.'
+                        : isInAgent365(c) && methodOf(c) !== 'ready'
+                          ? ' The system stays registered in Agent 365, where an administrator can remove it.'
+                          : ''
                   }`}
           </p>
         </Dialog>
@@ -321,11 +336,13 @@ function Overview({ c }: { c: Connection }) {
     ['Copilot calls', calledByCopilot(c)],
     [
       'System',
-      isRegistered(c)
-        ? 'Its address is in Agent 365'
-        : isReady(c) && isOwnGateway(c.path)
-          ? 'Its address is in your gateway'
-          : c.system.url,
+      c.system.builtFrom.length
+        ? listOf(c.system.builtFrom.map((p) => p.name))
+        : isInAgent365(c)
+          ? 'Its address is in Agent 365'
+          : isReady(c) && isOwnGateway(c.path)
+            ? 'Its address is in your gateway'
+            : c.system.url,
     ],
     ['Owner', c.business.owner?.name ?? 'None'],
     ['Data', label ? `${classOf(c)}, labeled ${label}` : classOf(c)],
@@ -391,9 +408,13 @@ function Overview({ c }: { c: Connection }) {
               ? approved
                 ? 'Your gateway publishes these and nothing else.'
                 : 'Once somebody approves them, your gateway publishes these and nothing else.'
-              : open.length
-                ? `Copilot can reach all ${c.tools.length}, because ${isRegistered(c) ? 'nobody blocked the others in the admin center' : isOwnGateway(c.path) ? 'your gateway offers the others too' : 'no gateway hides the others'}.`
-                : 'Copilot reads the tool list from the server each time, so a new tool works right away.'}
+              : isExact(c)
+                ? isBuilt(c)
+                  ? 'The server has these tools and nothing else.'
+                  : 'The connection has these operations and nothing else.'
+                : open.length
+                  ? `Copilot can reach all ${c.tools.length}, because ${isInAgent365(c) && methodOf(c) !== 'ready' ? 'nobody blocked the others in the admin center' : isOwnGateway(c.path) ? 'your gateway offers the others too' : 'no gateway hides the others'}.`
+                  : 'Copilot reads the tool list from the server each time, so a new tool works right away.'}
           </p>
           <ul className="ticks">
             {TICKS.map(({ id, say }) => (
@@ -405,7 +426,9 @@ function Overview({ c }: { c: Connection }) {
                     ? `At most ${c.protection.callsPerMinute} calls a minute for each person`
                     : id === 'calls' && c.gateway && isSimple(c.gateway)
                       ? 'Your gateway keeps no log by itself'
-                      : (say[controls[id].has] ?? controls[id].text)
+                      : (isManaged(c.path) ? AT_MICROSOFT[id]?.[controls[id].has] : '') ||
+                        say[controls[id].has] ||
+                        controls[id].text
                 }
               />
             ))}
@@ -415,7 +438,7 @@ function Overview({ c }: { c: Connection }) {
             <Meters controls={controls} />
           </Link>
           {through && c.gateway?.kind === 'ai-gateway' ? (
-            <Link className="row roomy-only small" to="/purview?view=checks">
+            <Link className="row roomy-only small" to="/secure?view=checks">
               {count(calls.all, 'call')} in the last day, {calls.stopped.toLocaleString()} stopped
             </Link>
           ) : null}
@@ -476,6 +499,16 @@ const TICKS: { id: ControlId; say: Partial<Record<Has, string>> }[] = [
   },
   { id: 'limit', say: { yes: 'Your gateway can limit the calls', no: 'No limit on calls' } },
 ];
+/** The same answers where Microsoft itself calls the system, and no gateway of the customer's has a part in it. */
+const AT_MICROSOFT: Partial<Record<ControlId, Partial<Record<Has, string>>>> = {
+  calls: { no: 'No record of the single calls' },
+  threats: { unknown: 'Nobody says whether Defender reads the calls' },
+  tool: {
+    yes: 'A single tool can be blocked or taken out',
+    partly: 'Only approved operations are in it',
+    unknown: 'Nobody says whether a single tool can be blocked',
+  },
+};
 const Tick = ({ text, control }: { text: string; control: Control }) => (
   <li title={control.note}>
     <Mark control={control} />
@@ -491,7 +524,7 @@ function Tools({ c }: { c: Etag<Connection> }) {
     return next;
   };
   /** Some systems list their tools only for people with an account there, who then sign in on the supplier's page. */
-  const supplied = c.signIn.kind === 'oauth-dynamic' && !isPublished(c) && !isRegistered(c);
+  const supplied = c.signIn.kind === 'oauth-dynamic' && !isPublished(c) && !isInAgent365(c);
   const away = useRef<AbortController | null>(null);
   const [scan, scanning] = useAction(
     async () => {
@@ -516,11 +549,11 @@ function Tools({ c }: { c: Etag<Connection> }) {
       Number(b.enabled) - Number(a.enabled),
   );
   const decide = me.rights.includes('approve') ? (
-    <Link className="btn" to={`/governance?view=changes&id=${c.id}`}>
+    <Link className="btn" to={`/govern?view=changes&id=${c.id}`}>
       Decide about it
     </Link>
   ) : (
-    <Note>An approver decides about it, under Governance.</Note>
+    <Note>An approver decides about it, under Govern.</Note>
   );
   return (
     <div className="split">
@@ -583,7 +616,7 @@ function Tools({ c }: { c: Etag<Connection> }) {
             <h2 className="clip">{toolTitle(tool)}</h2>
             <div className="row">
               <Pill tone={tool.access === 'read' ? '' : 'info'}>{ACCESS_LABEL[tool.access]}</Pill>
-              {isPublished(c) || tool.enabled ? (
+              {isExact(c) || tool.enabled ? (
                 <Pill tone={tool.enabled ? 'ok' : ''}>{tool.enabled ? 'On' : 'Off'}</Pill>
               ) : (
                 <Pill tone="warn">Not approved, still reachable</Pill>
@@ -647,7 +680,21 @@ const choicesOf = (input: Input) => (input.type === 'boolean' ? ['true', 'false'
 /** How many details of a tool fit above its answer. */
 const FIELDS = 4;
 
+/** Opens the steps that an administrator has to take. */
+function WaitFor({ c }: { c: Connection }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <WaitLine connection={c} onOpen={() => setOpen(true)} />
+      {open ? <ApproveDialog connection={c} onClose={() => setOpen(false)} /> : null}
+    </>
+  );
+}
+
 function Test({ c }: { c: Etag<Connection> }) {
+  const { config } = useStudio();
+  /** One of the demo systems, for which the Studio can use the person's own token. */
+  const own = c.demo !== '' && c.signIn.scopes[0] === config.demos.scope;
   const [name, setName] = useState(callable(c.tools)[0]?.name ?? c.tools[0]?.name ?? '');
   const [values, setValues] = useState<Record<string, string>>({});
   const [from, setFrom] = useState(0);
@@ -670,6 +717,8 @@ function Test({ c }: { c: Etag<Connection> }) {
     : [];
   const [confirming, setConfirming] = useState(false);
   const [reading, setReading] = useState(false);
+  /** Where this person connects to a system, once, before Agent 365 calls it for them. */
+  const [connect, setConnect] = useState('');
   const [run, busy] = useAction(async (confirmed: boolean) => {
     if (!tool) return;
     setConfirming(false);
@@ -679,11 +728,19 @@ function Test({ c }: { c: Etag<Connection> }) {
       const text = given(key, input).trim();
       if (text) args[key] = valueOf(key, text, input);
     }
-    setResult(await api.call(c.id, tool.name, args, confirmed));
+    setConnect('');
+    try {
+      const token = own ? await tokenForSystem(config.demos.scope) : '';
+      setResult(await api.call(c.id, tool.name, args, confirmed, token));
+    } catch (error) {
+      const link = error instanceof ApiError && error.code === 'connect_first' ? error.data.link : '';
+      if (typeof link !== 'string' || !link) throw error;
+      setConnect(link);
+    }
     void api.connection(c.id).then((next) => setQuery(`connection-${c.id}`, next));
   });
 
-  if (c.path === 'extended' && !isRegistered(c)) {
+  if (c.path === 'extended' && !isInAgent365(c)) {
     return (
       <Empty
         icon={<NetworkCheck20Regular />}
@@ -710,7 +767,13 @@ function Test({ c }: { c: Etag<Connection> }) {
       </Empty>
     );
   }
-  if (isMade(c) || (isReady(c) && !isRegistered(c) && c.signIn.kind !== 'none')) {
+  if (awaitsAdmin(c))
+    return (
+      <Empty title="An administrator has to approve it first">
+        <WaitFor c={c} />
+      </Empty>
+    );
+  if (isMade(c) || (isReady(c) && !isInAgent365(c) && c.signIn.kind !== 'none' && !own)) {
     return (
       <Empty
         icon={<Flash20Regular />}
@@ -736,7 +799,7 @@ function Test({ c }: { c: Etag<Connection> }) {
   const reached = result
     ? result.outcome === 'stopped'
       ? {
-          node: result.code.startsWith('ToolEvaluation') ? 'purview' : isRegistered(c) ? 'agent365' : 'gateway',
+          node: result.code.startsWith('ToolEvaluation') ? 'purview' : isInAgent365(c) ? 'agent365' : 'gateway',
           stopped: true,
         }
       : { node: 'system', stopped: false }
@@ -746,7 +809,7 @@ function Test({ c }: { c: Etag<Connection> }) {
       <section className="card pad fill test-form">
         <div className="row">
           <h2 className="grow">Call a tool as yourself</h2>
-          {through || isRegistered(c) ? (
+          {through || isInAgent365(c) ? (
             <span className="small muted">Goes through {azureGateway(c)?.name ?? "Microsoft's gateway"}</span>
           ) : null}
         </div>
@@ -863,6 +926,19 @@ function Test({ c }: { c: Etag<Connection> }) {
               ) : null}
             </div>
             {result.text ? <pre className="answer">{result.text}</pre> : null}
+          </div>
+        ) : connect ? (
+          <div className="outcome stopped rise" role="status">
+            <div className="row">
+              <LevelIcon level="warn" />
+              <b className="grow">You aren't connected to this system yet.</b>
+              <a className="btn compact" href={connect} target="_blank" rel="noreferrer">
+                Connect once <Open16Regular />
+              </a>
+            </div>
+            <p className="small muted">
+              Every person does this for themselves, in Power Platform. Then come back and run it again.
+            </p>
           </div>
         ) : (
           <div className="outcome waiting">

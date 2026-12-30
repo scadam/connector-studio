@@ -1,5 +1,6 @@
 import { hostname } from 'node:os';
 import type { Job, JobStep, NetworkTest, PluginBundle } from '@studio/core';
+import { closeServer, type Closing, openServer, type ServerTarget, stepsFor } from './agent365.ts';
 import type { Azure } from './azure.ts';
 import { START } from './home.ts';
 import { StudioApi, StudioError } from './hosted.ts';
@@ -12,6 +13,10 @@ interface Assignment {
   job: Job;
   bundle?: PluginBundle;
   connector?: ManagedConnector;
+  /** Set when the work is about a server in Agent 365. */
+  server?: ServerTarget;
+  /** Set when something has to go at Microsoft. */
+  close?: Closing;
   /** Set when the work is about a connection that runs inside the customer's network. */
   network?: NetworkTarget;
   titleId?: string;
@@ -45,9 +50,12 @@ const TITLES: Record<Job['kind'], [string, string][]> = {
   'plugin.withdraw': [['withdraw', 'Withdraw it']],
   'connector.create': [
     ['prepare', 'Check the details'],
-    ['create', 'Create it in Agent 365'],
+    ['create', 'Create it at Microsoft'],
     ['return', 'Finish sign-in'],
   ],
+  // They depend on the server. See stepsFor.
+  'server.open': [],
+  'server.close': [['close', 'Remove it at Microsoft']],
   'network.test': [['network', 'Test the way in']],
   'catalog.sync': [['list', 'Read the catalog']],
 };
@@ -109,9 +117,10 @@ export class Runner {
     }
   }
 
-  private async handle(api: StudioApi, { job, bundle, connector, network, titleId }: Assignment): Promise<void> {
+  private async handle(api: StudioApi, assignment: Assignment): Promise<void> {
+    const { job, bundle, connector, server, close, network, titleId } = assignment;
     const machine = hostname();
-    const titles = job.kind === 'connector.create' && network ? INSIDE : TITLES[job.kind];
+    const titles = job.kind === 'connector.create' && network ? INSIDE : server ? stepsFor(server) : TITLES[job.kind];
     const steps = new Steps(titles, async (list) => {
       this.view = { ...this.view, steps: list };
       await api.call('POST', `/jobs/${job.id}/progress`, { machine, steps: list });
@@ -133,6 +142,10 @@ export class Runner {
         result = await withdraw(titleId, steps);
       } else if (job.kind === 'connector.create' && connector) {
         result = await createManaged(this.azure, connector, steps);
+      } else if (job.kind === 'server.open' && server) {
+        result = await openServer(this.azure, api, server, steps);
+      } else if (job.kind === 'server.close' && close) {
+        result = await closeServer(this.azure, close, steps);
       } else if (job.kind === 'catalog.sync') {
         result = { catalog: await steps.run('list', 'wiqd connector list', readCatalog) };
       }

@@ -1,4 +1,5 @@
 import type { PathId, Skill } from './model.ts';
+import type { Vendor } from './paths.ts';
 
 /*
  * Ready-made demos. Each one is a story that runs through several systems of the same made-up company, so its systems
@@ -14,15 +15,20 @@ export interface Part {
   inside?: boolean;
   /** Set for API Management, instead of the AI Gateway. */
   apim?: boolean;
+  /** Set for a gateway of another vendor, instead of the AI Gateway. */
+  vendor?: Vendor | undefined;
+  /** Set for a system that an administrator approves in Agent 365, instead of one that WIQD connects. */
+  registered?: boolean;
   /** Set where the path is the point. Everywhere else, a connection on another path does as well. */
   exact?: boolean;
 }
 
 /** What tells one part from another in the same demo. Where the path is the point, that is "contoso/private". */
-export function partKey({ system, path, inside, apim, exact }: Part): string {
+export function partKey({ system, path, inside, apim, vendor, registered, exact }: Part): string {
   if (!exact) return system;
-  const way = path === 'managed' || path === 'extended' ? path : apim ? 'apim' : inside ? 'private' : '';
-  return way ? `${system}/${way}` : system;
+  const microsoft = path === 'managed' || path === 'extended';
+  const way = microsoft ? path : (vendor ?? (apim ? 'apim' : inside ? 'private' : ''));
+  return [system, way, microsoft && registered ? 'registered' : ''].filter(Boolean).join('/');
 }
 
 export interface RecipePlugin {
@@ -37,6 +43,10 @@ export interface RecipePlugin {
   skills: Skill[];
   /** Whether it also brings the instructions that each system has of its own. */
   own: boolean;
+  /** Questions about the plugin as a whole. */
+  asks?: string[];
+  /** The skill that takes the questions about a system, for each one that people can ask this plugin about. */
+  handles?: Record<string, string>;
 }
 
 export interface Recipe {
@@ -86,22 +96,33 @@ const STANDARD: Recipe = {
     { system: 'monday', path: 'direct', exact: true },
     { system: 'contoso', path: 'gateway', apim: true, exact: true },
     { system: 'salesforce', path: 'gateway', apim: true, exact: true },
+    { system: 'hubspot', path: 'gateway', vendor: 'kong', exact: true },
     { system: 'contoso', path: 'registered', exact: true },
     { system: 'prices', path: 'registered', exact: true },
     { system: 'workday', path: 'registered', exact: true },
+    { system: 'zendesk', path: 'registered', vendor: 'litellm', exact: true },
     { system: 'contoso', path: 'registered', inside: true, exact: true },
     { system: 's4hana', path: 'registered', inside: true, exact: true },
     { system: 'learn', path: 'managed', exact: true },
     { system: 'servicenow', path: 'managed', exact: true },
+    { system: 'prices', path: 'managed', exact: true },
+    { system: 'jira', path: 'managed', registered: true, exact: true },
+    { system: 'workdays', path: 'managed', exact: true },
+    { system: 'visit', path: 'managed', exact: true },
     { system: 'contoso', path: 'extended', exact: true },
     { system: 'successfactors', path: 'extended', exact: true },
+    { system: 'netsuite', path: 'extended', registered: true, exact: true },
   ],
   asks: [
     { text: 'Compare the connections. Who did each system see, and where did the call come from?', uses: ['contoso'] },
     { text: 'How many leave days do I have left?', uses: ['contoso'] },
     { text: "What's waiting for me in Workday, and what should I look at first?", uses: ['workday'] },
     { text: 'When can we ship the Desk Dock again?', uses: ['s4hana'] },
-    { text: 'What is Copilot Cowork? Answer from Microsoft Learn.', uses: ['learn'] },
+    {
+      text: 'Can I visit our customer in Seattle next Tuesday? Check my calendar and the weather there.',
+      uses: ['visit'],
+    },
+    { text: "What's on my plate this week?", uses: ['monday'] },
   ],
   each: true,
   plugins: [
@@ -113,6 +134,8 @@ const STANDARD: Recipe = {
       needs: ['learn', 'contoso'],
       likes: [],
       own: false,
+      asks: [],
+      handles: { contoso: 'employee-help', learn: 'microsoft-answers' },
       skills: [
         {
           name: 'employee-help',
@@ -165,6 +188,7 @@ If the documentation doesn't cover the question, say so and suggest what to sear
       needs: ['learn', 'contoso'],
       likes: ['contoso/apim', 'contoso/private', 'contoso/extended', 'learn/managed'],
       own: false,
+      asks: ['Compare the connections. Who did each system see, and where did the call come from?'],
       skills: [
         {
           name: 'compare-connections',
@@ -188,6 +212,112 @@ Run them all, even if one fails.
 Give one table with a row for each call: the connection, whether it worked, who the system saw, and the address that called it. For the Microsoft Learn searches, write "No sign-in" as the person.
 
 Then say in one sentence what differs between the calls to {contoso}. An address that starts with 10. is a private one. Don't show IDs, tokens or full headers.`,
+        },
+      ],
+    },
+    {
+      name: 'Azure prices (demo)',
+      summary: 'Public prices of Azure, straight from a REST API.',
+      description:
+        'A sample plugin from Copilot Connector Studio. It looks up public retail prices of Azure services in a REST API that WIQD connected. Nobody had to build an MCP server for it.',
+      needs: ['prices/managed'],
+      likes: [],
+      own: false,
+      asks: [],
+      handles: { prices: 'azure-prices' },
+      skills: [
+        {
+          name: 'azure-prices',
+          description:
+            'Use when the user asks what an Azure service or a virtual machine costs, or wants to compare Azure prices between regions.',
+          body: `Find public retail prices of Azure services. Everything comes from {prices/managed}.
+
+1. Call \`search_prices\` with a filter on the service, the region and the kind of price. Example: serviceName eq 'Azure Container Apps' and armRegionName eq 'eastus2' and priceType eq 'Consumption'.
+2. If it finds nothing, check how the service is spelled, because capital letters matter. Then try once more with \`contains(productName, '...')\`.
+
+## How to answer
+
+- Say the price, its unit, the region and the currency.
+- If there are several prices, show them in a table, the cheapest first.
+- Say that these are public prices, without anybody's own discounts.
+- If nothing fits, say so. Don't answer from memory.`,
+        },
+      ],
+    },
+    {
+      name: 'Working days (demo)',
+      summary: 'Deadlines in working days, with a ready-made connector.',
+      description:
+        'A sample plugin from Copilot Connector Studio. It counts working days with a ready-made connector of Power Platform, which Microsoft runs in Agent 365. Nothing had to be built for it.',
+      needs: ['workdays/managed'],
+      likes: [],
+      own: false,
+      asks: [],
+      handles: { workdays: 'count-working-days' },
+      skills: [
+        {
+          name: 'count-working-days',
+          description:
+            'Use when the user asks which date is some working days away, how many working days lie between two dates, or whether a date is a working day.',
+          body: `Count working days. Everything comes from {workdays/managed}.
+
+## Choose the tool
+
+- A date that is some working days after another one: \`DateInXWorkingDays\`, with the number as \`x_working_days\`.
+- The working days between two dates: \`DateDifferenceCalculator\`, with \`start_date\` and \`end_date\`.
+- The next working day after a date: \`NextWorkingDay\`, with 1 as \`x_working_days\`.
+- Whether a date is a working day: \`IsTodayAWorkingDay\`.
+
+## What every call needs
+
+- Send "sk" as \`cf\`. The service wants this with every call.
+- Send "1,2,3,4,5" as \`working_days\`. That means Monday to Friday. Change it when the person works on other days.
+- Write dates like 2027-01-04.
+
+## How to answer
+
+- Lead with the date or the number, and name the day of the week.
+- The service doesn't know public holidays. Say so when a deadline depends on it.`,
+        },
+      ],
+    },
+    {
+      name: 'Contoso Visit Planner',
+      summary: 'One small server, built from four systems without code.',
+      description:
+        'A sample plugin from Copilot Connector Studio. It prepares a customer visit with a server that was built in Agent 365 from MSN Weather, Microsoft Graph, Dataverse and the public price list of Azure.',
+      needs: ['visit/managed'],
+      likes: [],
+      own: false,
+      asks: ['Can I visit our customer in Seattle next Tuesday? Check my calendar and the weather there.'],
+      handles: { visit: 'plan-a-visit' },
+      skills: [
+        {
+          name: 'plan-a-visit',
+          description:
+            'Use when the user prepares a visit to a customer, asks whether they are free for it or what the weather is there, looks for a customer in Dataverse, or wants an email or an Azure price for it.',
+          body: `Help the person prepare a visit to a customer. Everything comes from {visit/managed}.
+
+## Prepare the visit
+
+1. Find the customer with \`visit_customers\`. Send one SELECT statement on the table \`account\`, such as SELECT TOP 5 name, address1_city, telephone1, emailaddress1 FROM account WHERE address1_city = 'Seattle'.
+2. See with \`visit_calendar\` whether the person is free. Ask for the whole day, with the time zone in both times. An empty list means that the day is free.
+3. Get the weather for the customer's city with \`visit_weather_now\`. It knows how the weather is right now, not on another day. Say so.
+
+## Write to somebody
+
+- Show the recipient, the subject and the text first. Wait for the person to agree.
+- Then save it with \`visit_draft_email\`. Say that it is a draft, and that nothing was sent.
+
+## Answer questions about costs
+
+- For the price of an Azure service, use \`visit_price_list\` with a filter on the service and the region.
+
+## How to answer
+
+- Lead with the answer, then the detail that supports it.
+- If a tool finds nothing, say so. Don't fill the gap with a guess.
+- If a tool says that there is no connection yet, give the person the link from its answer. They connect once.`,
         },
       ],
     },

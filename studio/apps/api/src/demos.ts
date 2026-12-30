@@ -1,11 +1,12 @@
 import {
-  type AzureGateway,
+  connectAtMicrosoft,
   connectDemo,
   connectExample,
   type Demo,
   type DemoAnswer,
   demoAt,
   type DemoData,
+  type DemoPlace,
   demoSlug,
   type DemoSummary,
   type DemoWay,
@@ -16,10 +17,14 @@ import {
   isManaged,
   isOwnGateway,
   offWhereRefused,
+  onlyAtMicrosoft,
   PATH_FACTS,
   PRICES_SPEC,
+  PRODUCT_LABEL,
   sameGroup,
+  slugify,
   summarize,
+  type System,
   type Tool,
 } from '@studio/core';
 import exported from '@studio/core/data/demos.json';
@@ -34,9 +39,12 @@ import type { Workbench } from './workbench.ts';
 const DEMOS = new Map((exported as unknown as Demo[]).map((d) => [d.id, d]));
 const IDS = new Set(DEMOS.keys());
 
-/** Which demo an address belongs to. Only the hosts that this Studio runs itself count. */
-export const demoBehind = (config: Config, url: string): string =>
-  demoAt(url, [config.demoUrl, config.demoPrivateUrl], IDS);
+/** Which demo a system is. Only the hosts that this Studio runs itself count, and the gateways that it put in front. */
+export const demoBehind = (config: Config, { url, builtFrom }: Pick<System, 'url' | 'builtFrom'>): string => {
+  // A registered system has an address in Agent 365. Its own one is behind that.
+  const own = builtFrom.find((p) => p.kind === 'mcp')?.ref ?? url;
+  return demoAt(own, [config.demoUrl, config.demoPrivateUrl, ...Object.values(config.vendorUrls)], IDS);
+};
 
 /** Connects the demo systems, and shows and resets their records. */
 export class Demos {
@@ -72,28 +80,34 @@ export class Demos {
     const example = exampleOf(id);
     if (example) return this.connectExample(user, example, wanted, token, origin);
     const demo = this.get(id);
-    const { demoUrl, demoPrivateUrl, demoScope } = this.config;
+    const { demoUrl, demoPrivateUrl, demoScope, tenantId } = this.config;
     const { inside, host } = this.placeOf(wanted, demoUrl, demoPrivateUrl);
     const others = await this.connections.all();
     const twin = haveOf({ ...wanted, system: id, inside, exact: true }, others);
     if (twin) throw invalid(`${twin.displayName} exists already.`);
     const { path, gateway } = await this.through(user, wanted);
-    const way = { path, inside, apim: gateway?.kind === 'api-management' };
+    const way = { ...wanted, path, inside, apim: gateway?.kind === 'api-management' };
     const rules = await this.bench.rules();
-    const input = connectDemo(demo, way, { host, scope: demoScope, gateway }, rules.noDestructive);
+    const input = connectDemo(demo, way, { host, scope: demoScope, gateway, tenantId }, rules.noDestructive);
     const tools = offWhereRefused(input.tools, others);
     return this.connections.create(user, { ...input, tools }, '', demoSlug(id, way));
   }
 
   /** Where a system runs: on the internet, or on the private network when somebody wants it there. */
   private placeOf(
-    { path, inside: wanted, apim }: DemoWay,
+    { path, inside: wanted, apim, vendor, registered }: DemoWay,
     open: string,
     closed: string,
   ): { inside: boolean; host: string } {
     const inside = path === 'extended' || (isOwnGateway(path) && wanted === true);
     if (inside && apim) throw conflict("The setup's API Management instance can't reach a private network.");
-    const host = inside ? closed : open;
+    if (inside && vendor) throw conflict(`The setup's ${PRODUCT_LABEL[vendor]} can't reach a private network.`);
+    if (registered && !this.config.agentEnvironmentId) {
+      throw conflict('This Studio may not use Agent 365 yet. Setup can switch that on.');
+    }
+    const own = vendor && this.config.vendorUrls[vendor];
+    if (vendor && !own) throw conflict(`${PRODUCT_LABEL[vendor]} is not set up. Setup can add it.`);
+    const host = own || (inside ? closed : open);
     if (!host) {
       throw conflict(
         inside
@@ -107,15 +121,16 @@ export class Demos {
     return { inside, host };
   }
 
-  /** Connects one of the three examples. Unlike a demo's, their tools have to be read first. */
+  /** Connects one of the examples. Unlike a demo's, their tools have to be read first. */
   private async connectExample(user: User, e: Example, wanted: DemoWay, token: string, origin: string) {
+    if (onlyAtMicrosoft(e.id)) return this.connectAtMicrosoft(user, e, wanted);
     const { exampleUrl, examplePrivateUrl, demoScope } = this.config;
     // Microsoft's own two are on the internet, wherever somebody would like them to be.
     const { inside, host } = this.placeOf(wanted, e.url || exampleUrl, e.url ? '' : examplePrivateUrl);
     const others = await this.connections.all();
     const twin = haveOf({ ...wanted, system: e.id, inside, exact: true }, others);
     if (twin) throw invalid(`${twin.displayName} exists already.`);
-    const { path, gateway } = await this.through(user, wanted);
+    const { path, gateway } = await this.through(user, { path: wanted.path, apim: wanted.apim === true });
     const spec = e.kind === 'openapi' ? `${origin}${PRICES_SPEC}` : '';
     const content = spec && (await this.cloud.document(spec));
     // The private copy offers the same tools as the public one, which everybody can ask.
@@ -127,11 +142,21 @@ export class Demos {
         url: host,
         specUrl: spec.startsWith('https:') ? spec : '',
         scope: e.signIn === 'entra' ? demoScope : '',
-        gateway,
+        gateway: gateway?.kind === 'other' ? null : gateway,
         tools: read,
       },
     );
     return this.connections.create(user, { ...input, tools: offWhereRefused(input.tools, others) }, content);
+  }
+
+  /** One that Microsoft's own gateway has. Its tools are known once Agent 365 lets the Studio in. */
+  private async connectAtMicrosoft(user: User, e: Example, { path }: DemoWay) {
+    const { agentEnvironmentId } = this.config;
+    if (path !== 'managed') throw invalid(`${e.name} only exists at Microsoft's own gateway.`);
+    if (!agentEnvironmentId) throw conflict('This Studio may not use Agent 365 yet. Setup can switch that on.');
+    const twin = haveOf({ system: e.id, path, exact: true }, await this.connections.all());
+    if (twin) throw invalid(`${twin.displayName} exists already.`);
+    return this.connections.create(user, connectAtMicrosoft(e, agentEnvironmentId, slugify(e.name)), '');
   }
 
   private async toolsAt(url: string, token: string): Promise<Tool[]> {
@@ -143,9 +168,11 @@ export class Demos {
   /** The gateway that a demo goes through, or that reads its tools. Agent 365 knows it or not, which makes the path. */
   private async through(
     user: User,
-    { path, apim = false }: DemoWay,
-  ): Promise<{ path: DemoWay['path']; gateway: Omit<AzureGateway, 'server' | 'namespace'> | null }> {
-    if (path === 'direct' || path === 'managed') return { path, gateway: null };
+    { path, apim = false, vendor, registered: asks }: DemoWay,
+  ): Promise<{ path: DemoWay['path']; gateway: DemoPlace['gateway'] }> {
+    // The tools of a demo are known, so nothing has to read them before it is registered.
+    if (path === 'direct' || path === 'managed' || asks) return { path, gateway: null };
+    if (vendor) return { path, gateway: { kind: 'other', product: vendor } };
     const wanted = this.config.defaultGatewayId;
     const usable = (await this.cloud.gateways(user)).filter(
       (g) => g.hostname && g.kind === (apim ? 'api-management' : 'ai-gateway'),

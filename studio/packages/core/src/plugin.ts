@@ -4,9 +4,10 @@ import { AI_GATEWAY_SCOPE, NotReadyError } from './gateway.ts';
 import {
   azureGateway,
   type Connection,
-  isManaged,
+  isInAgent365,
+  isMade,
   isPublished,
-  isRegistered,
+  methodOf,
   nameInAgent365,
   type Plugin,
   type PluginInput,
@@ -44,6 +45,8 @@ export type ConnectorAuth =
 
 export interface Connector {
   id: string;
+  /** A REST API that WIQD connected is a connector of its own kind. Everything else is an MCP server. */
+  kind: 'remote-mcp' | 'openapi';
   name: string;
   description: string;
   url: string;
@@ -90,7 +93,13 @@ export function endsSoon(c: Pick<Connection, 'reference'>, now = Date.now()): bo
 export function connectorFor(c: Connection, settings: SignInSettings): Connector {
   const url = endpointOf(c);
   if (!url) throw new NotReadyError(`Publish ${c.displayName} first, so it has an address.`);
-  const base = { id: c.id, name: c.displayName, description: c.description || c.displayName, url };
+  const base = {
+    id: c.id,
+    kind: isMade(c) && c.system.kind === 'openapi' ? ('openapi' as const) : ('remote-mcp' as const),
+    name: c.displayName,
+    description: c.description || c.displayName,
+    url,
+  };
 
   const oauth = (
     clientId: string,
@@ -115,9 +124,14 @@ export function connectorFor(c: Connection, settings: SignInSettings): Connector
       true,
     );
 
-  if (isManaged(c.path) && !isRegistered(c)) {
+  if (isMade(c)) {
     if (!c.reference) throw new NotReadyError(`Create ${c.displayName} with WIQD first.`);
     return { ...base, auth: { type: 'vault', reference: c.reference.id } };
+  }
+  const connector = c.system.builtFrom[0]?.ref;
+  // People connect to one of Microsoft's own connectors in Copilot, which keeps that connection for them.
+  if (isInAgent365(c) && methodOf(c) === 'ready' && connector) {
+    return { ...base, auth: { type: 'vault', reference: connector } };
   }
   if (isPublished(c)) {
     if (c.gateway?.kind === 'api-management') {
@@ -170,9 +184,9 @@ export function connectorKeys(connections: Connection[]): string[] {
   return keys;
 }
 
-/** What Purview's records may call a connection: Copilot's own name for it, and the ones that the gateways use. */
+/** What Purview's records may call a connection: Copilot's own names for it, and the ones that the gateways use. */
 export const recordedAs = (c: Connection): string[] =>
-  [...connectorKeys([c]), azureGateway(c)?.server ?? '', nameInAgent365(c.system.url)].filter(Boolean);
+  [...connectorKeys([c]), c.displayName, azureGateway(c)?.server ?? '', nameInAgent365(c.system.url)].filter(Boolean);
 
 /** A recorded tool, as the system itself calls it. */
 export function recordedTool(c: Connection, tool: string): string {

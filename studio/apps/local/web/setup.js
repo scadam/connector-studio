@@ -9,13 +9,19 @@ history.replaceState(null, '', location.pathname);
 
 /**
  * Monthly list prices in USD for East US 2, December 2026, rounded. Joined networks pay only for the data they move, and
- * the first million calls through API Management are free.
+ * the first million calls through API Management are free. Kong and LiteLLM pay for one small copy each that always runs.
  */
-const PRICE = { base: 60, privateSystem: 30, extended: 0, managed: 0, apiManagement: 0 };
+const PRICE = { base: 60, privateSystem: 30, extended: 0, managed: 0, apiManagement: 0, vendors: 25, standard: 0 };
 /** Says how to get what the option for a private gateway needs. */
 const MODULE_GUIDE = 'https://github.com/scadam/connector-studio/blob/main/vendor/README.md';
 /** What each option is called on the resource group. */
-const OPTIONS = { privateSystem: 'private', extended: 'extended', managed: 'managed', apiManagement: 'apim' };
+const OPTIONS = {
+  privateSystem: 'private',
+  extended: 'extended',
+  managed: 'managed',
+  apiManagement: 'apim',
+  vendors: 'vendors',
+};
 const STAGES = [
   ['prepare', 'Get ready'],
   ['sign-in', 'Sign in'],
@@ -34,6 +40,7 @@ const TONES = {
   extension: 'extended',
   gateway: 'gateway',
   apim: 'gateway',
+  vendors: 'gateway',
   remove: 'gateway',
   studio: 'gateway',
   system: 'managed',
@@ -41,6 +48,7 @@ const TONES = {
   examples: 'managed',
   plugin: 'managed',
   plugins: 'managed',
+  servers: 'managed',
   azure: 'direct',
 };
 
@@ -348,7 +356,7 @@ function option(id, name, tone, title, text, { missing = '', guide = '' } = {}) 
   const price = PRICE[id] ? `$${PRICE[id]} a month` : 'No cost';
   if (missing && !added) {
     const link = h('a', { href: guide, target: '_blank', rel: 'noreferrer' }, missing);
-    const words = h('span', { class: 'small muted clip-2' }, 'A private preview. It needs ', link, '.');
+    const words = h('span', { class: 'small muted clip-2' }, 'A preview. Setup needs ', link, ' for it.');
     return h(
       'div',
       { class: `option ${tone}`, id: `o-${id}` },
@@ -441,6 +449,13 @@ function choose() {
           "A second gateway, which Agent 365 doesn't know. Free for a million calls.",
         ),
         option(
+          'vendors',
+          'vendors',
+          'gateway',
+          'Kong and LiteLLM',
+          'Two gateways of other vendors, so that every option has an example.',
+        ),
+        option(
           'managed',
           'examples',
           'managed',
@@ -462,30 +477,14 @@ function choose() {
           'Your network reaches into Cowork, so nothing faces the internet.',
           { missing: view.missingForExtended, guide: MODULE_GUIDE },
         ),
-      ),
-      h(
-        'div',
-        { class: 'row standard' },
-        h('button', {
-          type: 'button',
-          role: 'switch',
-          class: 'switch',
-          id: 'o-standard',
-          'aria-checked': String(choice.standard),
-          'aria-label': view.studioUrl ? 'Keep the standard demo complete' : 'Create the standard demo',
-          onclick: () => send('choose', { standard: !choice.standard }),
-        }),
-        h(
-          'span',
-          { class: 'small' },
-          h('b', {}, view.studioUrl ? 'Keep the standard demo complete. ' : 'Create the standard demo. '),
-          h(
-            'span',
-            { class: 'muted' },
-            view.studioUrl
-              ? 'It gets what the options above make possible.'
-              : 'It shows every path side by side. You can also create it later, in the Studio.',
-          ),
+        option(
+          'standard',
+          'examples',
+          'direct',
+          'The standard demo',
+          view.studioUrl
+            ? 'It stays complete, with everything that the options make possible.'
+            : 'Every option side by side. You can also create it later.',
         ),
       ),
       h(
@@ -571,6 +570,8 @@ const KINDS = {
   'plugin.deploy': 'Deployed',
   'plugin.withdraw': 'Withdrew',
   'connector.create': 'Created',
+  'server.open': 'Made ready',
+  'server.close': 'Took out',
   'network.test': 'Tested',
   'catalog.sync': 'Read',
 };
@@ -668,7 +669,7 @@ function ready() {
         'nav',
         { class: 'tries', 'aria-label': 'Try these first' },
         attempt(
-          '/purview?view=checks&try=unapproved',
+          '/secure?view=checks&try=unapproved',
           'private-hosting',
           'direct',
           'See a call get stopped',
@@ -736,7 +737,7 @@ function changes() {
         'running',
         'managed',
         'Permissions, agreed for everyone',
-        'The Studio can read profiles, group members, sensitivity labels, the audit log and the plugin list, and act in Azure. It always acts as the person using it, so nobody gains access they lack.',
+        'The Studio can read profiles, groups, labels, the plugin list, the audit log and what Defender knows. It can ask Copilot, build servers in Agent 365, and act in Azure. It always acts as the person using it, so nobody gains access they lack.',
       ),
       choice.extended
         ? item(
@@ -765,12 +766,12 @@ function removal() {
     h(
       'p',
       {},
-      'This withdraws the plugins, then deletes the resource group and the app registrations. Connections, approvals and history are gone for good.',
+      'This withdraws the plugins, and removes what the Studio made in Agent 365 and Power Platform. Then it deletes the resource group and the app registrations. Connections, approvals and history are gone for good.',
       view.added.includes('extended')
         ? " Cowork's environment leaves your network first, unless it was joined to one before."
         : null,
-      view.added.includes('managed') || view.added.includes('extended')
-        ? " Connections that Microsoft runs stay there with nothing using them, because WIQD can't delete one yet."
+      view.added.includes('managed') && !view.added.includes('extended')
+        ? " Connections that WIQD made stay at Microsoft with nothing using them, because it can't delete one yet."
         : null,
     ),
     h(

@@ -2,14 +2,18 @@ import {
   alsoOn,
   approvalStatus,
   azureGateway,
+  builtUrl,
   checkConnection,
+  connectAtMicrosoft,
   type Connection,
+  exampleOf,
   McpHttpError,
   Rules,
   securityHash,
   type Sent,
   type Tool,
   toTool,
+  UNNAMED,
 } from '@studio/core';
 import type { FastifyInstance } from 'fastify';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -80,6 +84,8 @@ const SENT: Sent = {
   answer: '',
   ms: 5,
 };
+
+const SENT_BY = '00000000-0000-4000-8000-000000000009';
 
 const call = async (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, body?: object) => {
   const response = await app.inject({
@@ -186,6 +192,27 @@ describe('a system that is registered in Agent 365', () => {
   });
 });
 
+it('has the helper take out a system that the Studio registered, once its connection goes', async () => {
+  const url = 'https://agent365.svc.cloud.microsoft/agents/servers/ext_trips/tenants/t';
+  const ref = 'https://trips.contoso.com/mcp';
+  const builtFrom = [{ id: 'server', kind: 'mcp', name: 'Trips', ref, accounts: ['work'] }];
+  const input = { ...draft, path: 'managed', gateway: null, system: { kind: 'mcp', url, builtFrom } };
+  // Until somebody has registered it, there is nothing to take out.
+  await call('maker', 'DELETE', `/connections/${(await create(input)).id}`);
+  expect(await store.list('job')).toEqual([]);
+
+  const c = await create(input);
+  await call('maker', 'POST', `/connections/${c.id}/registered`, { name: 'ext_trips_123', appId: SENT_BY });
+  expect((await call('maker', 'DELETE', `/connections/${c.id}`)).status).toBe(204);
+  const { body } = await call('maker', 'POST', '/jobs/claim', { machine: 'PC', wiqd: '1.4.0' });
+  expect(body).toMatchObject({
+    job: { kind: 'server.close', subjectName: c.displayName },
+    close: { name: 'ext_trips_123', environmentId: '' },
+  });
+  const finished = await call('maker', 'POST', `/jobs/${body.job.id}/finish`, { machine: 'PC', ok: true, steps: [] });
+  expect(finished.status).toBeLessThan(300);
+});
+
 it("leaves another vendor's gateway alone, and doesn't pretend to test what is behind it", async () => {
   const c = await create({ ...draft, gateway: { kind: 'other', product: 'aws' } });
   await call('maker', 'POST', `/connections/${c.id}/submit`);
@@ -197,6 +224,20 @@ it("leaves another vendor's gateway alone, and doesn't pretend to test what is b
   expect(tried).toMatchObject({ status: 400, body: { message: expect.stringContaining('holds no sign-in') } });
   await call('maker', 'POST', `/connections/${c.id}/pause`);
   expect(cloud.adjust).not.toHaveBeenCalled();
+});
+
+it('deletes a server in Agent 365 together with its connection, even one that was never finished', async () => {
+  const demolish = vi.spyOn(cloud, 'demolish').mockResolvedValue(undefined);
+  const visit = connectAtMicrosoft(exampleOf('visit')!, 'Default-1', 'visit');
+  const drop = async (url: string) => {
+    const { body } = await call('maker', 'POST', '/connections', { ...visit, system: { ...visit.system, url } });
+    expect((await call('maker', 'DELETE', `/connections/${body.id}`)).status).toBe(204);
+  };
+  await drop(visit.system.url);
+  expect(demolish).toHaveBeenCalledWith(expect.anything(), visit.system.url);
+  // Nothing stands behind this name yet.
+  await drop(builtUrl('Default-1', UNNAMED));
+  expect(demolish).toHaveBeenCalledTimes(1);
 });
 
 describe('who can do what', () => {
@@ -680,6 +721,15 @@ describe('a private path without a gateway', () => {
       networkTest: { from: '10.52.0.7' },
       evidence: [{ kind: 'publish' }, { kind: 'network', result: 'pass' }],
     });
+  });
+
+  it('leaves nothing at Microsoft once it is retired, although WIQD cannot delete it', async () => {
+    const { id, work } = await claim();
+    await finish(work.job.id, { ok: true, result: { connectorId: 'shared_1', networkTest: found } });
+    await call('maker', 'POST', `/connections/${id}/retire`);
+    const { body } = await call('maker', 'POST', '/jobs/claim', { machine: 'PC1' });
+    expect(body.job.kind).toBe('server.close');
+    expect(body.close).toEqual({ name: 'shared_1', environmentId: expect.stringMatching(/./) });
   });
 
   it('stays unpublished when the environment cannot reach the system, and says why', async () => {

@@ -5,7 +5,9 @@ import {
   BuildingFactory24Regular,
   Calculator24Regular,
   Cart24Regular,
+  Code20Regular,
   Code24Regular,
+  Database20Regular,
   DataBarVertical24Regular,
   Flow24Regular,
   Headset24Regular,
@@ -16,14 +18,17 @@ import {
   PeopleTeam24Regular,
   Person16Regular,
   PersonSettings16Regular,
+  PlugConnected20Regular,
   PlugDisconnected16Regular,
   Prohibited16Regular,
+  Server20Regular,
+  ShareMultiple20Regular,
   ShieldKeyhole24Regular,
   Signature24Regular,
   Sparkle24Regular,
   TaskListSquareLtr24Regular,
 } from '@fluentui/react-icons';
-import { type Need, needText, type SystemEntry } from '@studio/core';
+import { type Need, needText, type Piece, type SystemEntry } from '@studio/core';
 import type { CSSProperties } from 'react';
 import { Pill, type Tone } from './ui.tsx';
 
@@ -46,6 +51,19 @@ const AREAS: Record<string, { icon: typeof Cart24Regular; hue: number }> = {
   // What a workspace is about, where that isn't one kind of work.
   'Every path': { icon: BranchFork24Regular, hue: 215 },
   'Your own demo': { icon: Sparkle24Regular, hue: 268 },
+};
+
+const PIECES: Record<Piece['kind'], typeof PlugConnected20Regular> = {
+  connector: PlugConnected20Regular,
+  graph: ShareMultiple20Regular,
+  dataverse: Database20Regular,
+  mcp: Server20Regular,
+  api: Code20Regular,
+};
+/** What a server in Agent 365 can be built from. */
+export const PieceIcon = ({ kind }: { kind: Piece['kind'] }) => {
+  const Icon = PIECES[kind];
+  return <Icon />;
 };
 
 export function AreaIcon({ area, size = '' }: { area: string; size?: 'big' | '' }) {

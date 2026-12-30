@@ -16,6 +16,8 @@ import {
   nameParts,
   numberOf,
   type Order,
+  type Part,
+  partKey,
   partName,
   PATH_FACTS,
   pathOf,
@@ -26,6 +28,7 @@ import {
   type Shared,
   takeDown,
   type Task,
+  wayLabel,
   waysTo,
   type Workspace,
   WorkspaceInput,
@@ -131,18 +134,9 @@ function Plan({ order, onClose }: { order: Order; onClose: () => void }) {
   );
 }
 
-function PlanRow({
-  part: p,
-  shared,
-  onWay,
-}: {
-  part: PlanPart;
-  shared: Shared;
-  onWay: (way: Pick<PlanPart, 'path' | 'inside' | 'apim'>) => void;
-}) {
+function PlanRow({ part: p, shared, onWay }: { part: PlanPart; shared: Shared; onWay: (way: Part) => void }) {
   const ways = p.have || p.exact || p.why ? [] : waysTo(p.system, shared);
-  const keyOf = ({ path, inside, apim }: Pick<PlanPart, 'path' | 'inside' | 'apim'>) =>
-    `${path}${inside ? ' inside' : ''}${apim ? ' apim' : ''}`;
+  const keyOf = (w: Part) => `${w.path} ${partKey({ ...w, exact: true })}`;
   const at = ways.findIndex((w) => keyOf(w) === keyOf(p));
   const { system, note } = nameParts(p.have?.displayName ?? partName(p, p.name));
   return (
@@ -164,17 +158,16 @@ function PlanRow({
           aria-label={`Path to ${p.name}`}
           value={Math.max(at, 0)}
           onChange={(e) => {
-            const { path, inside = false, apim = false } = ways[Number(e.target.value)]!;
-            onWay({ path, inside, apim });
+            // What the way before had, such as another gateway, mustn't stay.
+            const none = { inside: false, apim: false, vendor: undefined, registered: false };
+            onWay({ ...none, ...ways[Number(e.target.value)]! });
           }}
         >
           {ways.map((w, i) => {
             const path = pathOf(w, shared);
             return (
               <option key={keyOf(w)} value={i}>
-                {numberOf(path)}. {PATH_FACTS[path].short}
-                {isOwnGateway(path) && w.inside ? ', private' : ''}
-                {path === 'gateway' && w.apim ? ', API Management' : ''}
+                {numberOf(path)}. {path === 'direct' ? PATH_FACTS[path].short : wayLabel(w)}
               </option>
             );
           })}
@@ -199,10 +192,10 @@ function Progress({ onClose }: { onClose: () => void }) {
   const running = state === 'running';
   const open = tasks.filter((t) => t.state === 'failed' || t.state === 'skipped').length;
   const plugin = tasks.find((t) => t.kind === 'plugin' && t.state === 'done');
-  const show = () => {
+  const show = (page: string) => {
     if (workspace) choose(workspace.id);
     onClose();
-    void navigate('/');
+    void navigate(page);
   };
   const many = tasks.length > 12;
   return (
@@ -219,14 +212,19 @@ function Progress({ onClose }: { onClose: () => void }) {
               {open
                 ? `${count(open, 'thing')} still ${open > 1 ? 'need' : 'needs'} something. You can add what is missing at any time.`
                 : plugin
-                  ? `In Copilot, open Plugins and switch on “${order.plugins[0]?.name ?? plugin.name}”.`
+                  ? 'Next, connect your account, so that Copilot can use it.'
                   : ''}
             </span>
             <span className="end">
               <Button kind="quiet" onClick={onClose}>
                 Close
               </Button>
-              {workspace ? <Button onClick={show}>Look at it</Button> : null}
+              {workspace ? (
+                <Button kind={plugin ? 'ghost' : ''} onClick={() => show('/')}>
+                  Look at it
+                </Button>
+              ) : null}
+              {workspace && plugin ? <Button onClick={() => show('/show?view=ready')}>Get ready</Button> : null}
             </span>
           </>
         )

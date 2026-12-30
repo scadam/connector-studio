@@ -7,23 +7,26 @@ import {
   Eye20Regular,
 } from '@fluentui/react-icons';
 import {
-  azureGateway,
   type Connection,
   count,
   type Demo,
   demoPlugin,
   type DemoSummary,
   type DemoWay,
+  everyWayTo,
   findDemos,
   firstLook,
-  isInside,
+  haveOf,
   isManaged,
   isOwnGateway,
+  partKey,
   PATH_FACTS,
   type PathId,
+  pathOf,
   PATHS,
   Rules,
-  sameGroup,
+  wayLabel,
+  whyNot,
 } from '@studio/core';
 import { type KeyboardEvent, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -48,7 +51,7 @@ import { api, type Etag } from '../lib/api.ts';
 import { messageOf, reload, useQuery } from '../lib/query.ts';
 import { useStudio } from '../lib/studio.ts';
 import { hold } from '../lib/version.ts';
-import { useWorkspace } from '../lib/workspace.ts';
+import { useShared, useWorkspace } from '../lib/workspace.ts';
 
 const SEGMENT = { enterprise: 'Mostly large companies', smb: 'Mostly small companies', both: 'Companies of any size' };
 
@@ -139,7 +142,7 @@ function DemoDetails({ demo, ways }: { demo: DemoSummary; ways: Etag<Connection>
           <dd>
             <ul className="demo-asks">
               {demo.asks.slice(0, 3).map((a) => (
-                <li key={a}>“{a}”</li>
+                <li key={a.text}>“{a.text}”</li>
               ))}
             </ul>
           </dd>
@@ -197,41 +200,28 @@ interface Step {
 
 /** Connects a demo on one path, step by step: everything that somebody would otherwise do by hand. */
 export function CreateDemo({ demo, taken, onClose }: { demo: Demo; taken: Connection[]; onClose: () => void }) {
-  const { me, config } = useStudio();
+  const { me } = useStudio();
   const navigate = useNavigate();
   const rules = useQuery('rules', api.rules).data ?? Rules.parse({});
-  const gateways = useQuery('gateways', api.gateways, 60_000).data ?? [];
-  const own = gateways.find((g) => g.id === config.defaultGatewayId) ?? gateways.find((g) => g.kind === 'ai-gateway');
-  const known = own?.registered === true;
-  /** The API Management instance of the setup, which Agent 365 doesn't know. */
-  const second = gateways.find((g) => g.kind === 'api-management' && sameGroup(g.id, config.defaultGatewayId));
+  const shared = useShared();
   const { now } = useWorkspace();
   const pc = useQuery('overview', api.overview, 15_000).data?.helper;
-  /** Whether the demo behind a gateway gets no public address either. */
-  const [hidden, setHidden] = useState(false);
-  const has = (w: DemoWay) =>
-    taken.some(
-      (c) =>
-        c.path === w.path &&
-        isInside(c) === w.inside &&
-        (azureGateway(c)?.kind === 'api-management') === (w.apim === true),
-    );
-  /** How this demo takes a path. The second one needs a gateway that Agent 365 doesn't know. */
+  /** Most paths have more than one way, such as another gateway. This is the one that somebody picked on each. */
+  const [picks, setPicks] = useState<Partial<Record<PathId, number>>>({});
+  const waysOn = (p: PathId) => (shared ? everyWayTo(demo.id).filter((w) => pathOf(w, shared) === p) : []);
+  const possible = (p: PathId) => waysOn(p).filter((w) => shared && !whyNot(w, shared));
+  const free = (p: PathId) => possible(p).filter((w) => !haveOf({ ...w, exact: true }, taken));
   const wayOn = (p: PathId): DemoWay => {
-    const inside = p === 'extended' || (hidden && (p === 'registered' || (p === 'gateway' && !known)));
-    const apim = p === 'gateway' && !inside && second !== undefined && (known || has({ path: p, inside }));
-    return { path: p, inside, apim };
+    const { system: _, ...w } = free(p)[picks[p] ?? 0] ?? free(p)[0] ?? waysOn(p)[0] ?? { system: '', path: p };
+    return { ...w, inside: p === 'extended' || w.inside === true };
   };
   /** Why a path can't be chosen. Empty when it can. */
   const why = (p: PathId): string => {
-    const w = wayOn(p);
-    if (p === 'gateway' && known && !w.apim) return 'It needs API Management. Setup can add it.';
-    if (p === 'registered' && own?.registered === false) return "Your Azure gateway isn't registered yet";
-    if (has(w)) return 'You have this one';
-    if (!(w.inside ? config.demos.private : config.demos.public)) return 'Not set up yet';
-    if (p === 'extended' && !config.extended) return 'Your network is not joined yet';
-    if (rules.releasedOnly && (isManaged(p) || w.inside)) return 'Your rules allow no previews';
-    return '';
+    if (free(p).length) return '';
+    if (possible(p).length) return 'You have this one';
+    const [first] = waysOn(p);
+    if (first && shared) return whyNot(first, shared);
+    return shared ? "Your Azure gateway isn't registered yet" : 'One moment';
   };
   const [chosen, setChosen] = useState<PathId | null>(null);
   const path =
@@ -239,6 +229,10 @@ export function CreateDemo({ demo, taken, onClose }: { demo: Demo; taken: Connec
       ? chosen
       : ((['registered', 'gateway', 'direct', 'managed', 'extended'] as const).find((p) => !why(p)) ?? 'registered');
   const way = wayOn(path);
+  /** Whether WIQD makes the connection. A registered one needs an administrator's approval instead. */
+  const made365 = isManaged(path) && !way.registered;
+  /** Whether the Studio puts it on a gateway. One of another vendor has it already. */
+  const published = isOwnGateway(path) && !way.vendor;
   const [bundle, setBundle] = useState(true);
   const [steps, setSteps] = useState<Step[] | null>(null);
   const [finished, setFinished] = useState(false);
@@ -247,6 +241,20 @@ export function CreateDemo({ demo, taken, onClose }: { demo: Demo; taken: Connec
   const alone = me.rights.includes('approve');
   const look = firstLook(demo);
   const open = useRef(true);
+
+  /** Waits until the window on somebody's PC has done its part. */
+  const helped = async (done: (c: Connection) => boolean, say: (detail: string) => void, failed: string) => {
+    say(FOR_WINDOW);
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 2500));
+      const [c, jobs] = await Promise.all([api.connection(made.current.connection), api.jobs()]);
+      if (done(c)) return;
+      const job = jobs.find((j) => j.subjectId === c.id);
+      if (job?.state === 'failed') throw new Error(job.error || failed);
+      const doing = job?.steps.find((s) => s.state === 'running');
+      if (doing) say([doing.title, doing.detail].filter(Boolean).join('. '));
+    }
+  };
 
   const work: { title: string; run: (say: (detail: string) => void) => Promise<string>; last?: boolean }[] = [
     {
@@ -257,6 +265,18 @@ export function CreateDemo({ demo, taken, onClose }: { demo: Demo; taken: Connec
         return `${count(c.tools.length, 'tool')}, all switched on, because every record is made up`;
       },
     },
+    ...(way.registered
+      ? [
+          {
+            title: 'Register it in Agent 365',
+            run: async (say: (detail: string) => void) => {
+              await api.openServer(made.current.connection);
+              await helped((c) => c.lastScan !== null, say, 'Agent 365 could not take it in.');
+              return 'An administrator approves it in the Microsoft 365 admin center, under Agents, Tools, Requests';
+            },
+          },
+        ]
+      : []),
     alone
       ? {
           title: 'Check it against your rules, and approve it',
@@ -271,33 +291,21 @@ export function CreateDemo({ demo, taken, onClose }: { demo: Demo; taken: Connec
           run: async () => {
             await api.act(made.current.connection, 'submit');
             const then = bundle ? ' After that, open the connection and choose “Use in a plugin”.' : '';
-            return `Somebody who approves connections has to say yes, under Governance.${then}`;
+            return `Somebody who approves connections has to say yes, under Govern.${then}`;
           },
           last: true,
         },
     {
-      title: isManaged(path)
-        ? 'Have WIQD create it'
-        : path === 'direct'
-          ? 'Switch it on'
-          : 'Publish it on your gateway',
+      title: made365 ? 'Have WIQD create it' : published ? 'Publish it on your gateway' : 'Switch it on',
       run: async (say) => {
-        if (!isManaged(path) && path !== 'direct') say('This takes up to a minute');
+        if (published) say('This takes up to a minute');
         await api.publish(made.current.connection);
-        if (!isManaged(path)) return path === 'direct' ? 'Copilot may use its address' : 'Your gateway answers';
-        say(FOR_WINDOW);
-        for (;;) {
-          await new Promise((r) => setTimeout(r, 2500));
-          const [c, jobs] = await Promise.all([api.connection(made.current.connection), api.jobs()]);
-          if (c.state === 'live') return 'Created';
-          const job = jobs.find((j) => j.subjectId === c.id);
-          if (job?.state === 'failed') throw new Error(job.error || 'WIQD could not create it.');
-          const doing = job?.steps.find((s) => s.state === 'running');
-          if (doing) say(doing.title);
-        }
+        if (!made365) return published ? 'Your gateway answers' : 'Copilot may use its address';
+        await helped((c) => c.state === 'live', say, 'WIQD could not create it.');
+        return 'Created';
       },
     },
-    ...(look && isOwnGateway(path)
+    ...(look && published
       ? [
           {
             title: 'Ask it a first question',
@@ -484,12 +492,7 @@ export function CreateDemo({ demo, taken, onClose }: { demo: Demo; taken: Connec
             <PathTile path={p} size="s" />
             <span className="grow">
               <b>{PATH_FACTS[p].title}</b>
-              <small className="muted">
-                {why(p) ||
-                  (wayOn(p).apim
-                    ? "Azure API Management, which Agent 365 doesn't know."
-                    : (PATH_FACTS[p].made ?? PATH_FACTS[p].brief))}
-              </small>
+              <small className="muted">{why(p) || PATH_FACTS[p].brief}</small>
             </span>
             <PathPicture path={p} inside={wayOn(p).inside === true} />
             <span className="demo-status">
@@ -498,23 +501,37 @@ export function CreateDemo({ demo, taken, onClose }: { demo: Demo; taken: Connec
           </button>
         ))}
       </div>
-      {why(path) ? null : isOwnGateway(path) ? (
-        config.demos.private && !way.apim ? (
-          <label className="row small">
-            <Switch label="Keep the demo off the internet" on={hidden} onChange={setHidden} />
-            Keep the demo off the internet. Then it has no public address, and only your gateway gets in.
-          </label>
-        ) : null
-      ) : (
-        <Note tone="info">
-          {rules.gatewayForChanges
-            ? 'Copilot may change records here, because none are real. For a real system, your rules allow that only where a single tool can be blocked. '
-            : ''}
-          {isManaged(path)
-            ? "The Start-Studio window on your PC creates this one, with WIQD, Microsoft's own tool for plugins. "
-            : ''}
-          {isManaged(path) && !isOpen(pc) ? <StartTip>It is closed. How to open it</StartTip> : null}
-        </Note>
+      {why(path) ? null : (
+        <div className="how-line">
+          {free(path).length < 2 ? null : (
+            <label className="row small">
+              <b>How</b>
+              <select
+                className="input"
+                aria-label="How"
+                value={picks[path] ?? 0}
+                onChange={(e) => setPicks((all) => ({ ...all, [path]: Number(e.target.value) }))}
+              >
+                {free(path).map((w, i) => (
+                  <option key={partKey({ ...w, exact: true })} value={i}>
+                    {wayLabel(w)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {isOwnGateway(path) ? null : (
+            <Note tone="info">
+              {rules.gatewayForChanges ? 'None of its records are real, so Copilot may change them here. ' : ''}
+              {way.registered
+                ? 'The Start-Studio window on your PC registers it. After that, an administrator approves it in the Microsoft 365 admin center. '
+                : isManaged(path)
+                  ? "The Start-Studio window on your PC creates it with WIQD, Microsoft's tool for plugins. "
+                  : ''}
+              {isManaged(path) && !isOpen(pc) ? <StartTip>It is closed. How to open it</StartTip> : null}
+            </Note>
+          )}
+        </div>
       )}
     </Dialog>
   );

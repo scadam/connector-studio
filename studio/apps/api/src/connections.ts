@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   acceptPending,
   approvalStatus,
+  awaitsAdmin,
   azureGateway,
   callable,
   checkConnection,
@@ -13,11 +14,15 @@ import {
   type Evidence,
   fingerprint,
   hasChanges,
+  isBuilt,
+  isInAgent365,
   isInside,
-  isManaged,
+  isMade,
   isOwnGateway,
+  isOwnServer,
   isPublished,
   isRegistered,
+  nameInAgent365,
   type Job,
   McpHttpError,
   McpRpcError,
@@ -28,8 +33,11 @@ import {
   NotReadyError,
   offWhereRefused,
   isReady,
+  needsOpening,
   onlyCowork,
+  openedTools,
   PATH_FACTS,
+  recipeText,
   refuseTools,
   RESTING,
   type Scan,
@@ -41,6 +49,7 @@ import {
   subsetSpec,
   type Tool,
   toolTitle,
+  USE_PERMISSION,
 } from '@studio/core';
 import type { User } from './auth.ts';
 import type { CallOutcome, Cloud } from './cloud.ts';
@@ -51,8 +60,6 @@ import { person, type Workbench } from './workbench.ts';
 type Item = Stored<'connection'>;
 
 const DAY = 86_400_000;
-/** Connections that WIQD makes, and that Microsoft runs from then on. */
-const isMade = (c: ConnectionInput) => isManaged(c.path) && !isRegistered(c);
 
 /** What a person may have to add before a system shows its tools. It is used once and never stored. */
 export interface Credentials {
@@ -70,7 +77,7 @@ const PATIENCE = 150_000;
  * Microsoft's environment reaches into the network by itself, that address is there only while the Studio reads.
  */
 const needsInspection = (c: ConnectionInput) =>
-  (isPublished(c) || (c.path === 'extended' && !isRegistered(c))) &&
+  (isPublished(c) || (c.path === 'extended' && !isInAgent365(c))) &&
   azureGateway(c)?.kind === 'ai-gateway' &&
   c.system.kind === 'mcp' &&
   (isInside(c) || c.signIn.kind !== 'none');
@@ -79,12 +86,21 @@ export class Connections {
   private readonly store: Store;
   private readonly cloud: Cloud;
   private readonly bench: Workbench;
-  /** Says which of the Studio's own demo systems an address belongs to. */
-  private readonly demoBehind: (url: string) => string;
+  /** Where WIQD makes its connections. Empty when setup never needed to know. */
+  private readonly coworkEnvironmentId: string;
+  /** Says which of the Studio's own demo systems this is. */
+  private readonly demoBehind: (system: ConnectionInput['system']) => string;
   /** When tests of each connection failed. A gateway stops calling a system after three failures in about a minute. */
   private readonly failures = new Map<string, number[]>();
 
-  constructor(store: Store, cloud: Cloud, bench: Workbench, demoBehind: (url: string) => string) {
+  constructor(
+    store: Store,
+    cloud: Cloud,
+    bench: Workbench,
+    coworkEnvironmentId: string,
+    demoBehind: Connections['demoBehind'],
+  ) {
+    this.coworkEnvironmentId = coworkEnvironmentId;
     this.store = store;
     this.cloud = cloud;
     this.bench = bench;
@@ -130,7 +146,7 @@ export class Connections {
     const at = new Date().toISOString();
     const item = Connection.parse({
       ...input,
-      demo: this.demoBehind(input.system.url),
+      demo: this.demoBehind(input.system),
       gateway: named(input.gateway, slug),
       tools: input.tools.map(sealed),
       business: { ...input.business, owner: input.business.owner ?? person(user) },
@@ -153,7 +169,7 @@ export class Connections {
     const next: Item = {
       ...current,
       ...input,
-      demo: this.demoBehind(input.system.url),
+      demo: this.demoBehind(input.system),
       // The published address must not move under plugins that already use it.
       gateway: named(input.gateway, current.slug),
       tools: input.tools.map((t) => {
@@ -166,6 +182,7 @@ export class Connections {
       review: { state: 'none', by: null, at: null, comment: '' },
       ...(etag ? { etag } : {}),
     };
+    if (isBuilt(next) && recipeText(next) !== recipeText(current)) next.lastScan = null;
     return this.save(user, next, 'Edited', editedParts(current, next));
   }
 
@@ -221,6 +238,7 @@ export class Connections {
       await this.bench.queue(user, 'connector.create', item.id, item.displayName);
       return this.get(id);
     }
+    if (needsOpening(item)) throw conflict('Agent 365 has to get this server ready first.');
     let endpoint = item.system.url;
     if (isPublished(item)) {
       const spec = await this.approvedSpec(item);
@@ -302,14 +320,74 @@ export class Connections {
         tools,
       },
     };
-    const title = item.path === 'extended' ? "Created in Cowork's environment" : 'Created in Agent 365';
+    const title =
+      item.path === 'extended' ? "Created in Cowork's environment" : "Created at Microsoft's connector service";
     await this.save(user, withEvidence(next, user, 'publish', 'pass', title, detail), 'Published', made.id);
+  }
+
+  /** Has the helper get a server in Agent 365 ready: build or register it, and let the Studio use it. */
+  async open(user: User, id: string): Promise<Job> {
+    const item = await this.get(id);
+    if (!isInAgent365(item) || !item.system.builtFrom.length) {
+      throw invalid('Agent 365 only has to get servers ready that this Studio builds, registers or connects.');
+    }
+    if (isRegistered(item) && !needsOpening(item)) throw conflict('Agent 365 knows this system already.');
+    if (isBuilt(item) && !callable(item.tools).length) throw invalid('Choose at least one action for this server.');
+    return this.bench.queue(user, 'server.open', item.id, item.displayName);
+  }
+
+  /** Builds the server of a connection. The helper asks for this, because it does what comes before and after. */
+  async build(user: User, id: string, connectors: Record<string, string>): Promise<{ appId: string }> {
+    const item = await this.get(id);
+    if (!isBuilt(item) || !isOwnServer(item.system.url)) throw invalid('This Studio only builds servers of its own.');
+    const { appId } = await this.cloud.build(user, item, connectors);
+    const signIn = { ...item.signIn, kind: 'entra' as const, scopes: [`${appId}/${USE_PERMISSION}`] };
+    await this.save(user, { ...item, signIn }, 'Built in Agent 365', `${count(callable(item.tools).length, 'tool')}`);
+    return { appId };
+  }
+
+  /** Keeps what the helper has registered. The tools are known from the system itself, so they aren't read again. */
+  async registered(user: User, id: string, { name, appId }: { name: string; appId: string }): Promise<Item> {
+    const item = await this.get(id);
+    if (!isRegistered(item)) throw invalid('This Studio only registers systems that it made a connection for.');
+    const next: Item = {
+      ...item,
+      system: { ...item.system, url: item.system.url.replace(/(?<=\/servers\/)[^/]+/, name) },
+      signIn: { ...item.signIn, kind: 'entra', scopes: [`${appId}/${USE_PERMISSION}`] },
+      lastScan: { at: new Date().toISOString(), via: 'server', added: [], removed: [], changed: [] },
+    };
+    const title = `Agent 365 took it in as ${name}. An administrator still has to approve it`;
+    return this.save(user, withEvidence(next, user, 'open', 'info', title), 'Registered in Agent 365', name);
+  }
+
+  /** Reads the tools of a server that Agent 365 has made ready, or that an administrator has approved. */
+  async opened(user: User, id: string): Promise<Item> {
+    const item = await this.get(id);
+    const listed = await this.cloud.registered(user, item);
+    const built = isBuilt(item);
+    // Whoever builds a server has chosen its tools already, and so has an example. Of any other, only what reads is on.
+    const tools = item.tools.length ? openedTools(item.tools, listed) : offWhereRefused(listed, await this.all());
+    const missing = built ? callable(item.tools).filter((t) => !listed.some((l) => l.name === t.name)) : [];
+    if (missing.length) {
+      throw new Problem(502, 'scan', `Agent 365 doesn't list ${missing.map(toolTitle).join(', ')} yet.`);
+    }
+    const lastScan: Scan = { at: new Date().toISOString(), via: 'gateway', added: [], removed: [], changed: [] };
+    // Agent 365 may describe the tools of a registered system in its own way. They are still the ones that were approved.
+    const next = { ...(isRegistered(item) ? keepApproval(item, { ...item, tools }) : { ...item, tools }), lastScan };
+    const from = item.system.builtFrom.map((p) => p.name).join(', ');
+    const title = built
+      ? `Agent 365 built it from ${from}`
+      : isRegistered(item)
+        ? `An administrator approved it. Agent 365 lists ${count(listed.length, 'tool')}`
+        : `Agent 365 lets this Studio use ${from}`;
+    const saved = withEvidence({ ...next, pending: [] }, user, 'open', 'pass', title);
+    return this.save(user, saved, isRegistered(item) ? 'Approved in Agent 365' : 'Made ready in Agent 365');
   }
 
   /** Has the helper run Microsoft's network test: from Cowork's environment, inside this tenant's network. */
   async startNetworkTest(user: User, id: string): Promise<Job> {
     const item = await this.get(id);
-    if (item.path !== 'extended' || isRegistered(item)) {
+    if (item.path !== 'extended' || isInAgent365(item)) {
       throw invalid('Only a connection that WIQD made inside your network has this test.');
     }
     return this.bench.queue(user, 'network.test', item.id, item.displayName);
@@ -360,12 +438,33 @@ export class Connections {
       throw conflict(`Withdraw ${using.map((p) => p.name).join(', ')} first. People still use this connection there.`);
     if (isPublished(item) && (item.deployed || item.gateway)) await this.reach(() => this.cloud.unpublish(user, item));
     else if (needsInspection(item)) await this.cloud.unpublish(user, item).catch(() => undefined);
+    await this.takeDown(user, item);
     return this.save(
       user,
       { ...item, state: 'retired', deployed: null, review: { ...item.review, state: 'none' } },
       'Retired',
-      isMade(item) && item.reference ? `Still with Microsoft, unused: ${item.reference.id}` : '',
+      isMade(item) && item.reference && !this.coworkEnvironmentId
+        ? `Still with Microsoft, unused: ${item.reference.id}`
+        : '',
     );
+  }
+
+  /**
+   * Removes what the Studio has made at Microsoft. A server that it built goes even if it isn't finished, because the
+   * names of its tools would be taken for good.
+   */
+  private async takeDown(user: User, item: Item): Promise<void> {
+    if (isBuilt(item) && isOwnServer(item.system.url)) {
+      await this.cloud.demolish(user, item.system.url).catch(() => undefined);
+    }
+    // The rest takes an administrator, so the helper does it.
+    const registered = isRegistered(item) && !needsOpening(item) ? nameInAgent365(item.system.url) : '';
+    const made = isMade(item) && this.coworkEnvironmentId ? (item.reference?.id ?? '') : '';
+    if (!registered && !made) return;
+    await this.bench.queue(user, 'server.close', registered || made, item.displayName).catch((error: unknown) => {
+      // The same work may be in line already.
+      if (!(error instanceof Problem && error.status === 409)) throw error;
+    });
   }
 
   async remove(user: User, id: string): Promise<void> {
@@ -374,6 +473,7 @@ export class Connections {
       throw conflict('Retire this connection before you delete it.');
     const open = isPublished(item) || needsInspection(item);
     if (open && item.state === 'draft') await this.cloud.unpublish(user, item).catch(() => undefined);
+    if (item.state === 'draft') await this.takeDown(user, item);
     await this.store.remove('spec', id);
     await this.store.remove('spec', nextSpec(id));
     await this.store.remove('connection', id);
@@ -391,6 +491,7 @@ export class Connections {
   /** Reads the tools now and compares them with what was approved. Never widens access. */
   async scan(user: User, id: string, credentials: Credentials = {}): Promise<Item> {
     const item = await this.get(id);
+    if (awaitsAdmin(item)) return this.opened(user, id);
     const { tools: current, via } = await this.readTools(user, item, credentials);
     const first = item.tools.length === 0;
     const { tools, pending, diff } = mergeScan(item.tools, current);
@@ -489,16 +590,7 @@ export class Connections {
     const kind = changed.length === about.length ? 'changed tool' : 'tool';
     const words = `${accepted ? 'Accepted' : 'Refused'} ${many ? `${about.length} ${kind}s` : `a ${kind}`}`;
     next = await this.offer(user, item, next, accepted ? changed : []);
-    // This was about a tool, not about the connection. Who approved that, and until when, stays as it is. So does an
-    // approval that no longer counts, because of an edit.
-    if (item.approval && approvalStatus(item) !== 'changed') {
-      const hash = securityHash(next);
-      next = {
-        ...next,
-        approval: { ...item.approval, hash },
-        deployed: next.deployed && { ...next.deployed, hash },
-      };
-    }
+    next = keepApproval(item, next);
     const saved = await this.save(user, next, words, about.map(toolTitle).join(', '));
     if (item.state !== 'live' || !isPublished(item)) return saved;
     const seen = accepted
@@ -513,6 +605,8 @@ export class Connections {
     name: string,
     args: Record<string, unknown>,
     confirmed: boolean,
+    /** The person's own token for the system, for one that the Studio holds no sign-in for. It is used once. */
+    token = '',
   ): Promise<CallOutcome> {
     const item = await this.get(id);
     const tool = item.tools.find((t) => t.name === name);
@@ -522,7 +616,7 @@ export class Connections {
       throw invalid('Switch this tool on first. The Studio stops nothing on this path.');
     if (allowed && tool.access !== 'read' && !confirmed) throw invalid('Confirm that this may change data.');
     if (isPublished(item) && !item.deployed) throw conflict('Publish the connection first.');
-    if (isReady(item) && !isRegistered(item) && item.signIn.kind !== 'none') {
+    if (isReady(item) && !isInAgent365(item) && item.signIn.kind !== 'none' && !token) {
       throw invalid(
         `The Studio holds no sign-in for this system. Test it in ${onlyCowork(item) ? 'Cowork' : 'Copilot'}.`,
       );
@@ -530,7 +624,7 @@ export class Connections {
     if (isMade(item)) {
       throw invalid(
         item.path === 'managed'
-          ? 'Microsoft runs this connection. Test it in Copilot.'
+          ? 'Microsoft runs this connection for each person. Test it in Copilot.'
           : "Cowork's environment runs this connection. Test it in Cowork.",
       );
     }
@@ -540,7 +634,7 @@ export class Connections {
         'Two tests failed in the last minute. After a third, your gateway would stop calling this system for everyone. Wait a minute, then try again.',
       );
     }
-    const outcome = await this.cloud.call(user, item, name, args);
+    const outcome = await this.cloud.call(user, item, name, args, token);
     if (outcome.outcome === 'failed') this.failures.set(id, [...recent, Date.now()]);
     const title =
       outcome.outcome === 'ok'
@@ -573,7 +667,7 @@ export class Connections {
           : await this.reach(() => this.cloud.inspect(user, item));
       return { tools, via: 'gateway' };
     }
-    if (isRegistered(item)) return { tools: await this.cloud.registered(user, item), via: 'gateway' };
+    if (isInAgent365(item)) return { tools: await this.cloud.registered(user, item), via: 'gateway' };
     const found = await this.cloud.discover(item.system.url, token);
     if (found.outcome === 'sign-in') {
       throw conflict(
@@ -678,6 +772,16 @@ function sealed(tool: Tool): Tool {
     mark: '',
     fingerprint: fingerprint(tool),
   };
+}
+
+/**
+ * For a decision that is about tools, not about the connection. Who approved that, and until when, stays as it is. So
+ * does an approval that no longer counts, because of an edit.
+ */
+function keepApproval(before: Item, next: Item): Item {
+  if (!before.approval || approvalStatus(before) === 'changed') return next;
+  const hash = securityHash(next);
+  return { ...next, approval: { ...before.approval, hash }, deployed: next.deployed && { ...next.deployed, hash } };
 }
 
 const approvalFor = (item: Item, user: User, comment: string, self: boolean) => {

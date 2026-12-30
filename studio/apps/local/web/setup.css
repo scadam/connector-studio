@@ -368,7 +368,7 @@
 }
 
 .pieces.few {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-content: center;
   grid-auto-rows: 190px;
 }
@@ -629,6 +629,20 @@
   color: var(--ink);
 }
 
+@media (max-height: 749px) {
+  .step {
+    gap: 8px;
+  }
+
+  .option {
+    padding: 6px 14px;
+  }
+
+  .options {
+    gap: 7px 12px;
+  }
+}
+
 @media (max-height: 699px) {
   .setup {
     padding-block: 14px 16px;
@@ -640,7 +654,7 @@
   }
 
   .option {
-    padding: 7px 14px;
+    padding: 4px 14px;
   }
 
   .option b {
@@ -648,8 +662,8 @@
     line-height: 19px;
   }
 
-  .options {
-    gap: 8px 12px;
+  .option .small {
+    line-height: 16px;
   }
 
   .pieces {

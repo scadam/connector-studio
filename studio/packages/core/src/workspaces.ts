@@ -1,6 +1,7 @@
-import { exampleAt, exampleName, exampleOf } from './examples.ts';
+import { exampleAt, exampleName, exampleOf, onlyAtMicrosoft } from './examples.ts';
+import { asideOf } from './facts.ts';
 import type { Connection, PathId, Plugin, Rules, Workspace } from './model.ts';
-import { azureGateway, isInside, isManaged, isOwnGateway } from './paths.ts';
+import { azureGateway, isInside, isManaged, isOwnGateway, methodOf, type Vendor, vendorOf } from './paths.ts';
 import { type Part, partKey } from './recipes.ts';
 
 /*
@@ -14,13 +15,17 @@ export interface Shared {
   gateway: { registered: boolean | null } | null;
   /** Whether there is an API Management instance as well. */
   apim: boolean;
+  /** Which gateways of other vendors setup runs in Azure. */
+  vendors: Vendor[];
   /** Whether the demo systems run on the internet, and on the private network. */
   internet: boolean;
   network: boolean;
   /** Whether that network is joined to Cowork's own environment. */
   joined: boolean;
-  /** Whether WIQD may create connections that go through Microsoft's gateway. */
+  /** Whether WIQD may create connections that Microsoft runs. */
   managed: boolean;
+  /** Whether the Studio may use and build servers in Agent 365. */
+  agent365: boolean;
   /** Whether the rules allow previews. */
   previews: boolean;
 }
@@ -37,6 +42,8 @@ export function sharedOf(
     defaultGatewayId: string;
     extended: boolean;
     managed: boolean;
+    agent365?: boolean;
+    vendors?: Vendor[];
     demos: { public: boolean; private: boolean };
   },
   gateways: { id: string; kind: string; hostname: string; governable: boolean; registered?: boolean | null }[],
@@ -48,10 +55,12 @@ export function sharedOf(
   return {
     gateway: own ? { registered: own.registered ?? null } : null,
     apim: usable.some((g) => g.kind === 'api-management' && sameGroup(g.id, settings.defaultGatewayId)),
+    vendors: settings.vendors ?? [],
     internet: settings.demos.public,
     network: settings.demos.private,
     joined: settings.extended,
     managed: settings.managed,
+    agent365: settings.agent365 === true,
     previews: !rules.releasedOnly,
   };
 }
@@ -62,10 +71,18 @@ export const systemOf = (c: Pick<Connection, 'demo' | 'system'>): string => c.de
 /** Whether a part needs the private copy of its system. */
 const wantsInside = ({ path, inside }: Part) => path === 'extended' || (isOwnGateway(path) && inside === true);
 
+const VENDOR_NAME: Record<Vendor, string> = { kong: 'Kong', litellm: 'LiteLLM' };
+
 /** Why a part can't be made here. Empty when it can. */
 export function whyNot(part: Part, shared: Shared): string {
-  const { path, apim } = part;
-  // These two are Microsoft's own, so they are always there, and nowhere else.
+  const { path, apim, vendor, registered } = part;
+  if (onlyAtMicrosoft(part.system)) {
+    if (path !== 'managed') return "It only exists at Microsoft's own gateway.";
+    if (!shared.agent365) return 'It needs Agent 365. Setup can switch that on.';
+    return shared.previews ? '' : 'Your rules allow no previews.';
+  }
+  if ((vendor || registered) && exampleOf(part.system)) return 'Only the demo systems take this way.';
+  // These are Microsoft's own, so they are always there, and nowhere else.
   const open = Boolean(exampleOf(part.system)?.url);
   const inside = wantsInside(part);
   if (inside && (open || !shared.network))
@@ -73,8 +90,13 @@ export function whyNot(part: Part, shared: Shared): string {
   if (!inside && !open && !shared.internet) return 'It needs the demo systems. Setup can add them.';
   if (path === 'extended' && !shared.joined)
     return "It needs your network joined to Cowork's environment. Setup can do that.";
-  if (path === 'managed' && !shared.managed) return "It needs Microsoft's gateway. Setup can switch that on.";
-  if (isOwnGateway(path)) {
+  if (isManaged(path) && registered && !shared.agent365) return 'It needs Agent 365. Setup can switch that on.';
+  if (path === 'managed' && !registered && !shared.managed)
+    return "It needs Microsoft's gateway. Setup can switch that on.";
+  if (isOwnGateway(path) && vendor) {
+    if (inside) return `The setup's ${VENDOR_NAME[vendor]} can't reach a private network.`;
+    if (!shared.vendors.includes(vendor)) return `It needs ${VENDOR_NAME[vendor]} in Azure. Setup can add it.`;
+  } else if (isOwnGateway(path)) {
     if (apim && inside) return "The setup's API Management instance can't reach a private network.";
     if (apim && !shared.apim) return 'It needs API Management. Setup can add it.';
     if (!apim && !shared.gateway) return 'It needs an Azure AI Gateway. Setup can add one.';
@@ -84,9 +106,13 @@ export function whyNot(part: Part, shared: Shared): string {
 }
 
 const sameWay = (part: Part, c: Connection): boolean =>
-  (isOwnGateway(part.path) ? isOwnGateway(c.path) && c.gateway?.kind !== 'other' : c.path === part.path) &&
+  (isOwnGateway(part.path) ? isOwnGateway(c.path) && vendorOf(c) === (part.vendor ?? '') : c.path === part.path) &&
   isInside(c) === wantsInside(part) &&
-  (azureGateway(c)?.kind === 'api-management') === (part.apim === true);
+  (azureGateway(c)?.kind === 'api-management') === (part.apim === true) &&
+  // How an example gets to Microsoft is part of the example. A demo system can take either way.
+  (!isManaged(part.path) ||
+    onlyAtMicrosoft(part.system) ||
+    methodOf(c) === (part.registered ? 'registered' : 'connected'));
 
 /** The connection that already does what a part needs. One that is live comes first, then one on the same path. */
 export function haveOf(part: Part, connections: Connection[]): Connection | null {
@@ -130,28 +156,36 @@ export function planOf(
   });
 }
 
-/** What a part is called when nobody has connected it: "Contoso HR and CRM (private)". */
+/** What a part is called when nobody has connected it: "Contoso HR and CRM (private)", or "HubSpot (via Kong)". */
 export function partName(part: Part, name: string): string {
   const example = exampleOf(part.system);
-  return example ? exampleName(example, part) : name;
+  if (example) return exampleName(example, part);
+  const aside = part.exact ? asideOf(part) : '';
+  return aside ? `${name} (${aside})` : name;
 }
 
-/** Every way to a demo system that is possible here, for a person to choose from. */
-export function waysTo(system: string, shared: Shared): Part[] {
-  const all: Part[] = [
+/** Every way to a demo system, whether it is possible here or not. */
+export const everyWayTo = (system: string): Part[] => {
+  return [
     { system, path: 'direct' },
     { system, path: 'gateway', apim: true },
+    { system, path: 'gateway', vendor: 'kong' },
     { system, path: 'registered' },
+    { system, path: 'registered', vendor: 'litellm' },
     { system, path: 'registered', inside: true },
     { system, path: 'managed' },
+    { system, path: 'managed', registered: true },
     { system, path: 'extended' },
+    { system, path: 'extended', registered: true },
   ];
-  return all.filter((p) => !whyNot(p, shared));
-}
+};
+
+/** The ones that are possible here, for a person to choose from. */
+export const waysTo = (system: string, shared: Shared): Part[] => everyWayTo(system).filter((p) => !whyNot(p, shared));
 
 /** The path that a part ends up on. Whether Agent 365 knows the customer's gateway makes the difference. */
-export const pathOf = ({ path }: Pick<Part, 'path'>, shared: Shared): PathId =>
-  isOwnGateway(path) && shared.gateway?.registered === false ? 'gateway' : path;
+export const pathOf = ({ path, vendor }: Pick<Part, 'path' | 'vendor'>, shared: Shared): PathId =>
+  isOwnGateway(path) && !vendor && shared.gateway?.registered === false ? 'gateway' : path;
 
 /**
  * What can go together with a workspace: only what was made for it, and only what nothing else uses. So nobody loses a

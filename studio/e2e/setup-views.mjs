@@ -22,6 +22,7 @@ const base = {
     privateSystem: true,
     extended: true,
     apiManagement: true,
+    vendors: true,
     managed: true,
     standard: true,
   },
@@ -50,6 +51,7 @@ const tiles = [
   ['extension', "Cowork's environment", 'working', 'Joining it to your network'],
   ['gateway', 'AI Gateway', 'done', ''],
   ['apim', 'API Management', 'working', ''],
+  ['vendors', 'Kong and LiteLLM', 'working', ''],
   ['studio', 'The Studio', 'working', 'Building in Azure'],
   ['system', 'Demo systems', 'done', ''],
   ['running', 'Apps and access', 'waiting', ''],
@@ -148,6 +150,7 @@ export const SETUP_VIEWS = {
     startedAt: Date.now() - 95_000,
     tiles: [
       { id: 'plugins', title: 'Plugins in Microsoft 365', state: 'done', detail: '' },
+      { id: 'servers', title: 'Systems in Agent 365', state: 'done', detail: '' },
       { id: 'azure', title: 'Everything in Azure', state: 'working', detail: 'Azure is deleting the resource group' },
       { id: 'apps', title: 'Sign-in apps', state: 'done', detail: '' },
     ],

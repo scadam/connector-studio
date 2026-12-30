@@ -16,6 +16,7 @@ import {
   type Access,
   ACCESS_LABEL,
   asksOf,
+  type Piece,
   atSupplier,
   canVisit,
   type Check,
@@ -29,12 +30,18 @@ import {
   identityOf,
   isAgent365,
   isApi,
+  isBuilt,
+  isInAgent365,
+  isManaged,
   isOwnGateway,
   isPublished,
-  isRegistered,
   isSimple,
   listOf,
   maySay,
+  type Method,
+  METHOD_FACTS,
+  methodOf,
+  METHODS_ON,
   needsView,
   passesViews,
   type PathAdvice,
@@ -50,7 +57,6 @@ import {
   type Rules,
   type SecretHeader,
   type SignInKind,
-  SOURCES,
   statedAccess,
   suitTools,
   type SystemEntry,
@@ -63,7 +69,7 @@ import { Link, useNavigate } from 'react-router';
 import { AreaIcon } from '../components/area.tsx';
 import { Meters, missesOf } from '../components/controls.tsx';
 import { PathPicture } from '../components/paths.tsx';
-import { StartTip } from '../components/start-tip.tsx';
+import { isOpen, StartTip } from '../components/start-tip.tsx';
 import {
   Button,
   Dialog,
@@ -84,7 +90,8 @@ import { askForConsent } from '../lib/consent.ts';
 import { count, gatewayLabel, region } from '../lib/format.ts';
 import { useAction, useQuery } from '../lib/query.ts';
 import { MODULE_GUIDE, useStudio } from '../lib/studio.ts';
-import type { Change, Draft, Finding } from './connect.tsx';
+import { PieceAccounts, ServerParts } from './connect-server.tsx';
+import { atAgent365, type Change, type Draft, type Finding } from './connect.tsx';
 
 export interface StepProps {
   draft: Draft;
@@ -122,22 +129,32 @@ export function SystemStep({
   others,
   entry,
   fixing,
+  closed,
+  first,
   onCheck,
   onApi,
   onOurs,
+  onPrepare,
   onVisit,
   onStay,
 }: StepProps & {
   /** The check that brought somebody back here. */
   fixing: string;
+  /** Whether Agent 365 still has to get the server ready. */
+  closed: boolean;
+  /** The connector that somebody picked before they came here. */
+  first: Piece | null;
+  onPrepare: () => void;
   onCheck: (token?: string) => Promise<void>;
   onApi: (input: { url?: string; content?: string }) => Promise<void>;
   /** Reads the Studio's own description of an API from the list. */
   onOurs: () => Promise<void>;
 }) {
   const file = useRef<HTMLInputElement>(null);
+  const { config } = useStudio();
   const { system, signIn, business } = draft;
   const rest = system.kind === 'openapi';
+  const parts = system.source === 'connectors';
   const picked = entry && system.entry === entry.id ? entry : null;
   const supplied = picked && isApi(picked) ? picked.spec : '';
   const [address, setAddress] = useState(rest ? supplied || system.specUrl : system.url);
@@ -155,21 +172,26 @@ export function SystemStep({
         <Tabs
           pick
           label="Kind of system"
-          value={system.kind}
+          value={parts ? 'connectors' : system.kind}
           onChange={(kind) => {
             setAddress('');
+            if (kind === 'connectors') return change(atAgent365(config.agentEnvironmentId));
             change((d) => ({
-              system: { ...d.system, kind, url: '', specUrl: '', entry: '', source: 'url' },
+              system: { ...d.system, kind, url: '', specUrl: '', entry: '', source: 'url', builtFrom: [] },
               tools: [],
+              ...(parts ? { signIn: { ...d.signIn, kind: 'unknown' as const, scopes: [], evidence: [] } } : {}),
             }));
           }}
           options={[
-            { id: 'mcp', label: 'MCP server' },
-            { id: 'openapi', label: 'REST API' },
+            { id: 'mcp' as const, label: 'MCP server' },
+            { id: 'openapi' as const, label: 'REST API' },
+            { id: 'connectors' as const, label: 'Connectors' },
           ]}
         />
       </div>
-      {picked && !other ? (
+      {parts ? (
+        <ServerParts draft={draft} change={change} others={others} first={first} />
+      ) : picked && !other ? (
         <Picked
           entry={picked}
           url={system.url}
@@ -230,7 +252,9 @@ export function SystemStep({
         </form>
       )}
 
-      {picked && other === 'wanted' ? (
+      {parts ? (
+        <ServerState finding={finding} draft={draft} closed={closed} onPrepare={onPrepare} />
+      ) : picked && other === 'wanted' ? (
         <div className="finding quiet">
           <p className="muted">
             {supplied
@@ -256,11 +280,11 @@ export function SystemStep({
             className="input"
             maxLength={60}
             value={draft.displayName}
-            placeholder="What people call it"
+            placeholder={parts ? 'What the server is for' : 'What people call it'}
             onChange={(e) => change({ displayName: e.target.value })}
           />
         </Field>
-        {rest ? (
+        {rest && !parts ? (
           <Field label="Where the API runs">
             <input
               className="input"
@@ -275,7 +299,7 @@ export function SystemStep({
               className="input"
               maxLength={120}
               value={system.publisher}
-              placeholder="Who runs it"
+              placeholder={parts ? 'Who made it' : 'Who runs it'}
               onChange={(e) => change((d) => ({ system: { ...d.system, publisher: e.target.value } }))}
             />
           </Field>
@@ -317,6 +341,87 @@ export function SystemStep({
       <span className="sr" aria-live="polite">
         {finding.message} {signIn.evidence.at(-1)}
       </span>
+    </div>
+  );
+}
+
+/** Where a server in Agent 365 stands: still to be chosen, to be built, on its way, or ready. */
+function ServerState({
+  finding: { state, message },
+  draft,
+  closed,
+  onPrepare,
+}: {
+  finding: Finding;
+  draft: Draft;
+  closed: boolean;
+  onPrepare: () => void;
+}) {
+  const { config } = useStudio();
+  const helper = useQuery('overview', api.overview, 20_000).data?.helper;
+  const built = isBuilt(draft) || !draft.system.builtFrom.length;
+  const chosen = draft.tools.filter((t) => t.enabled).length;
+  if (!config.agent365) {
+    return (
+      <Note tone="warn">
+        This Studio may not use Agent 365 yet. Setup can switch that on. <StartTip>How to open setup</StartTip>
+      </Note>
+    );
+  }
+  if (state === 'opening') {
+    return (
+      <div className="finding quiet">
+        <span className="spin" />
+        <p className="muted grow">
+          {message}. {built ? 'Building a server takes about a minute.' : 'This takes about half a minute.'}
+        </p>
+        {isOpen(helper) ? null : <StartTip>It waits for the Start-Studio window</StartTip>}
+      </div>
+    );
+  }
+  if (!draft.system.builtFrom.length) {
+    return (
+      <div className="finding quiet">
+        <p className="muted grow">
+          Choose a connector, then a few things that it can do. Agent 365 makes one MCP server of all that you choose,
+          and you write no code.
+        </p>
+      </div>
+    );
+  }
+  const failed = state === 'failed';
+  return (
+    <div className={`finding rise ${failed ? 'bad' : closed ? 'quiet' : 'good'}`}>
+      {failed ? (
+        <ErrorCircle20Filled color="var(--stop)" />
+      ) : closed ? null : (
+        <CheckmarkCircle20Filled color="#1f8a4d" />
+      )}
+      <p className="grow">
+        {failed ? (
+          <b>{message}</b>
+        ) : closed ? (
+          built ? (
+            <>
+              <b>{count(chosen, 'tool')} chosen.</b> Agent 365 has to build the server next. Nobody can use it before
+              you approve it.
+            </>
+          ) : (
+            <>
+              <b>It is there already.</b> Agent 365 has to let this Studio use it, so that you see its tools.
+            </>
+          )
+        ) : (
+          <b>{message || `Agent 365 has it, with ${count(draft.tools.length, 'tool')}.`}</b>
+        )}
+      </p>
+      {closed || failed ? (
+        <Button size="compact" disabled={!chosen && built} onClick={onPrepare}>
+          {failed ? 'Try again' : built ? 'Build it' : 'Make it ready'}
+        </Button>
+      ) : (
+        <Pill tone="ok">In Agent 365</Pill>
+      )}
     </div>
   );
 }
@@ -401,7 +506,7 @@ function Findings({
       <div className="finding quiet">
         <p className="muted grow">
           {rest
-            ? 'Most business systems have a REST API. Your gateway turns it into tools. For the ones in our list, you need no address.'
+            ? 'Most business systems have a REST API. A gateway turns it into tools. For the ones in our list, you need no address.'
             : 'An MCP server is made for AI assistants and says what it can do. For the ones in our list, you need no address.'}
         </p>
         <Button
@@ -547,7 +652,7 @@ export function PathStep({
       <div className="row wrap">
         <h2 className="grow">How should Copilot reach it?</h2>
         {/* In a new tab, so nobody loses what they entered. */}
-        <a className="small" href="/paths" target="_blank" rel="noreferrer">
+        <a className="small" href="/paths?view=compare" target="_blank" rel="noreferrer">
           What each of the five paths lets you do <Open16Regular />
         </a>
       </div>
@@ -561,6 +666,7 @@ export function PathStep({
           const another = path === 'gateway' && registered ? spare : null;
           const gateway = selected && draft.gateway ? draft.gateway : another;
           const controls = controlsOf({ path, gateway, signIn: draft.signIn, system: draft.system });
+          const status = path === 'managed' ? METHOD_FACTS[methodOf(draft)].status : facts.status;
           return (
             <button
               key={path}
@@ -577,12 +683,12 @@ export function PathStep({
                   <b>{facts.title}</b>
                   <span className="path-fit">
                     <small className="muted">{a.fit === 'no' ? "Can't be used here" : FIT[a.fit]}</small>
-                    <StatusPill status={facts.status} />
+                    <StatusPill status={status} />
                   </span>
                 </span>
               </span>
               <PathPicture path={path} inside={isOwnGateway(path) && draft.system.reachable === 'private'} />
-              <span className="clip-3">{(isAgent365(draft.system.url) ? '' : facts.made) || facts.brief}</span>
+              <span className="clip-3">{isManaged(path) ? METHOD_FACTS[methodOf(draft)].brief : facts.brief}</span>
               {a.fit === 'no' ? (
                 <span className="small against">{a.reasons[0]}</span>
               ) : (
@@ -626,24 +732,61 @@ export function PathStep({
           loading={loadingGateways}
           onGateway={onGateway}
         />
-      ) : draft.path === 'extended' && !isRegistered(draft) && !config.extended ? (
+      ) : draft.path === 'extended' && !isInAgent365(draft) && !config.extended ? (
         <Note tone="warn">
-          Your network doesn't reach into Cowork's environment yet. Setup can change that, with{' '}
+          Your network doesn't reach into Cowork's environment yet.{' '}
           <a href={MODULE_GUIDE} target="_blank" rel="noreferrer">
-            a module from Microsoft
+            Setup can change that
           </a>
-          . You can save this until then. <StartTip>How to open setup</StartTip>
+          , and you can save this until then. <StartTip>How to open setup</StartTip>
         </Note>
+      ) : isManaged(draft.path) ? (
+        <WayRow key={draft.path} draft={draft} />
       ) : chosen.cautions[0] ? (
-        <Note tone="warn">
-          {chosen.cautions[0]}{' '}
-          {draft.path === 'managed' && !isRegistered(draft) ? (
-            <a href={SOURCES.byo.url} target="_blank" rel="noreferrer">
-              How to register it
-            </a>
-          ) : null}
-        </Note>
+        <Note tone="warn">{chosen.cautions[0]}</Note>
       ) : null}
+    </div>
+  );
+}
+
+/** How to take another way to Microsoft than the one that this system is on. */
+const INSTEAD: Record<Method, string> = {
+  connected: "Enter the system's own address in step 1.",
+  registered: 'Register it with the Agent 365 CLI. Then enter its Agent 365 address in step 1.',
+  composed: 'Choose “Connectors” in step 1, and build a server.',
+  ready: 'Pick one in the list of systems, under Connectors.',
+};
+
+/** The ways to Microsoft next to each other, because they differ in what somebody can see and decide. */
+function WayRow({ draft }: { draft: Draft }) {
+  const path = draft.path === 'extended' ? 'extended' : 'managed';
+  const mine = methodOf(draft);
+  const [shown, setShown] = useState<Method>(mine);
+  const { warning, brief, source } = METHOD_FACTS[shown];
+  return (
+    <div className="way-row">
+      <span className="legend">{METHODS_ON[path].length} ways to get there</span>
+      <Tabs
+        pick
+        label="Way to Microsoft"
+        value={shown}
+        onChange={setShown}
+        options={METHODS_ON[path].map((m) => ({ id: m, label: METHOD_FACTS[m].short }))}
+      />
+      <p className="small clip-2">
+        {shown === mine ? (
+          <>
+            <b>This is yours.</b> {warning}
+          </>
+        ) : (
+          <>
+            {brief} <b>{INSTEAD[shown]}</b>
+          </>
+        )}{' '}
+        <a href={shown === mine ? `/paths?on=${path}&${path}=${mine}` : source.url} target="_blank" rel="noreferrer">
+          {shown === mine ? 'What it lets you do' : 'Read more'}
+        </a>
+      </p>
     </div>
   );
 }
@@ -756,158 +899,164 @@ export function AccessStep({ draft, change, entry }: StepProps) {
   /** The apps that will call the system. The Studio calls one that Agent 365 knows as well, to test it. */
   const apps = through
     ? [config.exchangeClientId]
-    : isRegistered(draft)
+    : isInAgent365(draft)
       ? [config.copilotClientId, config.clientId]
       : [config.copilotClientId];
   const grant = () => void askForConsent(config, apps, scope).then(setGranted);
 
+  const made = isInAgent365(draft) && draft.system.builtFrom.length > 0;
+
   return (
     <div className="step-grid access-step">
       <h2>Who can use it, and as whom?</h2>
-      <section className="panel">
-        <div className="row">
-          <span className={`tile s ${signIn.kind === 'none' ? 'plain' : 'gateway'}`}>
-            {signIn.kind === 'api-key' ? <Key20Regular /> : <LockClosed24Regular style={{ width: 19, height: 19 }} />}
-          </span>
-          <div className="grow">
-            <h3>The system sees: {who.label.toLowerCase()}</h3>
-            <p className="small muted clip-2">{who.detail}</p>
+      {made ? (
+        <PieceAccounts pieces={draft.system.builtFrom} />
+      ) : (
+        <section className="panel">
+          <div className="row">
+            <span className={`tile s ${signIn.kind === 'none' ? 'plain' : 'gateway'}`}>
+              {signIn.kind === 'api-key' ? <Key20Regular /> : <LockClosed24Regular style={{ width: 19, height: 19 }} />}
+            </span>
+            <div className="grow">
+              <h3>The system sees: {who.label.toLowerCase()}</h3>
+              <p className="small muted clip-2">{who.detail}</p>
+            </div>
+            <select
+              className="input kind"
+              aria-label="How the system signs people in"
+              value={signIn.kind}
+              onChange={(e) => set({ kind: e.target.value as SignInKind })}
+            >
+              {(['entra', 'oauth-dynamic', 'oauth', 'api-key', 'none'] as const).map((k) => (
+                <option key={k} value={k}>
+                  {SIGN_IN_LABEL[k]}
+                </option>
+              ))}
+              {signIn.kind === 'unknown' ? <option value="unknown">{SIGN_IN_LABEL.unknown}</option> : null}
+            </select>
           </div>
-          <select
-            className="input kind"
-            aria-label="How the system signs people in"
-            value={signIn.kind}
-            onChange={(e) => set({ kind: e.target.value as SignInKind })}
-          >
-            {(['entra', 'oauth-dynamic', 'oauth', 'api-key', 'none'] as const).map((k) => (
-              <option key={k} value={k}>
-                {SIGN_IN_LABEL[k]}
-              </option>
-            ))}
-            {signIn.kind === 'unknown' ? <option value="unknown">{SIGN_IN_LABEL.unknown}</option> : null}
-          </select>
-        </div>
-        {signIn.kind === 'entra' ? (
-          <div className="row end-row">
-            <Field
-              label="Permission the system expects (scope)"
-              hint={
-                config.mode === 'sample'
-                  ? 'With made-up data there is nobody to consent.'
-                  : 'An administrator allows it once, for everyone.'
-              }
-            >
-              <Scopes
-                scopes={signIn.scopes}
-                placeholder="api://…/Tools.Access"
-                onChange={(scopes) => set({ scopes })}
-              />
-            </Field>
-            <Button
-              kind="ghost"
-              disabled={!scope || config.mode === 'sample'}
-              onClick={grant}
-              title="Lets the app that calls this system do so for everyone, so nobody else is asked. Needs an administrator."
-            >
-              {granted ? 'Consent granted' : 'Grant admin consent'}
-            </Button>
-          </div>
-        ) : null}
-        {signIn.kind === 'api-key' && !known ? (
-          <div className="two">
-            <Field
-              label="Header that carries the key"
-              hint={
-                through
-                  ? 'You enter the key itself when you publish. It goes straight to your gateway.'
-                  : 'Your gateway has to add the key itself.'
-              }
-            >
-              <input
-                className="input"
-                value={key.name}
-                placeholder="Authorization"
-                onChange={(e) => setKey({ name: e.target.value.trim() })}
-              />
-            </Field>
-            <Field label="How it is sent">
-              <select
-                className="input"
-                value={key.format}
-                onChange={(e) =>
-                  setKey({ format: e.target.value, asks: KEY_FORMATS[e.target.value]?.asks ?? key.asks })
+          {signIn.kind === 'entra' ? (
+            <div className="row end-row">
+              <Field
+                label="Permission the system expects (scope)"
+                hint={
+                  config.mode === 'sample'
+                    ? 'With made-up data there is nobody to consent.'
+                    : 'An administrator allows it once, for everyone.'
                 }
               >
-                {Object.entries(KEY_FORMATS).map(([format, { label }]) => (
-                  <option key={format} value={format}>
-                    {label}
-                  </option>
-                ))}
-                {KEY_FORMATS[key.format] ? null : <option value={key.format}>As its description says</option>}
-              </select>
-            </Field>
-          </div>
-        ) : null}
-        {signIn.kind === 'oauth' ? (
-          <div className="three">
-            <Field label="Client ID">
-              <input
-                className="input"
-                value={signIn.clientId}
-                onChange={(e) => set({ clientId: e.target.value.trim() })}
-              />
-            </Field>
-            {through ? null : (
-              <Field label="Sign-in address">
-                <input
-                  className="input"
-                  value={signIn.authorizationEndpoint}
-                  placeholder="https://…/authorize"
-                  onChange={(e) => set({ authorizationEndpoint: e.target.value.trim() })}
-                />
-              </Field>
-            )}
-            <Field label="Token address">
-              <input
-                className="input"
-                value={signIn.tokenEndpoint}
-                placeholder="https://…/token"
-                onChange={(e) => set({ tokenEndpoint: e.target.value.trim() })}
-              />
-            </Field>
-            {through ? (
-              <Field label="Permission (scope)">
                 <Scopes
                   scopes={signIn.scopes}
-                  placeholder="Its supplier names it"
+                  placeholder="api://…/Tools.Access"
                   onChange={(scopes) => set({ scopes })}
                 />
               </Field>
-            ) : null}
-          </div>
-        ) : null}
-        {entry?.account && asks.length ? (
-          <Note tone="info">
-            <b>You need:</b> {entry.account}.{' '}
-            {through
-              ? `You enter the ${listOf(asks.map((a) => (/^[A-Z][a-z]/.test(a) ? a.charAt(0).toLowerCase() + a.slice(1) : a)))} when you publish, and ${asks.length > 1 ? 'they go' : 'it goes'} straight to your gateway.`
-              : ''}{' '}
-            {entry.docs ? (
-              <a href={entry.docs} target="_blank" rel="noreferrer">
-                Its documentation
-              </a>
-            ) : null}
-          </Note>
-        ) : null}
-        {signIn.kind === 'none' && signIn.offers ? (
-          <Note tone="warn">
-            {signIn.evidence.at(-1)} If it does, choose "{SIGN_IN_LABEL[signIn.offers]}" here. The details are filled
-            in.
-          </Note>
-        ) : signIn.kind === 'oauth-dynamic' || signIn.kind === 'none' ? (
-          <p className="small muted">Nothing to set up here.</p>
-        ) : null}
-      </section>
+              <Button
+                kind="ghost"
+                disabled={!scope || config.mode === 'sample'}
+                onClick={grant}
+                title="Lets the app that calls this system do so for everyone, so nobody else is asked. Needs an administrator."
+              >
+                {granted ? 'Consent granted' : 'Grant admin consent'}
+              </Button>
+            </div>
+          ) : null}
+          {signIn.kind === 'api-key' && !known ? (
+            <div className="two">
+              <Field
+                label="Header that carries the key"
+                hint={
+                  through
+                    ? 'You enter the key itself when you publish. It goes straight to your gateway.'
+                    : 'Your gateway has to add the key itself.'
+                }
+              >
+                <input
+                  className="input"
+                  value={key.name}
+                  placeholder="Authorization"
+                  onChange={(e) => setKey({ name: e.target.value.trim() })}
+                />
+              </Field>
+              <Field label="How it is sent">
+                <select
+                  className="input"
+                  value={key.format}
+                  onChange={(e) =>
+                    setKey({ format: e.target.value, asks: KEY_FORMATS[e.target.value]?.asks ?? key.asks })
+                  }
+                >
+                  {Object.entries(KEY_FORMATS).map(([format, { label }]) => (
+                    <option key={format} value={format}>
+                      {label}
+                    </option>
+                  ))}
+                  {KEY_FORMATS[key.format] ? null : <option value={key.format}>As its description says</option>}
+                </select>
+              </Field>
+            </div>
+          ) : null}
+          {signIn.kind === 'oauth' ? (
+            <div className="three">
+              <Field label="Client ID">
+                <input
+                  className="input"
+                  value={signIn.clientId}
+                  onChange={(e) => set({ clientId: e.target.value.trim() })}
+                />
+              </Field>
+              {through ? null : (
+                <Field label="Sign-in address">
+                  <input
+                    className="input"
+                    value={signIn.authorizationEndpoint}
+                    placeholder="https://…/authorize"
+                    onChange={(e) => set({ authorizationEndpoint: e.target.value.trim() })}
+                  />
+                </Field>
+              )}
+              <Field label="Token address">
+                <input
+                  className="input"
+                  value={signIn.tokenEndpoint}
+                  placeholder="https://…/token"
+                  onChange={(e) => set({ tokenEndpoint: e.target.value.trim() })}
+                />
+              </Field>
+              {through ? (
+                <Field label="Permission (scope)">
+                  <Scopes
+                    scopes={signIn.scopes}
+                    placeholder="Its supplier names it"
+                    onChange={(scopes) => set({ scopes })}
+                  />
+                </Field>
+              ) : null}
+            </div>
+          ) : null}
+          {entry?.account && asks.length ? (
+            <Note tone="info">
+              <b>You need:</b> {entry.account}.{' '}
+              {through
+                ? `You enter the ${listOf(asks.map((a) => (/^[A-Z][a-z]/.test(a) ? a.charAt(0).toLowerCase() + a.slice(1) : a)))} when you publish, and ${asks.length > 1 ? 'they go' : 'it goes'} straight to your gateway.`
+                : ''}{' '}
+              {entry.docs ? (
+                <a href={entry.docs} target="_blank" rel="noreferrer">
+                  Its documentation
+                </a>
+              ) : null}
+            </Note>
+          ) : null}
+          {signIn.kind === 'none' && signIn.offers ? (
+            <Note tone="warn">
+              {signIn.evidence.at(-1)} If it does, choose "{SIGN_IN_LABEL[signIn.offers]}" here. The details are filled
+              in.
+            </Note>
+          ) : signIn.kind === 'oauth-dynamic' || signIn.kind === 'none' ? (
+            <p className="small muted">Nothing to set up here.</p>
+          ) : null}
+        </section>
+      )}
       <section className="panel">
         <div className="row">
           <span className="tile s direct">
@@ -1087,7 +1236,7 @@ function ToolPicker({
   const [asking, setAsking] = useState(false);
   const { tools, signIn, system, path } = draft;
   // Cowork's environment will reach the system by itself. The Studio still needs the gateway to read its tools.
-  const inside = path === 'extended' && !isRegistered(draft);
+  const inside = path === 'extended' && !isInAgent365(draft);
   const through = (inside || isPublished(draft)) && draft.gateway?.kind === 'ai-gateway';
   const scope = systemScope(signIn);
   const [signInNow, signingIn] = useAction(async () => onSignIn(await tokenForSystem(scope)));
@@ -1299,7 +1448,7 @@ export function ToolRow({
             <Pill
               tone="warn"
               title={
-                isRegistered(way)
+                isInAgent365(way)
                   ? 'Copilot sees this tool too, until an administrator blocks it in the admin center.'
                   : isOwnGateway(way.path)
                     ? 'Copilot sees this tool too, until somebody takes it off the list at your gateway.'
@@ -1361,7 +1510,7 @@ export function ToolRow({
 
 export function ProtectionPanel({ draft, change }: { draft: Draft; change: Change }) {
   const { protection, path, gateway } = draft;
-  const known = isRegistered(draft);
+  const known = isInAgent365(draft);
   const labels = useQuery('labels', api.labels);
   const set = (patch: Partial<Protection>) => change((d) => ({ protection: { ...d.protection, ...patch } }));
   const through = isPublished(draft);
@@ -1372,22 +1521,31 @@ export function ProtectionPanel({ draft, change }: { draft: Draft; change: Chang
       <h2>Protection</h2>
       <div className="stack" style={{ gap: 6 }}>
         <span className="legend">Purview and Defender check each call</span>
-        <Tabs
-          pick
-          fit
-          label="Purview and Defender check each call"
-          value={canCheck ? protection.purview : 'off'}
-          onChange={(purview) => canCheck && set({ purview })}
-          options={[
-            { id: 'both', label: 'Both ways' },
-            { id: 'arguments', label: 'Sent' },
-            { id: 'results', label: 'Returned' },
-            { id: 'off', label: 'Off' },
-          ]}
-        />
+        {canCheck ? (
+          <Tabs
+            pick
+            fit
+            label="Purview and Defender check each call"
+            value={protection.purview}
+            onChange={(purview) => set({ purview })}
+            options={[
+              { id: 'both', label: 'Both ways' },
+              { id: 'arguments', label: 'Sent' },
+              { id: 'results', label: 'Returned' },
+              { id: 'off', label: 'Off' },
+            ]}
+          />
+        ) : (
+          <p className="row">
+            <LevelIcon level={known ? 'ok' : 'info'} />
+            <b>{known ? 'Microsoft does this by itself' : 'Not on this path'}</b>
+          </p>
+        )}
         <p className="small muted">
           {known
-            ? "Defender reads each call at Microsoft's gateway, and Purview records it. There is nothing to switch on."
+            ? methodOf(draft) === 'ready'
+              ? "Purview records each call. Microsoft doesn't say whether Defender reads the calls to its own connectors."
+              : "Defender reads each call, and Purview records it at Microsoft's gateway. There is nothing to switch on."
             : !canCheck
               ? 'This needs an Azure AI Gateway. Here, Purview records which tools Copilot used, but not each call.'
               : protection.purview === 'off'
@@ -1488,7 +1646,7 @@ export function ReviewStep({
         <h2>{stops ? `${count(stops, 'thing')} to fix first` : 'Ready for approval'}</h2>
         {alone ? null : (
           <p className="small muted">
-            Then somebody else says yes, under Governance: an approver or an administrator of this Studio.
+            Then somebody else says yes, under Govern: an approver or an administrator of this Studio.
           </p>
         )}
       </div>

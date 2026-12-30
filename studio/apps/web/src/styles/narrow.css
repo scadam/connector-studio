@@ -69,9 +69,13 @@
     padding: 0 12px;
   }
 
-  /* Six choices leave no room for their counts. */
-  .tabs:has(> :nth-child(6)) .count {
+  /* Six choices leave no room for their counts, nor for a whole question. */
+  .tabs:has(> :nth-child(6)) :is(.count, .long) {
     display: none;
+  }
+
+  .tabs:has(> :nth-child(6)) .short {
+    display: inline;
   }
 
   /* Someone who may also approve has four buttons on the last step. */
@@ -213,9 +217,13 @@
     flex: 1 0 100%;
   }
 
+  .people-do .small {
+    display: none;
+  }
+
   .controls-view {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) 316px;
+    grid-template-rows: minmax(0, 1fr) 366px;
     gap: 14px;
   }
 
@@ -299,12 +307,16 @@
   /* The route above, and what passed the chosen stop below. The internet's own line has no room here. */
   .route {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1.06fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1.09fr) minmax(0, 1fr);
     gap: 14px;
   }
 
   .route.single {
     grid-template-rows: minmax(0, 1fr);
+  }
+
+  .route > .pad {
+    padding-block: 13px;
   }
 
   .route-bar .input:not(.grow) {
@@ -450,9 +462,13 @@
     padding: 14px 18px;
   }
 
+  .system-facts .rare {
+    display: none;
+  }
+
   /* The longest entry needs this much. */
   .systems .split {
-    grid-template-rows: minmax(0, 1fr) minmax(0, 0.9fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
   }
 
   /* The system above, and what to ask it below. */

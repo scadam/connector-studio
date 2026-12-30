@@ -1,6 +1,6 @@
 // Walks every screen at common window sizes in a real browser. Fails if anything scrolls, is cut off, overlaps the
 // window edge, logs an error or breaks an accessibility rule.
-// Usage: node e2e/run.mjs [--shots <folder>] [--only <name>] [--size 1280x640]
+// Usage: node e2e/run.mjs [--shots <folder>] [--only <name>,<name>] [--size 1280x640]
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -9,6 +9,7 @@ import { AxeBuilder } from '@axe-core/playwright';
 import { chromium } from 'playwright-core';
 import { serve } from '../apps/local/src/server.ts';
 import {
+  connectorKeys,
   CONTROLS,
   controlsOn,
   exampleOf,
@@ -16,9 +17,12 @@ import {
   GATEWAY_KINDS,
   isOwnGateway,
   leftoversOf,
+  METHODS_ON,
   PATHS,
   RECIPES,
+  securityHash,
   takeDown,
+  WISHES,
 } from '../packages/core/src/index.ts';
 import { SETUP_VIEWS } from './setup-views.mjs';
 
@@ -28,7 +32,7 @@ const argument = (name) => {
   return at > 0 ? process.argv[at + 1] : '';
 };
 const shots = argument('shots');
-const only = argument('only');
+const only = argument('only').split(',');
 /** Tests one window size, such as 1280x640. */
 const size = argument('size');
 const MAIN = '40000000-0000-4000-8000-000000000001';
@@ -43,6 +47,12 @@ const OTHER = '40000000-0000-4000-8000-000000000010';
 const KNOWN = '40000000-0000-4000-8000-000000000011';
 /** On API Management, which Agent 365 doesn't know. */
 const SECOND = '40000000-0000-4000-8000-000000000012';
+/** The ready-made server of a connector. */
+const WORKDAYS = '40000000-0000-4000-8000-000000000014';
+/** A server that Agent 365 built from several systems. */
+const VISIT = '40000000-0000-4000-8000-000000000015';
+/** Registered in Agent 365, and only reachable inside the network. */
+const SAFETY = '40000000-0000-4000-8000-000000000016';
 const IN_AGENT_365 = encodeURIComponent(
   'https://agent365.svc.cloud.microsoft/agents/servers/ext_travel/tenants/90000000-0000-4000-8000-000000000001',
 );
@@ -95,6 +105,22 @@ const onServer =
     for (let i = 0; i < steps; i++) await click('Continue')(page);
     await then(page);
   };
+const fromConnectors = (page) => page.getByRole('radio', { name: 'Connectors' }).click();
+/** Chooses what a new server may do with the connector that somebody picked. */
+const chooseActions = async (page) => {
+  const dialog = page.getByRole('dialog');
+  for (const name of [/Get records/, /Create record/]) await dialog.getByRole('checkbox', { name }).click();
+  await dialog.getByRole('button', { name: 'Use 2 actions' }).click();
+  await page.getByText('2 tools chosen').waitFor();
+};
+/** Has Agent 365 build it, and goes on from there. */
+const buildServer = (steps) => async (page) => {
+  await chooseActions(page);
+  await page.getByRole('radio', { name: 'General', exact: true }).click();
+  await click('Build it')(page);
+  await page.getByText('Agent 365 built it').first().waitFor({ timeout: 25_000 });
+  for (let i = 0; i < steps; i++) await click('Continue')(page);
+};
 const stopAt = (n) => (page) => page.getByRole('button', { name: `Stop ${n}:` }).click();
 /** Follows the newest call that ended a certain way. */
 const follow = async (page, words) => {
@@ -235,6 +261,18 @@ const afterUpdate = async (page) => {
   });
 };
 const loadedAgain = (page) => page.waitForFunction(() => !window.before);
+/** Lets a search of the audit log take its time, as Purview does, until `endSearch`. */
+const slowSearch = (page) =>
+  page.route('**/api/audit/*', (route) => route.fulfill({ json: { state: 'running', records: [], next: '' } }));
+const endSearch = (page) => page.unroute('**/api/audit/*');
+const searchAudit = async (page) => {
+  await page.locator('.empty').getByRole('button', { name: 'Search the audit log' }).click();
+  await page.getByText('Purview is looking through the last day').waitFor();
+};
+const leaveAudit = async (page) => {
+  await page.getByRole('link', { name: 'Connections', exact: true }).click();
+  await page.getByRole('img', { name: 'Searching the audit log' }).waitFor();
+};
 /** A Studio in which nobody has done anything yet. */
 const withNothing = async (page) => {
   await page.route('**/api/overview', async (route) => {
@@ -283,11 +321,12 @@ const ownWorkspace = async (page) => {
   }
   await page.getByLabel('Find one').fill('');
 };
-/** The answer with the most to say, on each path and with each kind of gateway. */
+/** The answer with the most to say, on each path, with each kind of gateway, and on each way to Microsoft. */
 const ANSWERS = PATHS.flatMap((path, i) => {
   const kinds = GATEWAY_KINDS.filter((k) => path === 'gateway' || GATEWAY_FACTS[k].registers);
-  return (isOwnGateway(path) ? kinds : ['']).map((kind) => {
-    const said = controlsOn(path, kind || undefined);
+  const ways = METHODS_ON[path] ?? [''];
+  return (isOwnGateway(path) ? kinds : ways).map((kind) => {
+    const said = isOwnGateway(path) ? controlsOn(path, kind) : controlsOn(path, undefined, kind || undefined);
     const words = ({ id }) => said[id].note.length + (said[id].seen ?? '').length;
     const [{ id }] = CONTROLS.toSorted((a, b) => words(b) - words(a));
     return {
@@ -307,6 +346,129 @@ const walk = async (page) => {
     document.activeElement?.matches('.control-row.on .registered [aria-pressed="true"]'),
   );
 };
+/** Opens what there is to say about one thing, from the page that lists it. */
+const openProof = (id) => async (p) => {
+  const { proofOf } = await import('../packages/core/src/index.ts');
+  const { goal, title } = proofOf(id);
+  await p.goto(new URL(`/${goal}`, p.url()).href, { waitUntil: 'networkidle' });
+  await p.locator('.board-proof', { hasText: title }).click();
+  await p.getByText('You can say it like this').waitFor();
+};
+
+/** Asks the made-up Copilot what is in the box, and waits for what this question shows. */
+const askCopilot = (until) => async (p) => {
+  await click('Ask Copilot')(p);
+  await p.locator('.happened').getByText(until).first().waitFor();
+};
+
+/** As somebody who never connected their account to a plugin. The made-up Copilot knows everybody otherwise. */
+const unconnected = async (p) => {
+  const { call } = clientOf(p);
+  const { plugins, connections } = await p.evaluate(() => fetch('/api/overview').then((r) => r.json()));
+  const doors = plugins.flatMap(({ id, connections: own }) =>
+    connectorKeys(own.map((c) => connections.find((x) => x.id === c))).map((key) => [
+      `${id}/${key}`,
+      { open: false, at: 0 },
+    ]),
+  );
+  const known = { [(await call('GET', '/me')).id]: { doors: Object.fromEntries(doors), asked: {} } };
+  await p.evaluate((text) => localStorage.setItem('studio.known', text), JSON.stringify(known));
+  await p.reload({ waitUntil: 'networkidle' });
+};
+/** Other screens add more plugins, and each one takes its time to answer. */
+const onlyFirstPlugin = (page) =>
+  page.route('**/api/overview', async (route) => {
+    const overview = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...overview, plugins: overview.plugins.slice(0, 1) } });
+  });
+
+/** As many plugins as the standard demo has. The first one has a connection on every path. */
+const withPlugins = async (page) => {
+  await page.route('**/api/overview', async (route) => {
+    const overview = await (await route.fetch()).json();
+    const [first] = overview.plugins;
+    const live = overview.connections.filter((c) => c.state === 'live');
+    const names = ['Contoso Connection Lab (every path)', 'SAP SuccessFactors (demo, APIM)'];
+    const plugins = Array.from({ length: 14 }, (_, i) => ({
+      ...first,
+      id: `51000000-0000-4000-8000-0000000000${String(i + 10)}`,
+      name: names[i] ?? `Employee desk ${i}`,
+      connections: i ? [live[i % live.length].id] : live.slice(0, 9).map((c) => c.id),
+    }));
+    await route.fulfill({ json: { ...overview, plugins, workspaces: [] } });
+  });
+};
+
+/** As if WIQD had connected every system. Then no single call is recorded, checked or limited. */
+const withWiqd = async (page) => {
+  const change = (list) =>
+    list.map((c) => ({
+      ...c,
+      path: 'managed',
+      gateway: null,
+      system: { ...c.system, url: 'https://hr.contoso.com/mcp', builtFrom: [] },
+    }));
+  await page.route('**/api/overview', async (route) => {
+    const overview = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...overview, connections: change(overview.connections) } });
+  });
+  await page.route('**/api/connections', async (route) =>
+    route.fulfill({ json: change(await (await route.fetch()).json()) }),
+  );
+};
+
+/** As if a system of this plugin were registered in Agent 365, and no administrator had approved it yet. */
+const withWaiting = async (page) => {
+  /** It is as approved as it was before. */
+  const agreed = (c) => {
+    const hash = securityHash(c);
+    return { ...c, approval: { ...c.approval, hash }, deployed: { ...c.deployed, hash } };
+  };
+  const change = (list) =>
+    list.map((c) =>
+      c.id === KNOWN
+        ? agreed({
+            ...c,
+            displayName: 'Oracle NetSuite (demo, private, registered)',
+            system: {
+              ...c.system,
+              url: c.system.url.replace('ext_expenses', 'ext_netsuite_417'),
+              builtFrom: [
+                { id: 'netsuite', kind: 'mcp', name: 'NetSuite', ref: 'https://demo.contoso.com/x', accounts: [] },
+              ],
+            },
+            lastScan: { at: c.updatedAt, via: 'server', added: [], removed: [], changed: [] },
+          })
+        : c,
+    );
+  await page.route('**/api/overview', async (route) => {
+    const o = await (await route.fetch()).json();
+    const plugins = o.plugins.map((p, i) => (i ? p : { ...p, connections: [KNOWN] }));
+    await route.fulfill({ json: { ...o, plugins, connections: change(o.connections) } });
+  });
+  await page.route('**/api/connections', async (route) => {
+    await route.fulfill({ json: change(await (await route.fetch()).json()) });
+  });
+  await page.route(`**/api/connections/${KNOWN}`, async (route) => {
+    await route.fulfill({ json: change([await (await route.fetch()).json()])[0] });
+  });
+  await page.route(`**/api/plugins/${PLUGIN}`, async (route) => {
+    await route.fulfill({ json: { ...(await (await route.fetch()).json()), connections: [KNOWN] } });
+  });
+};
+
+/** Has the made-up Copilot answer all questions of a plugin, and one that somebody adds. */
+const askThemAll = async (p) => {
+  await p.getByLabel('Another question').fill('Which deals does Fourth Coffee have?');
+  await click('Add')(p);
+  await p.locator('.try-list').getByRole('button', { name: /^Ask/ }).click();
+  await p
+    .getByText(/used this plugin/)
+    .first()
+    .waitFor();
+  await p.waitForFunction(() => !document.querySelector('.try-row .spin'));
+};
+
 const SCREENS = [
   { name: 'home', path: '/' },
   { name: 'about', path: '/', act: click('About this app') },
@@ -361,7 +523,7 @@ const SCREENS = [
       await p.getByRole('tab', { name: /Plugins/ }).click()
     ),
   },
-  ...['connections', 'plugins', 'governance', 'purview', 'paths'].map((page) => ({
+  ...['connections', 'plugins', 'show', 'observe', 'secure', 'govern', 'paths'].map((page) => ({
     name: `within-${page}`,
     path: `/${page}?workspace=${WORKSPACE}`,
     act: (p) => p.locator('.switcher-button', { hasText: 'Employee services' }).waitFor(),
@@ -402,8 +564,33 @@ const SCREENS = [
     act: async (p) => (await p.getByText('What each lets you do').click(), await p.getByText('In short').waitFor()),
   },
   { name: 'paths-by-product', path: '/paths?by=product' },
-  { name: 'paths-keys', path: '/paths', act: walk },
-  ...PATHS.map((path, i) => ({ name: `paths-about-${i + 1}`, path: `/paths?on=${path}` })),
+  { name: 'paths-keys', path: '/paths?view=compare', act: walk },
+  { name: 'choose', path: '/paths' },
+  { name: 'choose-one', path: '/paths?want=private' },
+  { name: 'choose-many', path: '/paths?want=api,nothing,record,checked,person,approved' },
+  { name: 'choose-all', path: `/paths?want=${WISHES.map((w) => w.id).join(',')}` },
+  {
+    name: 'choose-other',
+    path: '/paths?want=nothing,released',
+    act: async (p) => (
+      await p.locator('.wish-row').nth(3).click(),
+      await p.getByRole('button', { name: 'We limit the number of calls' }).click()
+    ),
+  },
+  ...PATHS.flatMap((path, i) =>
+    (METHODS_ON[path] ?? ['']).map((way) => ({
+      name: `paths-about-${i + 1}${way ? `-${way}` : ''}`,
+      path: `/paths?on=${path}${way ? `&${path}=${way}` : ''}`,
+    })),
+  ),
+  {
+    name: 'paths-options',
+    path: '/paths',
+    act: async (p) => (
+      await p.getByRole('tab', { name: 'Every option' }).click(),
+      await p.locator('.option-live').first().waitFor()
+    ),
+  },
   ...ANSWERS,
   {
     name: 'home-guess',
@@ -442,6 +629,13 @@ const SCREENS = [
   { name: 'systems-none', path: '/systems?q=nothing-like-it', act: (p) => p.getByText('Nothing matches').waitFor() },
   { name: 'systems-guess', path: '/systems?q=saphana', act: (p) => p.getByText('Did you mean one of these').waitFor() },
   { name: 'systems-demos', path: '/systems?view=demos', act: (p) => p.getByText("What's in it").waitFor() },
+  { name: 'connectors', path: '/systems?view=connectors' },
+  { name: 'connectors-answer', path: '/systems?view=connectors', act: click('The whole answer') },
+  { name: 'connectors-most', path: '/systems?view=connectors&q=sql+server' },
+  { name: 'connectors-some', path: '/systems?view=connectors&how=compose&account=key' },
+  { name: 'connectors-ready', path: '/systems?view=connectors&how=server&q=calculate' },
+  { name: 'connectors-guess', path: '/systems?view=connectors&q=service+nwo' },
+  { name: 'connectors-none', path: '/systems?view=connectors&q=nothing-like-it' },
   { name: 'demo-list', path: '/systems/monday', act: (p) => p.locator('.demo-row').first().waitFor() },
   {
     name: 'demo-board',
@@ -497,7 +691,7 @@ const SCREENS = [
     path: '/systems/workday?create',
     before: withClosedWindow(PC),
     act: async (p) => (
-      await p.getByRole('radio', { name: /Microsoft's gateway The Agent/ }).click(),
+      await p.getByRole('radio', { name: /Microsoft's gateway For/ }).click(),
       await openTip(/How to open it/)(p)
     ),
   },
@@ -519,18 +713,23 @@ const SCREENS = [
     before: withClosedWindow(PC),
     act: openTip('Open the Start-Studio window'),
   },
+  // Another gateway, and an administrator's approval, on the way to the same system.
   {
     name: 'demo-create-second',
     path: '/systems/workday?create',
     act: async (p) => (
-      await p.getByRole('radio', { name: /Azure API Management, which/ }).click(),
-      await p.getByRole('button', { name: 'Create it' }).waitFor()
+      await p.getByRole('radio', { name: /Your API gateway Azure/ }).click(),
+      await p.getByLabel('How', { exact: true }).selectOption({ label: 'Kong' })
     ),
   },
   {
-    name: 'demo-create-hidden',
+    name: 'demo-create-registered',
     path: '/systems/workday?create',
-    act: (p) => p.getByText('Keep the demo off the internet').first().click(),
+    act: async (p) => (
+      await p.getByRole('radio', { name: /Microsoft's gateway For/ }).click(),
+      await p.getByLabel('How', { exact: true }).selectOption({ label: 'Registered in Agent 365' }),
+      await p.getByText('After that, an administrator approves it').waitFor()
+    ),
   },
   { name: 'demo-create', path: '/systems/workday?create', act: (p) => p.getByText('How should Copilot').waitFor() },
   {
@@ -665,6 +864,50 @@ const SCREENS = [
     path: `/connect?url=${IN_AGENT_365}`,
     act: (p) => p.getByText('Registered in Agent 365, with').first().waitFor(),
   },
+  // A server that Agent 365 builds from connectors, and the ready-made one of a connector.
+  { name: 'connect-server-empty', path: '/connect', act: fromConnectors },
+  {
+    name: 'connect-server-list',
+    path: '/connect',
+    act: async (p) => (
+      await fromConnectors(p),
+      await p.getByRole('button', { name: 'Connector', exact: true }).click(),
+      await p.locator('.dialog-list .item').first().waitFor()
+    ),
+  },
+  {
+    name: 'connect-server-api',
+    path: '/connect',
+    act: async (p) => (
+      await fromConnectors(p),
+      await p.locator('.pieces').getByRole('button', { name: 'REST API' }).click(),
+      await p.locator('.dialog-list .item').first().waitFor()
+    ),
+  },
+  {
+    name: 'connect-server-actions',
+    path: '/connect?connector=salesforce&use=build',
+    act: (p) => p.getByRole('dialog').getByRole('checkbox').first().waitFor(),
+  },
+  { name: 'connect-server-chosen', path: '/connect?connector=salesforce&use=build', act: chooseActions },
+  { name: 'connect-server-built', path: '/connect?connector=salesforce&use=build', act: buildServer(0) },
+  { name: 'connect-server-path', path: '/connect?connector=salesforce&use=build', act: buildServer(1) },
+  { name: 'connect-server-access', path: '/connect?connector=salesforce&use=build', act: buildServer(2) },
+  { name: 'connect-server-tools', path: '/connect?connector=salesforce&use=build', act: buildServer(3) },
+  { name: 'connect-server-review', path: '/connect?connector=salesforce&use=build', act: buildServer(4) },
+  { name: 'connect-server-made', path: '/connect?connector=calculateworkingday&use=server' },
+  {
+    name: 'connect-server-ready',
+    path: '/connect?connector=calculateworkingday&use=server',
+    act: async (p) => (
+      await click('Make it ready')(p),
+      await p.getByText('Agent 365 lets this Studio in').first().waitFor()
+    ),
+  },
+  ...['path', 'access', 'tools', 'review'].flatMap((step) => [
+    { name: `connect-visit-${step}`, path: `/connect?id=${VISIT}&step=${step}` },
+    { name: `connect-ready-${step}`, path: `/connect?id=${WORKDAYS}&step=${step}` },
+  ]),
   { name: 'connect-2-path', path: `/connect?id=${MAIN}&step=path` },
   { name: 'connect-2-path-other', path: `/connect?id=${OTHER}&step=path` },
   { name: 'connect-2-path-known', path: `/connect?id=${KNOWN}&step=path` },
@@ -830,6 +1073,9 @@ const SCREENS = [
   { name: 'route-managed', path: '/connections/40000000-0000-4000-8000-000000000005?view=route' },
   { name: 'route-other', path: `/connections/${OTHER}?view=route` },
   { name: 'route-known', path: `/connections/${KNOWN}?view=route` },
+  { name: 'route-ready', path: `/connections/${WORKDAYS}?view=route` },
+  { name: 'route-visit', path: `/connections/${VISIT}?view=route` },
+  { name: 'route-safety', path: `/connections/${SAFETY}?view=route` },
   {
     name: 'route-joined',
     path: `/connections/${JOINED}?view=route`,
@@ -850,6 +1096,11 @@ const SCREENS = [
     path: `/connections/${JOINED}?view=route`,
     act: async (p) => (await click('Test the way in')(p), await p.locator('.wire.waiting').first().waitFor()),
   },
+  { name: 'connection-ready', path: `/connections/${WORKDAYS}` },
+  { name: 'connection-visit', path: `/connections/${VISIT}` },
+  { name: 'connection-visit-tools', path: `/connections/${VISIT}?view=tools` },
+  { name: 'connection-visit-test', path: `/connections/${VISIT}?view=test` },
+  { name: 'connection-safety', path: `/connections/${SAFETY}` },
   { name: 'connection-joined', path: `/connections/${JOINED}` },
   { name: 'connection-joined-test', path: `/connections/${JOINED}?view=test` },
   {
@@ -908,47 +1159,256 @@ const SCREENS = [
   { name: 'plugin-connections', path: `/plugins/${PLUGIN}?view=connections` },
   { name: 'plugin-skills', path: `/plugins/${PLUGIN}?view=skills` },
   { name: 'plugin-deploy', path: `/plugins/${PLUGIN}?view=deploy` },
-  { name: 'governance-overview', path: '/governance' },
-  { name: 'governance-approvals', path: '/governance?view=approvals' },
-  { name: 'governance-send-back', path: '/governance?view=approvals', act: click('Send back') },
-  { name: 'governance-refused', path: '/governance', act: afterRefusal },
-  { name: 'governance-changes', path: '/governance?view=changes' },
-  { name: 'governance-new-tools', path: '/governance?view=changes', act: click('1 new tool') },
-  { name: 'governance-rules', path: '/governance?view=rules' },
-  { name: 'governance-activity', path: '/governance?view=activity' },
+  { name: 'plugin-try', path: `/plugins/${PLUGIN}?view=try` },
+  { name: 'plugin-try-asked', path: `/plugins/${PLUGIN}?view=try`, act: askThemAll },
+  { name: 'plugin-try-unconnected', path: `/plugins/${PLUGIN}?view=try`, act: unconnected },
+  {
+    name: 'plugin-try-connect',
+    path: `/plugins/${PLUGIN}?view=try`,
+    act: async (p) => (await unconnected(p), await p.locator('.try-row .item').first().click()),
+  },
+  {
+    name: 'plugin-try-one',
+    path: `/plugins/${PLUGIN}?view=try`,
+    act: async (p) => {
+      await p.locator('.try-row .item').first().click();
+      await p.locator('.happened').getByText('Copilot sent').waitFor();
+    },
+  },
+  {
+    name: 'plugin-try-choice',
+    path: `/plugins/${PLUGIN}?view=try`,
+    act: async (p) => (await askThemAll(p), await p.getByRole('radio', { name: 'The choice' }).click()),
+  },
+  {
+    name: 'plugin-try-wiqd',
+    path: `/plugins/${PLUGIN}?view=try`,
+    act: async (p) => (await askThemAll(p), await click('Use them in WIQD')(p)),
+  },
+  { name: 'govern', path: '/govern' },
+  // The addresses that these pages had before.
+  { name: 'governance-overview', path: '/governance', act: (p) => p.getByText('The life of a connection').waitFor() },
+  { name: 'observe', path: '/observe' },
+  { name: 'secure', path: '/secure' },
+  { name: 'observe-portals', path: '/observe', act: click('Open a portal of Microsoft') },
+  ...['signins', 'words', 'dlp', 'audit', 'inventory', 'sent', 'data-policy', 'label', 'private'].map((id) => ({
+    name: `proof-${id}`,
+    path: '/show',
+    act: openProof(id),
+  })),
+  { name: 'show', path: '/show' },
+  { name: 'show-more-questions', path: '/show', act: click(/^All \d/) },
+  { name: 'show-unconnected', path: '/show', act: unconnected },
+  {
+    name: 'show-connect',
+    path: '/show?q=Which+of+my+cases+are+still+open%3F',
+    act: async (p) => (await unconnected(p), await click('Ask Copilot')(p), await p.getByRole('dialog').waitFor()),
+  },
+  {
+    name: 'show-connect-many',
+    path: '/show?with=Contoso+Connection+Lab+(every+path)',
+    before: withPlugins,
+    act: async (p) => (await unconnected(p), await click('Connect your account')(p)),
+  },
+  {
+    name: 'show-left-out',
+    path: '/show?q=What+is+the+meaning+of+life%3F',
+    act: async (p) => (await click('Ask Copilot')(p), await p.getByText('out.').first().waitFor()),
+  },
+  {
+    name: 'show-gave-up',
+    path: '/show?q=Which+of+my+cases+are+still+open%3F',
+    before: (p) =>
+      p.route('**/copilot/ask', (route) => {
+        const { question } = route.request().postDataJSON();
+        const nothing = { answer: '', label: '', looked: [], skills: [], calls: [], pause: null };
+        const run = { question, at: new Date().toISOString(), ms: 14_000, task: 't', conversation: 'c' };
+        return route.fulfill({ json: { ...run, ...nothing, state: 'failed' } });
+      }),
+    act: async (p) => (await click('Ask Copilot')(p), await p.getByText('That can pass').waitFor()),
+  },
+  { name: 'show-stops', path: '/show', act: (p) => p.getByRole('radio', { name: /^The call/ }).click() },
+  { name: 'show-asked', path: '/show?q=Which+of+my+cases+are+still+open%3F', act: askCopilot('Copilot sent') },
+  ...[1, 2, 3, 5, 6].map((n) => ({
+    name: `show-asked-${n}`,
+    path: '/show?q=Which+of+my+cases+are+still+open%3F',
+    act: async (p) => (
+      await askCopilot('Copilot sent')(p),
+      await p
+        .locator('.way-stop')
+        .nth(n - 1)
+        .click()
+    ),
+  })),
+  {
+    name: 'show-not-here',
+    path: '/show?q=Which+of+my+cases+are+still+open%3F',
+    before: withWiqd,
+    act: askCopilot('Copilot sent'),
+  },
+  {
+    name: 'show-not-here-why',
+    path: '/show?q=Which+of+my+cases+are+still+open%3F',
+    before: withWiqd,
+    act: async (p) => (
+      await askCopilot('Copilot sent')(p),
+      await p.locator('.proof-row', { hasText: 'Each single call' }).click(),
+      await p.getByText('Tooling Gateway. We looked').waitFor()
+    ),
+  },
+  {
+    name: 'show-large',
+    path: '/show?q=Which+of+my+cases+are+still+open%3F',
+    act: async (p) => (await askCopilot('Copilot sent')(p), await click('Show it large')(p)),
+  },
+  {
+    name: 'show-running',
+    path: '/show?q=Which+of+my+cases+are+still+open%3F',
+    act: async (p) => (
+      await p.route('**/api/copilot/ask', () => {}),
+      await click('Ask Copilot')(p),
+      await p.getByText('Copilot is working on it').waitFor()
+    ),
+  },
+  { name: 'show-card', path: '/show?ask=card', act: askCopilot('stopped here') },
+  { name: 'show-trick', path: '/show?ask=trick', act: askCopilot('own check stopped it') },
+  { name: 'show-sign-in', path: '/show?q=May+I+spend+240+dollars+on+a+hotel%3F', act: askCopilot('wants to know who') },
+  { name: 'show-confirm', path: '/show?q=Raise+a+case%3A+my+badge+is+dead', act: askCopilot('asks you first') },
+  {
+    name: 'show-allowed',
+    path: '/show?q=Raise+a+case%3A+my+badge+is+dead',
+    act: async (p) => (
+      await askCopilot('asks you first')(p),
+      await click('Allow it')(p),
+      await p.getByText('allowed by you').first().waitFor()
+    ),
+  },
+  {
+    name: 'show-other-plugin',
+    path: '/show?with=&q=Which+deals+does+Fourth+Coffee+have%3F',
+    act: async (p) => (await askCopilot('Copilot sent')(p), await p.locator('.way-stop').nth(2).click()),
+  },
+  {
+    name: 'show-record',
+    path: '/show?q=How+many+vacation+days+do+I+have%3F',
+    act: async (p) => (
+      await askCopilot('Copilot sent')(p),
+      await p.locator('.way-stop').nth(1).click(),
+      await click('Search Purview')(p),
+      await p.getByText('Purview has it').waitFor()
+    ),
+  },
+  ...['leadership', 'admin', 'security', 'compliance', 'network', 'developer'].map((role) => ({
+    name: `show-role-${role}`,
+    path: `/show?view=people&role=${role}`,
+  })),
+  { name: 'show-ready', path: '/show?view=ready' },
+  {
+    name: 'show-ready-tried',
+    path: '/show?view=ready',
+    before: onlyFirstPlugin,
+    act: async (p) => (await click('Try them all')(p), await p.getByText('Everything works').waitFor()),
+  },
+  { name: 'show-ready-many', path: '/show?view=ready', before: withPlugins, act: unconnected },
+  {
+    name: 'show-ready-tour',
+    path: '/show?view=ready',
+    before: withPlugins,
+    act: async (p) => (await unconnected(p), await click('Connect them all')(p)),
+  },
+  {
+    name: 'show-ready-tour-next',
+    path: '/show?view=ready',
+    before: withPlugins,
+    act: async (p) => {
+      // Microsoft's own page opens in a new tab. Here, an empty one is enough.
+      await p.context().route('https://substrate.office.com/**', (route) => route.fulfill({ body: '' }));
+      await unconnected(p);
+      await click('Connect them all')(p);
+      const tour = p.getByRole('dialog');
+      await tour.getByRole('link', { name: 'Connect' }).click();
+      await tour.getByRole('link', { name: "It's connected, next" }).click();
+      await tour.getByText(/^2 of/).waitFor();
+      await p.bringToFront();
+    },
+  },
+  // A system that an administrator still has to approve, wherever somebody meets it.
+  { name: 'waits-show', path: '/show?with=Employee+desk', before: withWaiting, act: click('Waits for approval') },
+  {
+    name: 'waits-show-looked',
+    path: '/show?with=Employee+desk',
+    before: withWaiting,
+    expects: /409 \(Conflict\)/,
+    act: async (p) => (
+      await p.route('**/opened', (route) =>
+        route.fulfill({
+          status: 409,
+          json: { error: 'connect_first', message: 'Connect first.', link: 'https://make.powerapps.com/x' },
+        }),
+      ),
+      await click('Waits for approval')(p),
+      await click('Look now')(p),
+      await p.getByText('Now connect to it once').waitFor()
+    ),
+  },
+  { name: 'waits-ready', path: '/show?view=ready', before: withWaiting },
+  { name: 'waits-tenant', path: '/show?view=ready&of=tenant', before: withWaiting },
+  {
+    name: 'waits-litellm',
+    path: '/show?view=ready&of=tenant',
+    act: async (p) => (
+      await p.locator('.ready', { hasText: 'LiteLLM' }).getByRole('button', { name: 'Show how' }).click(),
+      await p.getByText('sk-made').waitFor()
+    ),
+  },
+  { name: 'waits-try', path: `/plugins/${PLUGIN}?view=try`, before: withWaiting },
+  { name: 'waits-connection', path: `/connections/${KNOWN}`, before: withWaiting },
+  { name: 'waits-test', path: `/connections/${KNOWN}?view=test`, before: withWaiting },
+  {
+    name: 'show-ready-tenant',
+    path: '/show?view=ready&of=tenant',
+    act: (p) => p.getByText('things are in place').waitFor(),
+  },
+  { name: 'governance-approvals', path: '/govern?view=approvals' },
+  { name: 'governance-send-back', path: '/govern?view=approvals', act: click('Send back') },
+  { name: 'governance-refused', path: '/govern?view=connections', act: afterRefusal },
+  { name: 'governance-changes', path: '/govern?view=changes' },
+  { name: 'governance-new-tools', path: '/govern?view=changes', act: click('1 new tool') },
+  { name: 'governance-rules', path: '/govern?view=rules' },
+  { name: 'governance-activity', path: '/govern?view=activity' },
   {
     name: 'purview-overview',
     path: '/purview',
     act: (p) => p.getByText('stopped:').first().waitFor({ state: 'attached' }),
   },
-  { name: 'purview-features', path: '/purview?view=features' },
+  { name: 'purview-features', path: '/purview?view=features', act: (p) => p.getByText('Checked against').waitFor() },
   {
     name: 'purview-checks',
-    path: '/purview?view=checks&try=unapproved',
+    path: '/secure?view=checks&try=unapproved',
     act: async (p) => (await click('Send it')(p), await p.getByText('not approved').first().waitFor()),
   },
   {
     name: 'purview-journey',
-    path: '/purview?view=checks',
+    path: '/secure?view=checks',
     act: turnTo(/^Ran/),
   },
   {
     name: 'purview-journey-stopped',
-    path: '/purview?view=checks',
+    path: '/secure?view=checks',
     act: turnTo(/^Stopped/),
   },
   {
     name: 'purview-other-system',
-    path: '/purview?view=checks',
+    path: '/secure?view=checks',
     act: async (p) => (
       await p.getByRole('radio', { name: /A made-up password/ }).click(),
       await p.getByText('so this one goes to').waitFor()
     ),
   },
-  { name: 'purview-what-stops', path: '/purview?view=checks', act: click('What stops a call?') },
+  { name: 'purview-what-stops', path: '/secure?view=checks', act: click('What stops a call?') },
   {
     name: 'purview-audit',
-    path: '/purview?view=audit',
+    path: '/observe?view=audit',
     act: async (p) => (
       await click('Search the audit log')(p),
       await p.getByText('List my expenses on Expenses').waitFor()
@@ -956,13 +1416,59 @@ const SCREENS = [
   },
   {
     name: 'purview-audit-record',
-    path: '/purview?view=audit',
+    path: '/observe?view=audit',
     act: async (p) => (
       await click('Search the audit log')(p),
       await p.getByRole('radio', { name: 'Tool calls' }).click(),
       await p.getByText(`List my cases on ${LONG_NAME}`).click(),
       await p.getByText('Everything that Purview kept').waitFor()
     ),
+  },
+  // A search goes on while somebody does something else, or loads the page again.
+  { name: 'audit-running', path: '/observe?view=audit', before: slowSearch, act: searchAudit },
+  {
+    name: 'audit-away',
+    path: '/observe?view=audit',
+    before: slowSearch,
+    act: async (p) => (await searchAudit(p), await leaveAudit(p)),
+  },
+  {
+    name: 'audit-news',
+    path: '/observe?view=audit',
+    before: slowSearch,
+    act: async (p) => (
+      await searchAudit(p),
+      await leaveAudit(p),
+      await endSearch(p),
+      await p.getByText('for you').waitFor()
+    ),
+  },
+  {
+    name: 'audit-back',
+    path: '/observe?view=audit',
+    before: slowSearch,
+    act: async (p) => (
+      await searchAudit(p),
+      await leaveAudit(p),
+      await endSearch(p),
+      await p.getByRole('button', { name: 'Look at them' }).click(),
+      await p.locator('.audit').first().waitFor()
+    ),
+  },
+  {
+    name: 'audit-reloaded',
+    path: '/observe?view=audit',
+    before: slowSearch,
+    act: async (p) => {
+      await searchAudit(p);
+      await p.goto(new URL('/plugins', p.url()).href, { waitUntil: 'networkidle' });
+      await p.getByRole('img', { name: 'Searching the audit log' }).waitFor();
+      await endSearch(p);
+      await p.getByRole('img', { name: 'The audit log is ready' }).waitFor();
+      await p.getByRole('link', { name: 'Observe' }).click();
+      await p.locator('.audit').first().waitFor();
+      if (await p.getByRole('img', { name: 'The audit log is ready' }).count()) throw new Error('It is still news.');
+    },
   },
   // The address that this page had before.
   { name: 'gateways', path: '/gateways', act: (p) => p.getByText('can block single tools').waitFor() },
@@ -998,10 +1504,18 @@ function inspect() {
     el.closest('.clip, .clip-2, .clip-3, .clip-4, .clip-6, .map-system, .answer, .code, svg, select, textarea');
   /** Part of a line that ends in "…" when it is too long. The line itself is measured instead. */
   const inLine = (el) => el.parentElement.closest('.clip');
+  /** Text that people turn like pages goes on at the right of its box, where nobody sees it. */
+  const flows = (el) => el.closest('.flowing-text');
+  for (const text of document.querySelectorAll('.flowing-text')) {
+    const more = text.scrollWidth > text.clientWidth + 1;
+    if (more !== Boolean(text.closest('.flowing').querySelector('.pager'))) {
+      problems.push(`${more ? 'text without' : 'needless'} pages: ${label(text)}`);
+    }
+  }
   for (const el of document.querySelectorAll('#root *, .tip:popover-open, .tip:popover-open *')) {
     const style = getComputedStyle(el);
     if (style.visibility === 'hidden' || style.display === 'none' || el.closest('[aria-hidden="true"], .sr')) continue;
-    if (inLine(el)) continue;
+    if (inLine(el) || flows(el)) continue;
     // Text for screen readers only.
     if (style.clipPath.startsWith('inset(50%')) continue;
     const scrolls = /(auto|scroll)/.test(style.overflowY + style.overflowX);
@@ -1046,6 +1560,7 @@ function inspect() {
     for (const el of card.querySelectorAll('*')) {
       if (
         inLine(el) ||
+        flows(el) ||
         floats(el) ||
         el.closest('.sr, .sheet, .found, svg, [aria-hidden="true"]') ||
         getComputedStyle(el).position === 'fixed'
@@ -1129,7 +1644,9 @@ function inspect() {
     }
   }
   // Contents that no longer fit the space they were given, and words cut off at the side.
-  for (const el of document.querySelectorAll('.flow, .step-grid, .stack, .fill, .step, .thirds, .review-body, .form')) {
+  for (const el of document.querySelectorAll(
+    '.flow, .step-grid, .stack, .fill, .step, .thirds, .review-body, .form, .system-facts, .accounts, .built-from',
+  )) {
     const outer = el.getBoundingClientRect();
     for (const child of el.children) {
       const inner = child.getBoundingClientRect();
@@ -1188,7 +1705,7 @@ async function walkThrough(browser, [width, height], port) {
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(`${m.text()} ${m.location().url.replace(base, '')}`));
   for (const screen of SCREENS) {
-    if (only && !screen.name.includes(only)) continue;
+    if (!only.some((name) => screen.name.includes(name))) continue;
     errors.length = 0;
     let problems = [];
     try {
@@ -1224,14 +1741,19 @@ async function walkThrough(browser, [width, height], port) {
     } catch (error) {
       problems = [`could not be tested: ${error.message.split('\n')[0]}`];
     }
-    problems.push(...errors.map((e) => `error: ${e.slice(0, 160)}`));
+    const unexpected = errors.filter((e) => !screen.expects?.test(e));
+    problems.push(...unexpected.map((e) => `error: ${e.slice(0, 160)}`));
     if (shots) await page.screenshot({ path: join(shots, `${screen.name}-${width}x${height}.png`) });
     if (problems.length) {
       failed++;
       console.log(`\n✗ ${screen.name} at ${width}x${height}\n  ${problems.join('\n  ')}`);
     }
     // The next screen starts without a workspace, and with the real answers.
-    await page.evaluate(() => localStorage.removeItem('studio.workspace')).catch(() => undefined);
+    await page
+      .evaluate(() =>
+        ['studio.workspace', 'studio.audit', 'studio.known'].forEach((key) => localStorage.removeItem(key)),
+      )
+      .catch(() => undefined);
     await page.unrouteAll({ behavior: 'ignoreErrors' });
   }
   await context.close();

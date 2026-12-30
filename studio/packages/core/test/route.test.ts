@@ -135,12 +135,12 @@ describe("Microsoft's gateway inside a private network", () => {
   const fit = (c: ReturnType<typeof input>, rules = {}) =>
     recommendPaths(c, Rules.parse(rules)).find((a) => a.path === 'extended')!.fit;
 
-  it('is offered for private MCP servers only, and never ahead of a gateway of yours that can check each call', () => {
+  it('is offered for private systems only, and never ahead of a gateway of yours that can check each call', () => {
     const [first] = recommendPaths(system({ reachable: 'private' }), Rules.parse({}));
     expect(first?.path).toBe('gateway');
     expect(fit(system({ reachable: 'private' }))).toBe('good');
     expect(fit(system({ reachable: 'internet' }))).toBe('no');
-    expect(fit(system({ reachable: 'private', kind: 'openapi' }))).toBe('no');
+    expect(fit(system({ reachable: 'private', kind: 'openapi' }))).toBe('good');
     expect(fit(system({ reachable: 'private' }), { releasedOnly: true })).toBe('no');
   });
 

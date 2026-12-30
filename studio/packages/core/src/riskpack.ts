@@ -1,15 +1,16 @@
 import { approvalStatus, checkConnection } from './checks.ts';
 import { CONTROLS, controlsOf, type Has, OWNERS } from './controls.ts';
-import { FACTS_CHECKED, PATH_FACTS, PURVIEW_CAPABILITIES, type PurviewCapability, STATUS_LABEL } from './facts.ts';
+import { FACTS_CHECKED, factsOf, PURVIEW_CAPABILITIES, type PurviewCapability, STATUS_LABEL } from './facts.ts';
 import { ALL_PARTS, calledByCopilot, describeFlow, onlyCowork, ZONE_LABEL } from './flow.ts';
-import { shorten } from './words.ts';
+import { listOf, shorten } from './words.ts';
 import {
   type AuditEntry,
   azureGateway,
   type Connection,
+  isInAgent365,
   isOwnGateway,
   isPublished,
-  isRegistered,
+  methodOf,
   type Rules,
 } from './model.ts';
 import { ACCESS_LABEL, audienceOf, classOf } from './summary.ts';
@@ -52,7 +53,7 @@ export function riskPack(
   others: readonly Connection[] = [],
   generatedAt = new Date(),
 ): string {
-  const facts = PATH_FACTS[c.path];
+  const facts = factsOf(c);
   const flow = describeFlow(c);
   const checks = checkConnection(c, rules, others);
   const on = c.tools.filter((t) => t.enabled);
@@ -67,9 +68,13 @@ export function riskPack(
     expired: 'The approval has expired.',
   }[status];
   const aiGateway = isPublished(c) && azureGateway(c)?.kind !== 'api-management';
-  const registered = isRegistered(c);
+  const known = isInAgent365(c);
+  const checked = known && methodOf(c) !== 'ready';
   const eachCall = ({ id, gateway }: PurviewCapability) => {
-    if (registered) return { audit: 'Recorded', 'tool-check': 'By Defender' }[id] ?? STATUS_LABEL['not-documented'];
+    if (known) {
+      const does = { audit: 'Recorded', 'tool-check': checked ? 'By Defender' : '' }[id];
+      return does || STATUS_LABEL['not-documented'];
+    }
     if (!aiGateway) return 'Not on this path';
     const needsChecks = id === 'audit' || id === 'tool-check';
     return needsChecks && c.protection.purview === 'off' ? 'Switched off' : STATUS_LABEL[gateway];
@@ -131,10 +136,18 @@ ${table(
     ['Who can use it', audienceOf(c, 'its maker')],
     ['Where in Copilot', narrow ? `Cowork. ${narrow}` : ALL_PARTS],
     ['Who the system sees', `${flow.identity.label}. ${flow.identity.detail}`],
-    ['Path', `${facts.title} (${STATUS_LABEL[facts.status].toLowerCase()}). ${facts.line}`],
+    [
+      'Path',
+      `${facts.title}${facts.method ? `, ${facts.method.title.charAt(0).toLowerCase()}${facts.method.title.slice(1)}` : ''} (${STATUS_LABEL[facts.status].toLowerCase()}). ${facts.line}`,
+    ],
+    ...(c.system.builtFrom.length ? [['Built from', listOf(c.system.builtFrom.map((p) => p.name))]] : []),
     [
       'System address',
-      registered ? 'Kept by Agent 365' : c.gateway?.kind === 'other' ? 'Kept by the gateway' : c.system.url,
+      methodOf(c) === 'registered' && known
+        ? 'Kept by Agent 365'
+        : c.gateway?.kind === 'other'
+          ? 'Kept by the gateway'
+          : c.system.url,
     ],
     ['Address Copilot calls', calledByCopilot(c)],
     ['Where the system stores data', c.business.dataRegion || 'Not recorded'],
@@ -174,7 +187,7 @@ ${table(
 ${
   open.length
     ? `<p><strong>Not approved, but still reachable:</strong> ${html(open.map((t) => `${t.name} (${ACCESS_LABEL[t.access].toLowerCase()})`).join(', '))}. ${
-        registered
+        checked
           ? 'An administrator can block them in the admin center.'
           : isOwnGateway(c.path)
             ? 'Take them off the list at the gateway.'
@@ -186,7 +199,7 @@ ${
   refused.length ? `<p><strong>Refused by a reviewer:</strong> ${html(refused.map((t) => t.name).join(', '))}.</p>` : ''
 }
 
-<h2>What can be monitored, governed and secured</h2>
+<h2>What can be observed, secured and governed</h2>
 ${table(
   ['Control', 'By', 'In place', 'What it means', 'How we know'],
   CONTROLS.map(({ id, owner, title }) => {

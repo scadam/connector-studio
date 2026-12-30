@@ -38,8 +38,18 @@ param tracesEndpoint string = ''
 param extensionPolicyId string = ''
 param coworkEnvironmentId string = ''
 param coworkRegion string = ''
+@description('The Power Platform environment that holds the servers which people build in Agent 365.')
+param agentEnvironmentId string = ''
 @description('Whether WIQD may create connections in Agent 365, which go through Microsoft\'s gateway.')
 param managed bool = false
+@description('Two gateways of other vendors in front of the demo systems: the image of each, and its settings. Empty for none.')
+param kongImage string = ''
+param kongConfig string = ''
+param litellmImage string = ''
+@secure()
+param litellmConfig string = ''
+@secure()
+param litellmKey string = ''
 param version string = 'dev'
 
 var registries = [ { server: registryServer, identity: pullIdentityId } ]
@@ -127,12 +137,15 @@ resource studio 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'EXTENSION_POLICY_ID', value: extensionPolicyId }
             { name: 'COWORK_ENVIRONMENT_ID', value: coworkEnvironmentId }
             { name: 'COWORK_REGION', value: coworkRegion }
+            { name: 'AGENT_ENVIRONMENT_ID', value: agentEnvironmentId }
             { name: 'DEMO_SYSTEMS_URL', value: systemsUrl }
             { name: 'DEMO_SYSTEMS_PRIVATE_URL', value: systemsPrivateUrl }
             { name: 'DEMO_SYSTEMS_SCOPE', value: 'api://${demoClientId}/Tools.Access' }
             { name: 'EXAMPLE_URL', value: 'https://ca-contoso-hr-and-crm.${environmentDomain}/mcp' }
             { name: 'EXAMPLE_PRIVATE_URL', value: empty(privateEnvironmentId) ? '' : 'https://ca-contoso-hr-and-crm-private.${privateEnvironmentDomain}/mcp' }
             { name: 'MANAGED', value: managed ? 'true' : '' }
+            { name: 'KONG_URL', value: empty(kongImage) ? '' : 'https://ca-kong.${environmentDomain}' }
+            { name: 'LITELLM_URL', value: empty(litellmImage) ? '' : 'https://ca-litellm.${environmentDomain}' }
           ]
           probes: probes('/healthz', 8080)
         }
@@ -256,6 +269,91 @@ resource systemsPrivate 'Microsoft.App/containerApps@2024-03-01' = if (!empty(pr
           resources: { cpu: json('0.25'), memory: '0.5Gi' }
           env: concat(signInSettings(tenantId, demoClientId, systemsPrivateUrl), records, tracing)
           probes: probes('/healthz', 8080)
+        }
+      ]
+      scale: { minReplicas: 1, maxReplicas: 1 }
+    }
+  }
+}
+
+// Kong passes each call on with the person's own token, limits how often somebody may call, and logs the tool's name.
+resource kong 'Microsoft.App/containerApps@2024-03-01' = if (!empty(kongImage)) {
+  name: 'ca-kong'
+  location: location
+  tags: tags
+  properties: {
+    managedEnvironmentId: environmentId
+    workloadProfileName: 'Consumption'
+    configuration: {
+      activeRevisionsMode: 'Single'
+      ingress: { external: true, targetPort: 8000, transport: 'http', allowInsecure: false }
+    }
+    template: {
+      containers: [
+        {
+          name: 'kong'
+          image: kongImage
+          resources: { cpu: json('0.25'), memory: '0.5Gi' }
+          env: [
+            { name: 'KONG_DATABASE', value: 'off' }
+            { name: 'KONG_DECLARATIVE_CONFIG_STRING', value: kongConfig }
+            { name: 'KONG_PROXY_LISTEN', value: '0.0.0.0:8000' }
+            { name: 'KONG_STATUS_LISTEN', value: '0.0.0.0:8100' }
+            { name: 'KONG_ADMIN_LISTEN', value: 'off' }
+            { name: 'KONG_PROXY_ACCESS_LOG', value: 'off' }
+            { name: 'KONG_PROXY_ERROR_LOG', value: '/dev/stderr' }
+            { name: 'KONG_NGINX_WORKER_PROCESSES', value: '1' }
+            { name: 'KONG_ANONYMOUS_REPORTS', value: 'off' }
+            { name: 'KONG_UNTRUSTED_LUA', value: 'sandbox' }
+          ]
+          probes: probes('/status', 8100)
+        }
+      ]
+      scale: { minReplicas: 1, maxReplicas: 1 }
+    }
+  }
+}
+
+// LiteLLM does the same, and Agent 365 can take it in. It needs half a minute to start, so one copy always runs.
+resource litellm 'Microsoft.App/containerApps@2024-03-01' = if (!empty(litellmImage)) {
+  name: 'ca-litellm'
+  location: location
+  tags: tags
+  properties: {
+    managedEnvironmentId: environmentId
+    workloadProfileName: 'Consumption'
+    configuration: {
+      activeRevisionsMode: 'Single'
+      secrets: [
+        { name: 'key', value: litellmKey }
+        { name: 'config', value: litellmConfig }
+      ]
+      ingress: { external: true, targetPort: 4000, transport: 'http', allowInsecure: false }
+    }
+    template: {
+      volumes: [ { name: 'config', storageType: 'Secret', secrets: [ { secretRef: 'config', path: 'config.yaml' } ] } ]
+      containers: [
+        {
+          name: 'litellm'
+          image: litellmImage
+          args: [ '--config', '/etc/litellm/config.yaml', '--port', '4000' ]
+          resources: { cpu: json('0.75'), memory: '1.5Gi' }
+          volumeMounts: [ { volumeName: 'config', mountPath: '/etc/litellm' } ]
+          env: [
+            { name: 'LITELLM_MASTER_KEY', secretRef: 'key' }
+            { name: 'NO_DOCS', value: 'True' }
+            { name: 'NO_REDOC', value: 'True' }
+            { name: 'NO_OPENAPI', value: 'True' }
+            { name: 'DISABLE_ADMIN_UI', value: 'True' }
+          ]
+          probes: concat(probes('/health/liveliness', 4000), [
+            {
+              type: 'Startup'
+              httpGet: { path: '/health/liveliness', port: 4000 }
+              periodSeconds: 10
+              failureThreshold: 30
+            }
+          ])
         }
       ]
       scale: { minReplicas: 1, maxReplicas: 1 }

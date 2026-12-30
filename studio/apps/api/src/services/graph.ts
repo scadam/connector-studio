@@ -30,6 +30,9 @@ export interface AuditRecord {
   asked: { server: string; tool: string; answer: 'open' | 'once' | 'always' }[];
   /** Why a call failed. Empty when it didn't. */
   error: string;
+  /** Copilot's own number of the conversation, and whether somebody tried to trick it there. */
+  conversation: string;
+  tricked: boolean;
   /** Everything Purview kept about the event, as names and values. */
   fields: { name: string; value: string }[];
 }
@@ -194,6 +197,20 @@ export class Graph {
     }));
   }
 
+  /** Asks Defender's search a question, in its own language. */
+  async hunt(query: string, days = 7): Promise<Json[]> {
+    const { results } = await this.request<{ results: Json[] }>('POST', '/v1.0/security/runHuntingQuery', {
+      Query: query,
+      Timespan: `P${days}D`,
+    });
+    return list(results);
+  }
+
+  /** Whether this person may search the audit log. */
+  async mayAudit(): Promise<void> {
+    await this.request('GET', '/v1.0/security/auditLog/queries?$top=1');
+  }
+
   /** Starts a search of the Purview audit log. Searches run in the background and can take a few minutes. */
   async startAudit(hours: number, person: string): Promise<string> {
     const end = new Date();
@@ -233,7 +250,15 @@ export class Graph {
 export function readRecord(record: Json): AuditRecord {
   const data = (record.auditData ?? {}) as Json;
   const event = (data.CopilotEventData ?? data.copilotEventData ?? {}) as Json;
-  const used = list(event.AISystemPlugin).map((p) => text(p.Name) || text(p.Id));
+  const plugins = list(event.AISystemPlugin);
+  // Outside of Cowork, a plugin's name says that it is a connector, and its ID ends with the tool.
+  const connectors = plugins.flatMap((p) => {
+    const [, server] = CONNECTOR.exec(text(p.Name)) ?? [];
+    return server ? [{ server, tool: text(p.Id).split('.').slice(1).join('.') }] : [];
+  });
+  const used = plugins
+    .map((p) => text(p.Name) || text(p.Id))
+    .filter((name) => name !== 'BuiltIn' && !CONNECTOR.test(name));
   const ran = text(data.ToolName);
   const touched = list(event.AccessedResources);
   // Cowork notes its questions to the person in the same list as the files that it opened.
@@ -244,7 +269,7 @@ export function readRecord(record: Json): AuditRecord {
     person: text(record.userPrincipalName) || text(data.UserId),
     operation: text(record.operation) || text(data.Operation),
     app: text(event.AppHost) || text(record.service),
-    plugins: [...new Set(used.filter((name) => name && !TOOL.test(name)))],
+    plugins: [...new Set([...used.filter((name) => name && !TOOL.test(name)), ...connectors.map((c) => c.server)])],
     resources: touched
       .filter((r) => !asked.includes(r))
       .map((r) => ({
@@ -257,6 +282,7 @@ export function readRecord(record: Json): AuditRecord {
         const [, server, tool] = TOOL.exec(name) ?? [];
         return server && tool ? [{ server, tool }] : [];
       }),
+      ...connectors.filter((c) => c.tool),
       ...(ran ? [{ server: text(data.ToolServerName), tool: ran }] : []),
     ],
     asked: asked.map((r) => {
@@ -264,12 +290,15 @@ export function readRecord(record: Json): AuditRecord {
       return { server, tool, answer: ANSWER[text(r.Type)]! };
     }),
     error: text(data.ErrorMessage),
+    conversation: text(event.ConversationId),
+    tricked: list(event.Messages).some((m) => m.JailbreakDetected === true),
     fields: flatten(data),
   };
 }
 
 /** How Copilot names a tool of a connection: the connection's own name in the plugin, then the tool. */
 const TOOL = /^mcp__(.+?)__(.+)$/;
+const CONNECTOR = /^FederatedConnector_(.+)$/;
 /** Seen in the records of Cowork. */
 const ANSWER: Record<string, AuditRecord['asked'][number]['answer']> = {
   approvalRequested: 'open',

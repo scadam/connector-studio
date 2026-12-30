@@ -48,6 +48,8 @@ ruff check . && pytest
 
 `mcp-servers.json` and `rest-apis.json` in `studio/packages/core/data` have one system on each line. In the `studio` folder, `npm run catalog` tests every address again, the way Copilot would call it, but without a sign-in. With `-- --save` it keeps what it saw. What a system *needs* is a person's judgment, from the supplier's documentation.
 
+`connectors.json` has the connectors of Power Platform, as a tenant listed them on the day at the top of the file. Nothing updates it by itself.
+
 **To add a REST API,** add a line to the list, and a description to `studio/apps/web/public/apis` with the same ID. It is an OpenAPI file with the few operations that people need most. A few words of our own say how to sign in:
 
 | Word | What it is for |

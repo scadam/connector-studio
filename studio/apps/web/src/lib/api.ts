@@ -1,4 +1,7 @@
 import type {
+  CopilotRun,
+  Readiness,
+  Action,
   AuditEntry,
   CallRoute,
   Cause,
@@ -12,17 +15,19 @@ import type {
   McpDiscovery,
   OpenApiDiscovery,
   DemoWay,
+  Piece,
   Plugin,
   PluginInput,
   RouteFacts,
   Rules,
   Sent,
+  Vendor,
   Visit,
   VisitStart,
   Workspace,
   WorkspaceInput,
 } from '@studio/core';
-import { isReady, isRegistered, systemScope } from '@studio/core';
+import { isReady, isInAgent365, systemScope } from '@studio/core';
 import { getToken, signInAgain, tokenForSystem } from './auth.ts';
 import { chosen } from './chosen.ts';
 import { answeredBy } from './version.ts';
@@ -43,8 +48,13 @@ export interface Settings {
   defaultGatewayId: string;
   /** Whether this tenant's network reaches into Cowork's own environment. */
   extended: boolean;
-  /** Whether WIQD may create connections that go through Microsoft's gateway. */
+  /** Whether WIQD may create connections that Microsoft runs. */
   managed: boolean;
+  /** Whether the Studio may use and build servers in Agent 365, and in which environment of Power Platform. */
+  agent365: boolean;
+  agentEnvironmentId: string;
+  /** Which gateways of other vendors setup runs in front of the demo systems. */
+  vendors: Vendor[];
   /** Where demo systems run, if anywhere, and the permission that reading their records takes. */
   demos: { public: boolean; private: boolean; scope: string };
 }
@@ -180,7 +190,17 @@ export interface AuditRecord {
   tools: { server: string; tool: string }[];
   asked: { server: string; tool: string; answer: 'open' | 'once' | 'always' }[];
   error: string;
+  conversation: string;
+  tricked: boolean;
   fields: { name: string; value: string }[];
+}
+
+/** One pass that Entra gave out in the name of the signed-in person. */
+export interface Pass {
+  at: string;
+  app: string;
+  system: string;
+  ok: boolean;
 }
 
 export interface AuditPage {
@@ -289,18 +309,22 @@ export const api = {
     post<VisitStart>('/discover/visit', { url, ...own }),
   readApi: (input: { url?: string; content?: string }) =>
     post<OpenApiDiscovery & { content: string }>('/discover/api', input),
+  /** What a server in Agent 365 could do with a connector, Microsoft Graph, Dataverse or a REST API. */
+  actions: (kind: Piece['kind'], ref: string) => post<Action[]>('/actions', { kind, ref }),
   registry: (text: string) => get<RegistryServer[]>(`/registry?q=${q(text)}`),
   catalog: () => get<{ source: string; at: string | null; error: string; entries: CatalogEntry[] }>('/catalog'),
 
   demos: () => get<DemoSummary[]>('/demos'),
   demo: (id: string) => get<Demo>(`/demos/${q(id)}`),
-  connectDemo: (id: string, { path, inside = false, apim = false }: DemoWay) =>
-    post<Etag<Connection>>(`/demos/${q(id)}/connect`, { path, inside, apim }),
+  connectDemo: (id: string, way: DemoWay) => post<Etag<Connection>>(`/demos/${q(id)}/connect`, way),
   demoData: (id: string, token: string) =>
     request<DemoData>('GET', `/demos/${q(id)}/data`, undefined, { 'x-system-token': token }),
   askDemo: (id: string, question: number, token: string) =>
     post<DemoAnswer>(`/demos/${q(id)}/ask`, { question }, { 'x-system-token': token }),
   resetDemo: (id: string, token: string) => post<DemoData>(`/demos/${q(id)}/reset`, {}, { 'x-system-token': token }),
+
+  /** Where the setup's LiteLLM runs, and the key with which Agent 365 may read what it has. */
+  litellm: () => get<{ url: string; key: string }>('/litellm'),
 
   connections: () => get<Etag<Connection>[]>('/connections'),
   connection: (id: string) => get<Etag<Connection>>(`/connections/${id}`),
@@ -319,9 +343,15 @@ export const api = {
   approve: (id: string, comment = '') => post<Etag<Connection>>(`/connections/${id}/approve`, { comment }),
   sendBack: (id: string, comment: string) => post<Etag<Connection>>(`/connections/${id}/return`, { comment }),
   publish: (id: string, secret = '') => post<Etag<Connection>>(`/connections/${id}/publish`, { secret }),
+  /** Has the helper get a server in Agent 365 ready: build or register it, and let the Studio use it. */
+  openServer: (id: string) => post<Job>(`/connections/${id}/open`),
+  /** Looks whether an administrator has approved a registered system since. */
+  approved: (id: string) => post<Etag<Connection>>(`/connections/${id}/opened`),
   inspect: (id: string, secret = '') => post<object>(`/connections/${id}/inspect`, { secret }),
-  async call(id: string, tool: string, args: Record<string, unknown>, confirmed: boolean) {
-    const outcome = await post<CallOutcome>(`/connections/${id}/call`, { tool, args, confirmed });
+  /** Calls a tool. A system that the Studio holds no sign-in for gets the person's own token, once. */
+  async call(id: string, tool: string, args: Record<string, unknown>, confirmed: boolean, token = '') {
+    const own = token ? { 'x-system-token': token } : undefined;
+    const outcome = await post<CallOutcome>(`/connections/${id}/call`, { tool, args, confirmed }, own);
     if (outcome.sent) sentCalls.set(outcome.sent.trace, { ...outcome, tool });
     return outcome;
   },
@@ -355,6 +385,28 @@ export const api = {
   arrivals: (id: string) => get<ToolCall[]>(`/connections/${id}/arrivals`),
   testNetwork: (id: string) => post<Job>(`/connections/${id}/network-test`),
   labels: () => get<{ id: string; name: string; color: string }[]>('/labels'),
+  /** Asks Copilot itself, as the signed-in person. It takes from ten seconds to a minute. */
+  ask: (question: string) =>
+    post<CopilotRun>('/copilot/ask', {
+      question,
+      offset: -new Date().getTimezoneOffset(),
+      zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    }),
+  /** Goes on with a question that waited for the person. */
+  resume: ({ task, conversation, question, pause }: CopilotRun, answer: { allow?: boolean; words?: string }) => {
+    const { kind, source, action, request: id } = pause!;
+    return post<CopilotRun>('/copilot/resume', {
+      task,
+      conversation,
+      question,
+      pause: { kind, source, action, request: id },
+      ...answer,
+    });
+  },
+  /** Where Copilot signed in for this person around a time. */
+  trail: (at: string) => get<Pass[]>(`/copilot/trail?at=${q(at)}`),
+  /** What is in place for a demo. */
+  ready: () => get<Readiness[]>('/ready'),
   startAudit: (hours: number, person: string) => post<{ id: string }>('/audit', { hours, person }),
   readAudit: (id: string, next: string) => get<AuditPage>(`/audit/${id}?next=${q(next)}`),
 
@@ -370,7 +422,7 @@ export const api = {
  * in for them, their own token goes along. Quiet means that no sign-in window opens.
  */
 export async function readAgain(c: Connection, quiet: boolean): Promise<Etag<Connection>> {
-  const alone = c.signIn.kind === 'entra' && !isRegistered(c) && (isReady(c) || c.path === 'managed');
+  const alone = c.signIn.kind === 'entra' && !isInAgent365(c) && (isReady(c) || c.path === 'managed');
   const scope = alone ? systemScope(c.signIn) : '';
   if (!scope) return api.scan(c.id);
   const token = await tokenForSystem(scope, quiet).catch((error) => {

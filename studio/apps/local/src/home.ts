@@ -31,6 +31,8 @@ export interface Choice {
   extended: boolean;
   /** A small API Management instance besides the AI Gateway. Agent 365 doesn't know it. */
   apiManagement: boolean;
+  /** Kong and LiteLLM, two gateways of other vendors, in front of the demo systems. */
+  vendors: boolean;
   /** Lets WIQD create connections in Agent 365, which go through Microsoft's gateway. */
   managed: boolean;
   /** Fills the Studio with the standard demo. People can also create it there later. */
@@ -45,6 +47,7 @@ export const DEFAULT_CHOICE: Choice = {
   privateSystem: true,
   extended: false,
   apiManagement: true,
+  vendors: true,
   managed: true,
   standard: true,
 };

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { extname, join } from 'node:path';
-import { STUDIO } from './home.ts';
+import { type Choice, DEFAULT_CHOICE, STUDIO } from './home.ts';
 import { messageOf } from './shell.ts';
 import type { Setup } from './setup.ts';
 
@@ -30,6 +30,13 @@ const TYPES: Record<string, string> = {
 type Body = Record<string, unknown>;
 const text = (value: unknown) => (typeof value === 'string' ? value.slice(0, 300) : '');
 
+/** What somebody changed on the page: any of the choices, except the tenant, which comes with the sign-in. */
+function chosen(b: Body): Partial<Choice> {
+  const { tenant: _, ...choices } = DEFAULT_CHOICE;
+  const changed = Object.entries(choices).filter(([key, usual]) => typeof b[key] === typeof usual);
+  return Object.fromEntries(changed.map(([key]) => [key, typeof b[key] === 'string' ? text(b[key]).trim() : b[key]]));
+}
+
 /** Long work starts here and carries on by itself. The page follows it by reading the state. */
 export function actions(setup: Setup): Record<string, (body: Body) => unknown> {
   return {
@@ -41,17 +48,7 @@ export function actions(setup: Setup): Record<string, (body: Body) => unknown> {
     'sign-in': (b) => setup.signInAzure(text(b.tenant)),
     'sign-in-wiqd': () => setup.signInWiqd(),
     'sign-out': () => setup.signOut(),
-    choose: (b) =>
-      setup.choose({
-        ...(typeof b.subscriptionId === 'string' ? { subscriptionId: text(b.subscriptionId) } : {}),
-        ...(typeof b.region === 'string' ? { region: text(b.region) } : {}),
-        ...(typeof b.resourceGroup === 'string' ? { resourceGroup: text(b.resourceGroup).trim() } : {}),
-        ...(typeof b.privateSystem === 'boolean' ? { privateSystem: b.privateSystem } : {}),
-        ...(typeof b.extended === 'boolean' ? { extended: b.extended } : {}),
-        ...(typeof b.apiManagement === 'boolean' ? { apiManagement: b.apiManagement } : {}),
-        ...(typeof b.managed === 'boolean' ? { managed: b.managed } : {}),
-        ...(typeof b.standard === 'boolean' ? { standard: b.standard } : {}),
-      }),
+    choose: (b) => setup.choose(chosen(b)),
     build: () => setup.build(),
     reconsider: () => setup.reconsider(),
     settle: () => setup.settle(),

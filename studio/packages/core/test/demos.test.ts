@@ -11,6 +11,7 @@ import {
   demoPluginName,
   type DemoScreen,
   demoSlug,
+  demoTool,
   type DemoWay,
   fieldLabel,
   firstLook,
@@ -18,6 +19,7 @@ import {
   latestChanges,
   PATHS,
   Rules,
+  type Vendor,
 } from '../src/index.ts';
 
 const demos = exported as unknown as Demo[];
@@ -44,7 +46,12 @@ const WAYS: DemoWay[] = [
   { path: 'gateway', inside: true },
   { path: 'registered', inside: true },
   { path: 'gateway', inside: false, apim: true },
+  { path: 'gateway', inside: false, vendor: 'kong' },
+  { path: 'registered', inside: false, vendor: 'litellm' },
+  { path: 'managed', inside: false, registered: true },
+  { path: 'extended', inside: true, registered: true },
 ];
+const other = (product: Vendor) => ({ kind: 'other' as const, product });
 /** What setup makes for the second path. */
 const apim = { ...place.gateway, kind: 'api-management' as const, tier: 'Consumption' };
 
@@ -52,9 +59,11 @@ describe('connecting a demo', () => {
   it('needs nothing else before it can be approved, on any path and with every tool on', () => {
     for (const demo of demos) {
       for (const way of WAYS) {
-        const { path } = way;
-        const gateway = way.apim ? apim : /direct|managed/.test(path) ? null : place.gateway;
-        const c = connectDemo(demo, way, { ...place, gateway });
+        const { path, vendor } = way;
+        const own = way.apim ? apim : /direct|managed/.test(path) ? null : place.gateway;
+        const c = connectDemo(demo, way, { ...place, tenantId: 'tenant', gateway: vendor ? other(vendor) : own });
+        // Agent 365 gives a registered system its permission.
+        if (way.registered) c.signIn.scopes = ['app/Tools.ListInvoke.All'];
         expect([demo.id, path, ...stops(c)]).toEqual([demo.id, path]);
         // Nothing is promised that this gateway can't do.
         if (way.apim) expect(c.protection).toMatchObject({ purview: 'off', callsPerMinute: 0 });
@@ -78,14 +87,15 @@ describe('connecting a demo', () => {
 
   it('keeps every name short enough for Microsoft 365 and for AI models', () => {
     for (const demo of demos) {
-      const longest = Math.max(...demo.tools.map((t) => t.name.length));
       for (const way of WAYS) {
-        const { path } = way;
+        const { path, vendor } = way;
+        const named = { demo: demo.id, gateway: vendor ? other(vendor) : null };
+        const longest = Math.max(...demo.tools.map((t) => demoTool(named, t.name).length));
         expect(demoName(demo, way).length).toBeLessThanOrEqual(60);
         expect(demoPluginName(demo, way).length).toBeLessThanOrEqual(30);
         expect(demoPluginName(demo, way)).toMatch(/\(demo.*\)$/);
         // On a gateway, the namespace goes in front of the tool.
-        const prefix = `mcp__${demoSlug(demo.id, way)}__${/direct|managed|extended/.test(path) ? '' : 'demo_'}`;
+        const prefix = `mcp__${demoSlug(demo.id, way)}__${vendor || /direct|managed|extended/.test(path) ? '' : 'demo_'}`;
         expect([demo.id, path, prefix.length + longest <= 64]).toEqual([demo.id, path, true]);
       }
     }

@@ -16,7 +16,9 @@ import {
   type Goal,
   GOALS,
   type Has,
+  isManaged,
   isOwnGateway,
+  methodOf,
   scoreOf,
 } from '@studio/core';
 
@@ -55,9 +57,11 @@ export const MarkKey = () => (
   </span>
 );
 
-/** Leads to all answers for the path of a connection, and for its kind of gateway. */
-export const answersFor = ({ path, gateway }: Pick<Connection, 'path' | 'gateway'>) =>
-  `/paths?on=${path}${isOwnGateway(path) ? `&${path}=${gatewayKind(gateway)}` : ''}`;
+/** Leads to all answers for the path of a connection, and for its kind of gateway or its way to Microsoft. */
+export const answersFor = (c: Pick<Connection, 'path' | 'gateway' | 'system'>) => {
+  const pick = isOwnGateway(c.path) ? gatewayKind(c.gateway) : isManaged(c.path) ? methodOf(c) : '';
+  return `/paths?on=${c.path}${pick ? `&${c.path}=${pick}` : ''}`;
+};
 
 /** The questions behind one goal, with their answers, for people who point at it. */
 const answersTo = (goal: Goal, controls: Controls) =>

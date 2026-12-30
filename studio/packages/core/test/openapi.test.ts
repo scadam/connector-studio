@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { discoverOpenApi, secretHeaders, subsetSpec } from '../src/index.ts';
+import { discoverOpenApi, secretHeaders, subsetSpec, swaggerOf } from '../src/index.ts';
 
 type Schema = { type?: string; description?: string; properties?: Record<string, Schema>; required?: string[] };
 const describeApi = (paths: object, more: object = {}) =>
@@ -72,6 +72,24 @@ describe('the description of a REST API', () => {
     });
     // It refers to nothing outside itself, and says nothing about the rest of the API.
     expect(JSON.stringify(subset)).not.toMatch(/\$ref|password|listPrices|admin/);
+  });
+
+  it('becomes a connector for Power Platform, with the approved operations and one key at most', () => {
+    const made = swaggerOf(prices, ['listPrices', 'addPrice'], 'https://api.example.com/v2/', 'x-key') as {
+      host: string;
+      basePath: string;
+      paths: Record<string, Record<string, { parameters: { name: string; in: string; type?: string }[] }>>;
+      securityDefinitions: object;
+    };
+    expect([made.host, made.basePath]).toEqual(['api.example.com', '/v2']);
+    expect(Object.keys(made.paths)).toEqual(['/prices']);
+    expect(made.paths['/prices']!.get!.parameters).toEqual([
+      expect.objectContaining({ name: '$filter', in: 'query', type: 'string' }),
+    ]);
+    // The older form has no body of its own, so it is one more input.
+    expect(made.paths['/prices']!.post!.parameters.at(-1)).toMatchObject({ name: 'body', in: 'body' });
+    expect(made.securityDefinitions).toEqual({ api_key: { type: 'apiKey', in: 'header', name: 'x-key' } });
+    expect(JSON.stringify(made)).not.toMatch(/\$ref|password/);
   });
 
   it('can be Swagger 2, but no other kind of file', () => {

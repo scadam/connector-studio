@@ -2,12 +2,12 @@ import {
   Apps24Regular,
   ArrowRight20Regular,
   ArrowUpload20Regular,
-  Book24Regular,
   ClipboardTask20Regular,
   Globe24Regular,
   PlugConnected20Regular,
   Search24Regular,
   ShieldCheckmark20Regular,
+  Sparkle24Regular,
   Wand24Regular,
   Warning20Regular,
 } from '@fluentui/react-icons';
@@ -78,8 +78,8 @@ export function Home() {
                   <Link className="chip" to="/workspaces">
                     <Wand24Regular /> {workspaces.length ? 'Choose a demo' : 'Create a demo'}
                   </Link>
-                  <Link className="chip" to="/connect?url=https%3A%2F%2Flearn.microsoft.com%2Fapi%2Fmcp">
-                    <Book24Regular /> Try an example
+                  <Link className="chip" to="/show">
+                    <Sparkle24Regular /> Show it live
                   </Link>
                 </>
               )}
@@ -128,7 +128,7 @@ export function Home() {
         />
         <Stat
           icon={<ClipboardTask20Regular />}
-          to="/governance?view=approvals"
+          to="/govern?view=approvals"
           value={waiting}
           label="waiting for approval"
           note={waiting ? 'Review now' : 'All clear'}
@@ -136,7 +136,7 @@ export function Home() {
         />
         <Stat
           icon={<Warning20Regular />}
-          to="/governance?view=changes"
+          to="/govern?view=changes"
           value={changed}
           label={changed === 1 ? 'supplier change' : 'supplier changes'}
           note={changed ? 'Accept or refuse' : 'No surprises'}
@@ -144,7 +144,7 @@ export function Home() {
         />
         <Stat
           icon={<ShieldCheckmark20Regular />}
-          to="/purview"
+          to="/observe?view=connections"
           value={all}
           label="calls to systems"
           note={stopped ? `${stopped.toLocaleString()} stopped in 24 h` : 'In 24 h, none stopped'}

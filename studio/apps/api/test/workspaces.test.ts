@@ -1,9 +1,12 @@
 import {
+  approvalStatus,
   buildWorkspace,
   type Client,
   type Connection,
+  isExampleOf,
   type Job,
   leftoversOf,
+  OPTIONS,
   type Plugin,
   readOrder,
   recipeOf,
@@ -54,8 +57,16 @@ const send = async <T>(who: string, method: string, path: string, body?: unknown
 };
 /** Does one piece of WIQD's work, as the window on somebody's PC would. */
 const wiqd = async () => {
-  const work = await send<{ job: Job } | null>('admin', 'POST', '/jobs/claim', { machine: 'PC' });
+  type Work = { job: Job; server?: { built: boolean; register?: { name: string } } };
+  const work = await send<Work | null>('admin', 'POST', '/jobs/claim', { machine: 'PC' });
   if (!work) return;
+  // A server in Agent 365 gets built first, and then the Studio reads its tools.
+  const server = `/connections/${work.job.subjectId}`;
+  if (work.server?.built) await send('admin', 'POST', `${server}/build`, { machine: 'PC', connectors: {} });
+  if (work.server?.register) {
+    const made = { name: `${work.server.register.name}_1`, appId: '90000000-0000-4000-8000-000000000001' };
+    await send('admin', 'POST', `${server}/registered`, made);
+  } else if (work.server) await send('admin', 'POST', `${server}/opened`, { machine: 'PC' });
   const result = { titleId: 'T_1', connectorId: 'shared_1', package: { sha256: 'x', bytes: 1 } };
   await send('admin', 'POST', `/jobs/${work.job.id}/finish`, { machine: 'PC', ok: true, steps: [], result });
 };
@@ -113,10 +124,17 @@ beforeEach(async () => {
   await wiqd();
 });
 
-describe('a ready-made demo', () => {
+// The made-up tenant takes a moment for each answer, and the standard demo asks for a lot.
+describe('a ready-made demo', { timeout: 30_000 }, () => {
   it('turns an empty Studio into the standard demo, and does nothing twice', async () => {
     const { workspace, tasks } = await create('standard');
-    expect(tasks.filter((t) => t.state !== 'done')).toEqual([]);
+    // Two systems wait for an administrator's approval. Their plugins are there already, so nobody has to come back.
+    const waits = tasks.filter((t) => t.state !== 'done');
+    expect(waits.map((t) => [t.name, t.state])).toEqual([
+      ['Jira (demo, registered)', 'skipped'],
+      ['Oracle NetSuite (demo, private, registered)', 'skipped'],
+    ]);
+    expect(waits[0]!.detail).toMatch(/Microsoft 365 admin center/);
     const first = await everything();
     expect(first.connections.map((c) => [c.displayName, c.path, c.state])).toEqual(
       expect.arrayContaining([
@@ -128,21 +146,35 @@ describe('a ready-made demo', () => {
         ['Contoso HR and CRM (private)', 'registered', 'live'],
         ['Microsoft Learn (via Microsoft)', 'managed', 'live'],
         ['Contoso HR and CRM (private, via Microsoft)', 'extended', 'live'],
+        ['HubSpot (demo, via Kong)', 'gateway', 'live'],
+        ['Zendesk (demo, via LiteLLM)', 'registered', 'live'],
       ]),
     );
-    expect(first.connections).toHaveLength(13);
-    expect(first.plugins).toHaveLength(8);
+    // Where the Studio holds no sign-in, it asks with the person's own.
+    for (const name of ['monday.com (demo, direct)', 'HubSpot (demo, via Kong)', 'Zendesk (demo, via LiteLLM)']) {
+      expect(tasks.find((t) => t.name === name)!.detail).toMatch(/^Answered a question/);
+    }
+    expect(first.connections).toHaveLength(20);
+    expect(first.plugins).toHaveLength(15);
     expect(first.plugins.every((p) => p.state === 'deployed')).toBe(true);
-    expect(workspace.connections).toHaveLength(13);
-    expect(workspace.made).toHaveLength(21);
+    expect(workspace.connections).toHaveLength(20);
+    expect(workspace.made).toHaveLength(35);
+    for (const option of OPTIONS) {
+      expect([option.id, first.connections.some((c) => isExampleOf(option, c))]).toEqual([option.id, true]);
+    }
     const lab = first.plugins.find((p) => p.name === 'Contoso Connection Lab')!;
     expect(lab.connections).toHaveLength(6);
     // The instructions name each connection as people know it.
     expect(lab.skills[0]!.body).toContain('on Contoso HR and CRM (private, via Microsoft)'.slice(3));
     expect(lab.skills[0]!.body).not.toMatch(/\{\w/);
 
+    // Meanwhile, the administrator has approved the two.
+    await update();
     const again = await create('standard');
     expect(new Set(again.tasks.map((t) => t.state))).toEqual(new Set(['done']));
+    const jira = (await everything()).connections.find((c) => c.demo === 'jira')!;
+    expect(jira).toMatchObject({ state: 'live', lastScan: { via: 'gateway' } });
+    expect(approvalStatus(jira)).toBe('valid');
     const second = await everything();
     expect(second.connections.map((c) => c.id).sort()).toEqual(first.connections.map((c) => c.id).sort());
     expect(second.plugins.map((p) => [p.id, p.version]).sort()).toEqual(
@@ -153,10 +185,11 @@ describe('a ready-made demo', () => {
 
   it('takes over what another demo connected, and leaves that behind when the other one goes', async () => {
     await create('standard');
+    await update();
     const { workspace: invoice, tasks } = await create('stuck-invoice');
     // SAP is there already, on a private network. Only the other two are new.
     expect(tasks.find((t) => t.name === 'SAP S/4HANA (demo, private)')?.detail).toBe('You had it already');
-    expect((await everything()).connections).toHaveLength(15);
+    expect((await everything()).connections).toHaveLength(22);
     expect(invoice.connections).toHaveLength(3);
     expect(invoice.made).toHaveLength(3);
     const all = await everything();
@@ -166,7 +199,7 @@ describe('a ready-made demo', () => {
 
     const standard = all.workspaces.find((w) => w.recipe === 'standard')!;
     const goes = leftoversOf(standard, all);
-    expect(goes.plugins).toHaveLength(8);
+    expect(goes.plugins).toHaveLength(15);
     expect(goes.connections.map((c) => c.displayName)).not.toContain('SAP S/4HANA (demo, private)');
     await takeDown(client(), standard, goes);
     const left = await everything();
@@ -213,7 +246,7 @@ describe('a ready-made demo', () => {
   it('adds what setup made possible later, and leaves out what a person took out', async () => {
     await update({ coworkEnvironmentId: '' });
     const { workspace } = await create('standard');
-    expect(workspace.connections).toHaveLength(11);
+    expect(workspace.connections).toHaveLength(17);
     const get = async (name: string) => (await everything()).plugins.find((p) => p.name === name)!;
     const lab = await get('Contoso Connection Lab');
     const learn = (await everything()).connections.find((c) => c.displayName === 'Microsoft Learn (via Microsoft)')!;
@@ -225,7 +258,7 @@ describe('a ready-made demo', () => {
 
     await update();
     const { tasks } = await create('standard');
-    expect((await everything()).connections).toHaveLength(13);
+    expect((await everything()).connections).toHaveLength(20);
     const inside = (await everything()).connections.find((c) => c.path === 'extended' && !c.demo)!;
     expect(await get('Contoso Connection Lab')).toMatchObject({
       connections: [...without, inside.id],

@@ -293,6 +293,44 @@
   color: var(--safe-ink);
 }
 
+.built-from {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 58px);
+  align-content: center;
+  gap: 8px;
+  min-height: 0;
+}
+
+.built-from li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 12px;
+  border-radius: 13px;
+  background: #fff;
+  box-shadow: var(--shadow-1);
+}
+
+.built-from li > svg {
+  flex: none;
+  color: var(--navy);
+}
+
+.built-from li > span {
+  min-width: 0;
+}
+
+.built-from .clip {
+  display: block;
+}
+
+.built-from small {
+  line-height: 16px;
+}
+
 .zone.web {
   border: 1.5px dashed #b4bfce;
   background: #f7f9fc;

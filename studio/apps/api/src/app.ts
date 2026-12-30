@@ -19,11 +19,13 @@ import {
   NotReadyError,
   offWhereRefused,
   PATHS,
+  Piece,
   PluginInput,
   redact,
   riskPack,
   Rules,
   type Tool,
+  VENDORS,
   Visit,
   WorkspaceInput,
 } from '@studio/core';
@@ -82,7 +84,9 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
     requestTimeout: 280_000,
   });
   const bench = new Workbench(store);
-  const connections = new Connections(store, cloud, bench, (url) => demoBehind(config, url));
+  const connections = new Connections(store, cloud, bench, config.coworkEnvironmentId, (system) =>
+    demoBehind(config, system),
+  );
   const plugins = new Plugins(store, cloud, bench, connections, config);
   const demos = new Demos(config, cloud, bench, connections);
   const workspaces = new Workspaces(store, bench);
@@ -176,8 +180,13 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
         defaultGatewayId: config.defaultGatewayId,
         /** Whether this tenant's network reaches into Cowork's own environment. */
         extended: Boolean(config.coworkEnvironmentId),
-        /** Whether WIQD may create connections that go through Microsoft's gateway. */
+        /** Whether WIQD may create connections that Microsoft runs. */
         managed: config.managed,
+        /** Whether it may use ready-made servers in Agent 365 and build new ones, and where those live. */
+        agent365: Boolean(config.agentEnvironmentId),
+        agentEnvironmentId: config.agentEnvironmentId,
+        /** The gateways of other vendors that setup runs, so that every option has something to show. */
+        vendors: VENDORS.filter((v) => config.vendorUrls[v]),
         /** Where demo systems run, if anywhere, and the permission that reading their records takes. */
         demos: { public: Boolean(config.demoUrl), private: Boolean(config.demoPrivateUrl), scope: config.demoScope },
       }));
@@ -249,6 +258,19 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
           throw new Problem(400, 'invalid', error instanceof Error ? error.message : 'This file could not be read.');
         }
       });
+      /** What a server in Agent 365 could do with a connector, Microsoft Graph, Dataverse or a REST API. */
+      api.post('/actions', { ...build, config: slow }, async (request) => {
+        const { kind, ref } = Piece.pick({ kind: true, ref: true }).parse(request.body);
+        if (kind !== 'api') return cloud.actions(request.user, { kind, ref });
+        const url = HttpsUrl.parse(ref.startsWith('/') ? `${originOf(request)}${ref}` : ref);
+        const { tools } = discoverOpenApi(await cloud.document(url), url);
+        return tools.map(({ name, title, description, access }) => ({
+          id: name,
+          title: title || name,
+          description,
+          access,
+        }));
+      });
       api.get('/registry', { config: slow }, async (request) => cloud.registry(Query.parse(request.query).q));
       api.get('/catalog', async ({ user }) => {
         try {
@@ -265,6 +287,13 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
         }
       });
 
+      /** What an administrator enters so that Agent 365 takes in the setup's LiteLLM. Azure decides who may see its key. */
+      api.get('/litellm', { ...admin, config: slow }, async ({ user }) => {
+        const url = config.vendorUrls.litellm;
+        if (!url) throw new Problem(404, 'not_found', 'LiteLLM is not set up. Setup can add it.');
+        return { url, key: await cloud.litellmKey(user) };
+      });
+
       // Demo systems
       const DemoId = z.object({ id: z.string().regex(/^[a-z0-9]{2,40}$/) });
       const systemToken = (request: FastifyRequest) =>
@@ -273,7 +302,13 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
       api.get('/demos/:id', async (request) => demos.get(DemoId.parse(request.params).id));
       api.post('/demos/:id/connect', build, async (request, reply) => {
         const way = z
-          .object({ path: z.enum(PATHS), inside: z.boolean().default(false), apim: z.boolean().default(false) })
+          .object({
+            path: z.enum(PATHS),
+            inside: z.boolean().default(false),
+            apim: z.boolean().default(false),
+            vendor: z.enum(VENDORS).optional(),
+            registered: z.boolean().default(false),
+          })
           .parse(request.body);
         const from = { token: systemToken(request), origin: originOf(request) };
         const made = await demos.connect(request.user, DemoId.parse(request.params).id, way, from);
@@ -336,6 +371,23 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
         );
         return reply.status(202).send({});
       });
+      api.post('/connections/:id/open', build, async (request, reply) =>
+        reply.status(202).send(await connections.open(request.user, Id.parse(request.params).id)),
+      );
+      // The helper asks for these while it gets a server in Agent 365 ready.
+      api.post('/connections/:id/build', { ...build, config: slow }, async (request) => {
+        const { connectors } = z
+          .object({ connectors: z.record(z.string().max(30), z.string().max(200)).default({}) })
+          .parse(request.body);
+        return connections.build(request.user, Id.parse(request.params).id, connectors);
+      });
+      api.post('/connections/:id/registered', build, async (request) => {
+        const Registered = z.object({ name: z.string().regex(/^ext_[a-z0-9_]{1,16}$/i), appId: z.uuid() });
+        return connections.registered(request.user, Id.parse(request.params).id, Registered.parse(request.body));
+      });
+      api.post('/connections/:id/opened', { ...build, config: slow }, async (r) =>
+        connections.opened(r.user, Id.parse(r.params).id),
+      );
       api.post('/connections/:id/scan', build, async (r) => {
         const { id } = Id.parse(r.params);
         const { secret, visit } = Look.parse(r.body ?? {});
@@ -362,7 +414,8 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
             confirmed: z.boolean().default(false),
           })
           .parse(request.body);
-        return connections.call(request.user, Id.parse(request.params).id, tool, args, confirmed);
+        const { id } = Id.parse(request.params);
+        return connections.call(request.user, id, tool, args, confirmed, systemToken(request));
       });
       api.get('/connections/:id/history', async (request) => bench.history(Id.parse(request.params).id));
       /** Exactly what publishing would send to Azure, with every secret hidden. */
@@ -451,7 +504,7 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
         const { user } = request;
         const id = `${user.id}-${pc.machine}`.toLowerCase().replace(/[^a-z0-9-]/g, '-');
         await store.put('helper', { ...pc, id, person: user.id, name: user.name, seenAt: new Date().toISOString() });
-        const assignment = await plugins.claim(user, runnerName(user, pc.machine));
+        const assignment = await plugins.claim(user, runnerName(user, pc.machine), originOf(request));
         return assignment ?? reply.status(204).send();
       });
       api.post('/jobs/:id/progress', build, async (request, reply) => {
@@ -523,6 +576,50 @@ export async function buildApp({ config, store, auth, cloud, logger = false }: A
         const { id } = z.object({ id: z.string().max(80) }).parse(request.params);
         const { next } = z.object({ next: z.string().max(4000).default('') }).parse(request.query);
         return cloud.readAudit(request.user, id, next);
+      });
+
+      // Copilot itself
+      api.post('/copilot/ask', { config: slow }, async ({ user, body }) => {
+        const { question, offset, zone } = z
+          .object({
+            question: z.string().trim().min(2).max(4000),
+            offset: z.number().int().min(-840).max(840).default(0),
+            zone: z.string().max(80).default('UTC'),
+          })
+          .parse(body);
+        return cloud.ask(user, question, { offset, zone });
+      });
+      api.post('/copilot/resume', { config: slow }, async ({ user, body }) => {
+        const { allow, words, ...run } = z
+          .object({
+            task: z.string().min(1).max(200),
+            conversation: z.string().max(200),
+            question: z.string().max(4000).default(''),
+            pause: z.object({
+              kind: z.enum(['sign-in', 'confirm', 'input']),
+              source: z.string().max(400).default(''),
+              // It holds everything that the call would send.
+              action: z.string().max(200_000).default(''),
+              request: z.string().max(400).default(''),
+            }),
+            allow: z.boolean().default(true),
+            words: z.string().max(4000).default(''),
+          })
+          .parse(body);
+        return cloud.resume(user, run, { allow, words });
+      });
+      api.get('/copilot/trail', async ({ user, query }) =>
+        cloud.trail(user, z.object({ at: z.iso.datetime() }).parse(query).at),
+      );
+      api.get('/ready', async ({ user }) => {
+        const [found, plugins] = await Promise.all([cloud.ready(user), store.list('plugin')]);
+        const mine = plugins.filter((p) => p.state === 'deployed').length;
+        const plugin = {
+          id: 'plugin',
+          state: mine ? 'on' : 'off',
+          detail: mine ? `${count(mine, 'plugin')} in Copilot.` : '',
+        };
+        return [plugin, ...found];
       });
 
       // Gateways and directory

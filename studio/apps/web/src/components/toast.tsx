@@ -6,6 +6,12 @@ interface Toast {
   id: number;
   kind: Kind;
   message: string;
+  more?: More;
+}
+/** Where somebody goes from a message. */
+interface More {
+  label: string;
+  go: () => void;
 }
 
 let toasts: Toast[] = [];
@@ -17,10 +23,10 @@ const change = (next: Toast[]) => {
 };
 const dismiss = (id: number) => change(toasts.filter((t) => t.id !== id));
 
-export function toast(kind: Kind, message: string): void {
+export function toast(kind: Kind, message: string, more?: More): void {
   const id = nextId++;
-  change([...toasts.filter((t) => t.message !== message).slice(-2), { id, kind, message }]);
-  setTimeout(() => dismiss(id), kind === 'stop' ? 12_000 : 5000);
+  change([...toasts.filter((t) => t.message !== message).slice(-2), { id, kind, message, ...(more ? { more } : {}) }]);
+  setTimeout(() => dismiss(id), kind === 'stop' || more ? 12_000 : 5000);
 }
 
 const ICON = { ok: CheckmarkCircle20Filled, stop: ErrorCircle20Filled, info: Info20Regular };
@@ -41,8 +47,22 @@ export function Toasts() {
         return (
           <div key={t.id} className="toast rise">
             <Icon color={COLOR[t.kind]} style={{ flex: 'none' }} />
-            <span>{t.message}</span>
-            <button type="button" aria-label="Dismiss" onClick={() => dismiss(t.id)}>
+            <span>
+              {t.message}{' '}
+              {t.more ? (
+                <button
+                  type="button"
+                  className="more"
+                  onClick={() => {
+                    dismiss(t.id);
+                    t.more!.go();
+                  }}
+                >
+                  {t.more.label}
+                </button>
+              ) : null}
+            </span>
+            <button type="button" className="end" aria-label="Dismiss" onClick={() => dismiss(t.id)}>
               <Dismiss20Regular />
             </button>
           </div>

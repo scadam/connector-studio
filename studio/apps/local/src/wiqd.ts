@@ -5,8 +5,9 @@ import { basename, join } from 'node:path';
 import type { Connector, JobStep, PluginBundle } from '@studio/core';
 import { type Azure, AzureError } from './azure.ts';
 import { icons } from './icons.ts';
-import { discard, messageOf, SetupError } from './shell.ts';
-import { wiqd } from './tools.ts';
+import { removeHalf } from './power.ts';
+import { discard, messageOf, patiently, SetupError } from './shell.ts';
+import { isBusy, wiqd } from './tools.ts';
 
 /** Name of the environment variable that carries a client secret to WIQD. It is never written to a file. */
 const SECRET = 'SECRET_COPILOT_CLIENT';
@@ -24,8 +25,13 @@ export class Steps {
     this.send = send;
   }
 
-  /** Runs one stage. `done` is what a person should know once it has worked. */
-  async run<T>(id: string, command: string, work: () => Promise<T>, done = ''): Promise<T> {
+  /** Runs one stage, which can say how it goes. `done` is what a person should know once it has worked. */
+  async run<T>(
+    id: string,
+    command: string,
+    work: (say: (detail: string) => void) => Promise<T>,
+    done = '',
+  ): Promise<T> {
     const step = this.list.find((s) => s.id === id);
     if (!step) throw new Error(`Unknown step ${id}`);
     const set = async (state: JobStep['state'], detail = '') => {
@@ -35,7 +41,7 @@ export class Steps {
     };
     await set('running');
     try {
-      const result = await work();
+      const result = await work((detail) => void set('running', detail));
       await set('done', done);
       return result;
     } catch (error) {
@@ -49,6 +55,8 @@ export class Steps {
 export interface Outcome {
   titleId?: string;
   appId?: string;
+  /** What Copilot itself calls the plugin. */
+  copilotId?: string;
   shareLink?: string;
   connectorId?: string;
   /** When the sign-in of a connection that Microsoft runs ends. */
@@ -180,8 +188,11 @@ export async function handlePlugin(
 
     await steps.run('connections', 'wiqd plugin add connector', async () => {
       for (const [index, c] of bundle.connectors.entries()) {
-        const common = ['--name', c.name, '--description', c.description, '--url', c.url, '--folder', project];
-        if (c.tools.length) {
+        const api = c.kind === 'openapi';
+        const common = ['--name', c.name, '--description', c.description, '--folder', project];
+        // Microsoft calls a REST API in a plugin a developer preview, so WIQD wants to hear that it is meant.
+        common.push(...(api ? ['--kind', 'openapi', '--dev-preview'] : ['--url', c.url]));
+        if (c.tools.length && !api) {
           const list = `tools/${c.key}.json`;
           mkdirSync(at('appPackage', 'tools'), { recursive: true });
           writeFileSync(at('appPackage', list), `${JSON.stringify({ tools: c.tools }, null, 2)}\n`);
@@ -259,11 +270,15 @@ async function deployPlugin(azure: Azure, bundle: PluginBundle, project: string,
   });
 
   const provision = ['plugin', 'provision', '--env', 'dev'];
-  const made = await steps.run('deploy', readable(provision), () =>
-    wiqd<{ deepLink?: string }>([...provision, '--path', project], {
-      timeoutMs: 900_000,
-      ...(secret ? { env: { [SECRET]: secret } } : {}),
-    }),
+  const made = await steps.run('deploy', readable(provision), (say) =>
+    patiently(
+      () =>
+        wiqd<{ deepLink?: string }>([...provision, '--path', project], {
+          timeoutMs: 900_000,
+          ...(secret ? { env: { [SECRET]: secret } } : {}),
+        }),
+      { minutes: 4, every: 30_000, worth: isBusy, onWait: () => say('Microsoft is busy. Trying again') },
+    ),
   );
   const env = readEnv(readFileSync(envFile, 'utf8'));
   const missing = waiting.filter((c) => !env[variable(c.index)]);
@@ -295,6 +310,7 @@ async function deployPlugin(azure: Azure, bundle: PluginBundle, project: string,
   return {
     titleId: env.M365_TITLE_ID,
     appId: env.TEAMS_APP_ID ?? '',
+    copilotId: env.M365_APP_ID ?? '',
     shareLink: made.deepLink ?? shared.deepLink ?? '',
     detail: until ? `People sign in with a credential that lasts until ${until.slice(0, 10)}.` : '',
     references: waiting.map((c) => ({
@@ -359,6 +375,8 @@ export interface ManagedConnector {
   displayName: string;
   description: string;
   serverUrl: string;
+  /** The approved operations of a REST API, in the form that Power Platform wants. Then there is no server. */
+  apiDefinition?: object;
   signIn: {
     kind: string;
     clientId: string;
@@ -369,6 +387,8 @@ export interface ManagedConnector {
     tokenEndpoint: string;
   };
   copilotClientId: string;
+  /** Cowork's environment, where setup knows it. */
+  environmentId: string;
 }
 
 /** WIQD takes 40 characters. A longer name ends after a whole word, or after a whole part of what is in brackets. */
@@ -381,15 +401,26 @@ export function shortName(name: string, room = 40): string {
   return `${whole.slice(0, room - 1)})`;
 }
 
-/** Agent 365 keeps a name for good, so a connection that someone removed earlier can still hold it. */
-export async function underFreeName<T>(full: string, create: (name: string) => Promise<T>): Promise<T> {
+/**
+ * Microsoft keeps a name for good, so one of a connection that somebody removed can't be used again. While the old
+ * connection is there, it says so. After it was deleted, it makes the new one and then fails with an error 500, so
+ * `onHalf` clears that one away.
+ */
+export async function underFreeName<T>(
+  full: string,
+  create: (name: string) => Promise<T>,
+  onHalf: (name: string) => Promise<void> = async () => undefined,
+): Promise<T> {
   // Only administrators see this name. People see the connection's name inside the plugin.
   const name = shortName(full);
   try {
     return await create(name);
   } catch (error) {
-    if (!messageOf(error).includes('ApiDisplayNameIsInUse')) throw error;
-    return create(`${name.slice(0, 34).trimEnd()} ${randomBytes(2).toString('hex')}`);
+    const half = /Connector API HTTP 5\d\d/.test(messageOf(error));
+    if (!half && !messageOf(error).includes('ApiDisplayNameIsInUse')) throw error;
+    const made = await create(`${name.slice(0, 34).trimEnd()} ${randomBytes(2).toString('hex')}`);
+    if (half) await onHalf(name).catch(() => undefined);
+    return made;
   }
 }
 
@@ -404,19 +435,25 @@ export async function createManaged(azure: Azure, c: ManagedConnector, steps: St
     const add = ['connector', 'add', '--input-file', file];
     const save = await steps.run('prepare', 'wiqd connector add --dry-run', async () => {
       const { until, ...authentication } = await managedSignIn(azure, c);
-      const { description, serverUrl } = c;
+      const { description, serverUrl, apiDefinition } = c;
+      const what = apiDefinition ? { apiDefinition } : { serverUrl };
       const write = (displayName: string) =>
-        writeFileSync(file, JSON.stringify({ displayName, description, serverUrl, authentication }), { mode: 0o600 });
+        writeFileSync(file, JSON.stringify({ displayName, description, ...what, authentication }), { mode: 0o600 });
       write(shortName(c.displayName));
       await wiqd(['config', 'flags', 'set', 'connector-add', 'true']);
       await wiqd([...add, '--dry-run']);
       return { write, until };
     });
+    const began = Date.now();
     const made = await steps.run('create', 'wiqd connector add', () =>
-      underFreeName(c.displayName, (displayName) => {
-        save.write(displayName);
-        return wiqd<{ connectorId?: string; redirectUris?: string[] }>(add);
-      }),
+      underFreeName(
+        c.displayName,
+        (displayName) => {
+          save.write(displayName);
+          return wiqd<{ connectorId?: string; redirectUris?: string[] }>(add);
+        },
+        (displayName) => removeHalf(azure, c.environmentId, displayName, began),
+      ),
     );
     if (!made.connectorId) throw new SetupError("WIQD didn't return a connection ID.");
     const { redirectUris = [] } = made;

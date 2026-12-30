@@ -8,7 +8,7 @@ import {
   headerMeaning,
   isInside,
   isOwnGateway,
-  isRegistered,
+  isInAgent365,
   isSimple,
   type PointId,
   pointsOf,
@@ -449,7 +449,7 @@ function lookAt(point: PointId, { c, facts, seen, own, call }: Known, exchange: 
   const front: Fact = {
     label: 'To',
     value: sent?.address || facts?.gateway?.addresses[0] || new URL(first?.url ?? c.system.url).hostname,
-    note: `${isRegistered(c) ? "Microsoft's gateway" : isOwnGateway(c.path) ? 'your gateway' : 'the system'}, on the internet`,
+    note: `${isInAgent365(c) ? "Microsoft's gateway" : isOwnGateway(c.path) ? 'your gateway' : 'the system'}, on the internet`,
     code: true,
   };
 
@@ -564,7 +564,7 @@ function lookAt(point: PointId, { c, facts, seen, own, call }: Known, exchange: 
         <>
           Your gateway asks Microsoft{' '}
           {point === 'before' ? 'before the call may go on' : 'before the answer may go back'}. The log doesn't hold
-          what it sends. <Link to="/purview?view=audit">Purview's audit log</Link> keeps the event.
+          what it sends. <Link to="/observe?view=audit">Purview's audit log</Link> keeps the event.
         </>
       ),
     };

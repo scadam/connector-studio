@@ -298,9 +298,12 @@ function SharedRow({ shared, pc }: { shared: Shared; pc: Helper | null }) {
       title: shared.apim ? "A second gateway, which Agent 365 doesn't know." : 'Setup can add it.',
     },
     {
-      on: shared.managed,
+      on: shared.managed || shared.agent365,
       label: "Microsoft's gateway",
-      title: shared.managed ? 'WIQD can create connections that go through it.' : 'Setup can switch it on.',
+      title:
+        [shared.managed ? 'WIQD can connect systems to it.' : '', shared.agent365 ? 'Agent 365 can build servers.' : '']
+          .filter(Boolean)
+          .join(' ') || 'Setup can switch it on.',
     },
     {
       on: shared.internet,

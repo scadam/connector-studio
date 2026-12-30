@@ -1,5 +1,5 @@
 import type { Access, Connection, ConnectionInput, Scan, System, Tool } from './model.ts';
-import { isPublished, isRegistered, type Way } from './paths.ts';
+import { isExact, isInAgent365, isPublished, type Way } from './paths.ts';
 import { inWords } from './words.ts';
 
 export interface RawTool {
@@ -73,11 +73,11 @@ export const needsView = (tool: Pick<Tool, 'view'>) => tool.view === 'opens' || 
 
 /** Azure gateways and Microsoft's own pass on text only, so views can't open behind one. */
 export const passesViews = (c: Pick<ConnectionInput, 'path' | 'gateway' | 'system'>) =>
-  !isPublished(c) && !isRegistered(c);
+  !isPublished(c) && !isInAgent365(c);
 
-/** Tools that nobody approved, and that Copilot can reach all the same, because the Studio doesn't publish the list. */
-export const unguarded = (c: Way & { tools: Tool[] }): Tool[] =>
-  isPublished(c) ? [] : c.tools.filter((t) => !t.enabled || t.held);
+/** Tools that nobody approved, and that Copilot can reach all the same, because the Studio doesn't decide about the list. */
+export const unguarded = (c: Way & { system: System; tools: Tool[] }): Tool[] =>
+  isExact(c) ? [] : c.tools.filter((t) => !t.enabled || t.held);
 
 /** Tools that need a view start switched off where it could not open. */
 export const suitTools = (tools: Tool[], c: Pick<ConnectionInput, 'path' | 'gateway' | 'system'>): Tool[] =>
@@ -156,6 +156,7 @@ function remembered(was: Tool, now: Tool): Partial<Tool> {
   return {
     title: now.title || was.title,
     view: needsView(now) ? now.view : (was.view ?? 'none'),
+    operation: now.operation ?? was.operation,
     stated,
     ...(stated && !own ? { access: stated, accessFrom: 'server' } : { access: was.access, accessFrom: was.accessFrom }),
   };

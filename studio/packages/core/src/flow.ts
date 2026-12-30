@@ -4,11 +4,13 @@ import {
   azureGateway,
   type Connection,
   type ConnectionInput,
+  isInAgent365,
   isInside,
+  isMade,
   isManaged,
   isOwnGateway,
   isPublished,
-  isRegistered,
+  methodOf,
 } from './model.ts';
 import { listOf, nameParts } from './words.ts';
 
@@ -56,8 +58,17 @@ export const NOT_CERTAIN = 'Not certain in the other parts';
 
 /** Why a connection is made for Cowork. Empty when Microsoft documents it for the other parts of Copilot too. */
 export function onlyCowork(c: Pick<ConnectionInput, 'path' | 'signIn' | 'system'>): string {
-  if (isRegistered(c)) {
-    return "Microsoft doesn't list Copilot among the programs that may use a registered system yet. In Cowork it worked.";
+  if (isInAgent365(c)) {
+    return {
+      connected: '',
+      registered:
+        "Microsoft doesn't list Copilot among the programs that may use a registered system yet. In Cowork it worked.",
+      composed: "Microsoft doesn't say yet which parts of Copilot may use a server that was built in Agent 365.",
+      ready: 'Microsoft documents its connectors for Cowork, and not for the other parts yet.',
+    }[methodOf(c)];
+  }
+  if (isMade(c) && c.system.kind === 'openapi') {
+    return 'A REST API in a plugin is a developer preview, and Microsoft documents it for Cowork only.';
   }
   if (c.path === 'extended') {
     return "It is Cowork's own environment that joins your network, so the other parts may not reach it.";
@@ -73,7 +84,10 @@ export function describeFlow(c: Subject): Flow {
   const identity = identityOf(c);
   const only = onlyCowork(c) !== '';
   const host = URL.canParse(c.system.url) ? new URL(c.system.url).hostname : c.system.url;
-  const registered = isRegistered(c);
+  const known = isInAgent365(c);
+  const method = methodOf(c);
+  /** What stands behind a server that was built from one or more systems. */
+  const parts = listOf(c.system.builtFrom.map((p) => p.name));
   const person: FlowNode = { id: 'person', label: 'Person', detail: 'Work account', zone: 'person', icon: 'person' };
   const copilot: FlowNode = {
     id: 'copilot',
@@ -86,8 +100,16 @@ export function describeFlow(c: Subject): Flow {
     id: 'system',
     // The route shows how the system is reached, so only its own name belongs here.
     label: nameParts(c.displayName).system || c.system.publisher || 'The system',
-    detail: registered ? 'Its address is in Agent 365' : host,
-    zone: isInside(c) ? 'network' : 'outside',
+    detail: !known
+      ? host
+      : method === 'composed'
+        ? (parts === nameParts(c.displayName).system ? 'Through its connector' : parts) || 'Its actions'
+        : method === 'ready'
+          ? 'Through its connector'
+          : 'Its address is in Agent 365',
+    // A server that was built from connectors runs at Microsoft. Only the systems behind it are elsewhere.
+    ...(known && method === 'composed' ? { place: 'Built in Agent 365' } : {}),
+    zone: isInside(c) ? 'network' : known && method === 'composed' ? 'microsoft365' : 'outside',
     icon: c.system.kind === 'openapi' ? 'api' : 'server',
   };
   const asWhom =
@@ -118,26 +140,28 @@ export function describeFlow(c: Subject): Flow {
       }[c.protection.purview];
       between.push({ node: shield('Purview and Defender', detail), label: 'Allow or stop' });
     }
-  } else if (isManaged(c.path) && (registered || c.path === 'managed')) {
+  } else if (isManaged(c.path) && (known || c.path === 'managed')) {
     between.push({
       node: {
         id: 'agent365',
         label: "Microsoft's gateway",
-        detail: 'Agent 365 Tooling Gateway',
-        place: 'Agent 365',
+        detail: known ? 'Agent 365 Tooling Gateway' : 'Connector service',
+        place: known ? 'Agent 365' : 'Power Platform',
         zone: 'microsoft365',
         icon: 'agent365',
       },
       label: 'Tool call, as the person',
     });
-    if (registered) between.push({ node: shield('Defender', 'Checks both ways'), label: 'Allow or stop' });
+    if (known && method !== 'ready') {
+      between.push({ node: shield('Defender', 'Checks both ways'), label: 'Allow or stop' });
+    }
   }
   if (c.path === 'extended') {
     between.push({
       node: {
         id: 'environment',
-        label: registered ? 'Its place in your network' : "Cowork's environment",
-        detail: registered ? 'A subnet that you lend to Microsoft' : 'Managed by Microsoft',
+        label: known ? 'Your subnet' : "Cowork's environment",
+        detail: known ? 'Lent to Microsoft' : 'Managed by Microsoft',
         zone: 'network',
         icon: 'environment',
       },
@@ -169,7 +193,7 @@ export const systemScope = ({ scopes }: Pick<ConnectionInput['signIn'], 'scopes'
 
 /** Whether a plugin names the address that the connection was made with, because nobody has to publish it first. */
 export const isReady = (c: Pick<ConnectionInput, 'path' | 'gateway' | 'system'>): boolean =>
-  c.path === 'direct' || isRegistered(c) || (isOwnGateway(c.path) && !isPublished(c));
+  c.path === 'direct' || isInAgent365(c) || (isOwnGateway(c.path) && !isPublished(c));
 
 /** The address that goes into the plugin, once the connection has one. */
 export const endpointOf = (c: Pick<Connection, 'path' | 'gateway' | 'system' | 'deployed'>): string =>
@@ -180,9 +204,11 @@ export const endpointOf = (c: Pick<Connection, 'path' | 'gateway' | 'system' | '
  * the call goes to Microsoft.
  */
 export const calledByCopilot = (c: Pick<Connection, 'path' | 'gateway' | 'system' | 'deployed'>): string => {
-  const made = isManaged(c.path) && !isRegistered(c) && c.deployed;
+  const made = isMade(c) && c.deployed;
   if (made) {
-    return c.path === 'managed' ? 'Agent 365, which calls the system' : "Cowork's environment, inside your network";
+    return c.path === 'managed'
+      ? "Microsoft's connector service, which calls the system"
+      : "Cowork's environment, inside your network";
   }
   return endpointOf(c) || 'Not published yet';
 };

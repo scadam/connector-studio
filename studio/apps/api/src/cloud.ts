@@ -1,5 +1,7 @@
 import {
+  type Action,
   AGENT365_HOST,
+  AGENT_TOOLS_APP,
   AI_GATEWAY_API,
   APIM_API,
   type ApimOptions,
@@ -10,6 +12,7 @@ import {
   compileApim,
   compileToolServer,
   type Connection,
+  type CopilotRun,
   type DemoAnswer,
   type DemoData,
   discoverMcp,
@@ -17,21 +20,24 @@ import {
   finishVisit,
   INNER_TRACE_HEADER,
   isAgent365,
+  isInAgent365,
   isInside,
   isManaged,
   isPublished,
-  isRegistered,
   type McpDiscovery,
   McpClient,
   McpHttpError,
   McpRpcError,
   lacksToken,
+  nameInAgent365,
   NO_TOKEN,
+  type Piece,
   publishedName,
   type PublishOptions,
   type RawTool,
   readDenial,
   readRefusal,
+  type Readiness,
   readRejection,
   RESTING,
   type RouteFacts,
@@ -46,16 +52,20 @@ import {
   toTool,
   type Visit,
   type VisitStart,
+  type Waiting,
+  WORK_IQ,
 } from '@studio/core';
 import type { Auth, User } from './auth.ts';
 import { APIM_SCOPE_NAME, apimScope, type Config } from './config.ts';
 import { Problem } from './problem.ts';
+import { ServerMaker } from './services/agent-tools.ts';
 import { innerTraceId, readApimTrace } from './services/apim-trace.ts';
 import { Arm, ARM_SCOPE, type GatewayServer, type GatewaySummary } from './services/arm.ts';
 import { type AuditPage, type DirectoryItem, Graph, GRAPH_SCOPE, type Label } from './services/graph.ts';
 import { addressesOf, isOnInternet, subnetOf } from './services/network.ts';
 import { type CallLog, type RegistryServer, searchRegistry, Telemetry, type ToolCall } from './services/signals.ts';
 import { recorded } from './services/wire.ts';
+import { WorkIq } from './services/work-iq.ts';
 import type { CatalogEntry } from './store.ts';
 
 export interface CallOutcome {
@@ -69,6 +79,15 @@ export interface CallOutcome {
   sent: Sent | null;
   /** The rest of its route, when the gateway can tell right away. Null when it has to come from the log later. */
   route: CallRoute | null;
+}
+
+/** One pass that Entra gave out in the name of a person. */
+export interface SignIn {
+  at: string;
+  /** Who asked for it, and for which system. */
+  app: string;
+  system: string;
+  ok: boolean;
 }
 
 /** "unseen" means that nobody saw the change happen in time, "signed-out" that the system gives the gateway no token. */
@@ -96,9 +115,21 @@ export interface Cloud {
   unpublish(user: User, c: Connection): Promise<void>;
   /** Reads every tool of a published server without being able to run any. */
   inspect(user: User, c: Connection): Promise<Tool[]>;
-  /** Reads the tools of a system that is registered in Agent 365, as this person. */
-  registered(user: User, c: { system: { url: string }; signIn: Connection['signIn'] }): Promise<Tool[]>;
-  call(user: User, c: Connection, tool: string, args: Record<string, unknown>): Promise<CallOutcome>;
+  /** What a server in Agent 365 could take from a connector, Microsoft Graph or Dataverse. */
+  actions(user: User, piece: Pick<Piece, 'kind' | 'ref'>): Promise<Action[]>;
+  /** Builds a server in Agent 365, or changes it, and says which app it has in Microsoft Entra. */
+  build(user: User, c: Connection, connectors: Record<string, string>): Promise<{ appId: string }>;
+  /** Deletes a server that the Studio built. */
+  demolish(user: User, url: string): Promise<void>;
+  /** Reads the tools of a server that Agent 365 knows, as this person. */
+  registered(
+    user: User,
+    c: { system: { url: string; builtFrom?: Piece[] }; signIn: Connection['signIn'] },
+  ): Promise<Tool[]>;
+  /** The key of the LiteLLM that setup made, as far as Azure lets this person see it. */
+  litellmKey(user: User): Promise<string>;
+  /** `own` is the person's own token for the system, for one that the Studio holds no sign-in for. */
+  call(user: User, c: Connection, tool: string, args: Record<string, unknown>, own?: string): Promise<CallOutcome>;
   groups(user: User, query: string): Promise<DirectoryItem[]>;
   people(user: User, query: string): Promise<(DirectoryItem & { upn: string })[]>;
   memberEmails(user: User, groupIds: string[]): Promise<string[]>;
@@ -106,6 +137,14 @@ export interface Cloud {
   packages(user: User): Promise<CatalogEntry[]>;
   startAudit(user: User, hours: number, person: string): Promise<string>;
   readAudit(user: User, id: string, next?: string): Promise<AuditPage>;
+  /** Asks Copilot itself, as this person. */
+  ask(user: User, question: string, place: { offset: number; zone: string }): Promise<CopilotRun>;
+  /** Goes on with a question that waited for a sign-in, a yes or a word. */
+  resume(user: User, run: Waiting, answer: { allow?: boolean; words?: string }): Promise<CopilotRun>;
+  /** Where Copilot signed in for this person around a time. It takes about two minutes to show up. */
+  trail(user: User, at: string): Promise<SignIn[]>;
+  /** What is in place in this tenant, as far as anybody can look it up. */
+  ready(user: User): Promise<Readiness[]>;
   /** Calls through the gateway: the latest ones, and how many there were. */
   activity(user: User, hours: number): Promise<CallLog>;
   /** One of those calls, request by request. */
@@ -162,6 +201,15 @@ const connectFirst = (text: string) =>
   new Problem(409, 'connect_first', 'Connect to this system once, as yourself. Then try again.', {
     link: connectPage(text),
   });
+
+/** How Agent 365 answers for a registered system before an administrator has approved it. */
+const NOT_APPROVED = /not approved for use|"NotApproved"/i;
+export const notApproved = () =>
+  new Problem(
+    409,
+    'not_approved',
+    'An administrator has to approve it in the Microsoft 365 admin center. After that, it takes some minutes.',
+  );
 
 /** What API Management needs to check callers by itself, and to sign in to a system as the person. */
 export const apimOptions = (
@@ -235,6 +283,13 @@ const knownToAgent365 = async (azure: Arm, { id, governable }: GatewaySummary): 
 export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud {
   const arm = async (user: User) => new Arm(await auth.tokenFor(user, ARM_SCOPE));
   const graph = async (user: User) => new Graph(await auth.tokenFor(user, GRAPH_SCOPE));
+  const copilot = async (user: User) =>
+    new WorkIq(
+      await auth.tokenFor(user, WORK_IQ.scope).catch((error: unknown) => {
+        if (!/AADSTS(65001|650057|500011)/.test(String(error))) throw error;
+        throw new Problem(409, 'copilot_off', 'This Studio may not ask Copilot yet. Setup can switch that on.');
+      }),
+    );
   const telemetry = new Telemetry(config);
   const people = new Map<string, string>();
   const apps: Record<string, string> = {
@@ -279,6 +334,19 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
       if (!/AADSTS(65001|650057|500011)/.test(String(error))) throw error;
       throw new Problem(403, 'consent', 'An administrator has to let this Studio use the system first.');
     });
+
+  /** Builds servers in Agent 365 as this person. */
+  const maker = async (user: User) => {
+    if (!config.agentEnvironmentId) {
+      throw new Problem(
+        409,
+        'conflict',
+        'This Studio may not build servers in Agent 365 yet. Setup can switch that on.',
+      );
+    }
+    const token = await auth.tokenFor(user, `${AGENT_TOOLS_APP}/.default`);
+    return new ServerMaker(token, agent365Fetch, config.agentEnvironmentId);
+  };
 
   const gatewayToken = (user: User, c: Connection) =>
     auth.tokenFor(
@@ -491,22 +559,40 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
       return stripNamespace(c.gateway.namespace, await client.listTools()).map((t) => toTool(t));
     },
 
+    actions: async (user, piece) => (await maker(user)).actions(piece),
+    build: async (user, c, connectors) => (await maker(user)).build(c, connectors),
+    demolish: async (user, url) => (await maker(user)).remove(url),
+
+    async litellmKey(user) {
+      const group = config.defaultGatewayId.split('/providers/')[0];
+      const at = `${group}/providers/Microsoft.App/containerApps/ca-litellm/listSecrets`;
+      type Secrets = { value: { name: string; value: string }[] };
+      const { body } = await (await arm(user)).request<Secrets>('POST', at, '2024-03-01', {});
+      return body.value.find((s) => s.name === 'key')?.value ?? '';
+    },
+
     async registered(user, c) {
       const token = await registeredToken(user, c);
       const client = new McpClient(c.system.url, agent365Fetch, { token, timeoutMs: 45_000 });
-      await client.connect();
+      await client.connect().catch((error: unknown) => {
+        throw NOT_APPROVED.test(String(error)) ? notApproved() : error;
+      });
       const found = (await client.listTools()).filter((t) => t.name !== FIRST_STEP);
       // How the gateway answers for a system that it can't reach.
       if (found.length === 1 && found[0]!.name === 'Error') {
         throw new Problem(502, 'scan', "Microsoft's gateway couldn't reach this system. Try again in two minutes.");
       }
-      if (!found.length) throw connectFirst((await client.callTool(FIRST_STEP, {})).text);
+      if (!found.length && /^ext_/i.test(nameInAgent365(c.system.url))) {
+        throw connectFirst((await client.callTool(FIRST_STEP, {})).text);
+      }
+      // A server that somebody just built stays silent until an administrator has agreed to what it may do.
+      if (!found.length) throw new Problem(502, 'scan', 'Agent 365 lists no tools for this server yet.');
       return found.map((t) => toTool(t));
     },
 
-    async call(user, c, tool, args) {
+    async call(user, c, tool, args, own = '') {
       const throughGateway = isPublished(c) ? azureGateway(c) : null;
-      const known = isRegistered(c);
+      const known = isInAgent365(c);
       const traced = throughGateway ? await tracing(user, c) : null;
       const started = Date.now();
       const wire = recorded(throughGateway ? gatewayFetch : known ? agent365Fetch : safeFetch, traced?.headers);
@@ -531,7 +617,9 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
             ? { token: await gatewayToken(user, c) }
             : known
               ? { token: await registeredToken(user, c) }
-              : {}),
+              : own
+                ? { token: own }
+                : {}),
           timeoutMs: 45_000,
         });
         await client.connect();
@@ -563,6 +651,7 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
           });
         }
         if (error instanceof McpHttpError) {
+          if (known && NOT_APPROVED.test(error.message)) throw notApproved();
           const noAccess =
             "You don't have access to this connection yet. New access can take a few minutes to start working.";
           const approved = callable(c.tools).some((t) => t.name === tool);
@@ -593,6 +682,63 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
     packages: async (user) => (await graph(user)).packages(),
     startAudit: async (user, hours, person) => (await graph(user)).startAudit(hours, person),
     readAudit: async (user, id, next) => (await graph(user)).readAudit(id, next),
+    ask: async (user, question, place) => (await copilot(user)).ask(question, place),
+    resume: async (user, run, answer) => (await copilot(user)).resume(run, answer),
+    async trail(user, at) {
+      const near = (by: number) => new Date(Date.parse(at) + by * 60_000).toISOString();
+      const rows = await (
+        await graph(user)
+      ).hunt(
+        [
+          'EntraIdSignInEvents',
+          `| where Timestamp between (datetime(${near(-2)}) .. datetime(${near(8)}))`,
+          `| where AccountObjectId == "${user.id}"`,
+          // Everything else is this person's other work.
+          '| where Application has_any ("Copilot", "Work IQ", "Weave", "M365 Host", "ConnectorPlatform", "Agent Tools", "Gateway")',
+          '| summarize Timestamp = min(Timestamp), Failed = countif(ErrorCode != 0) by Application, ResourceDisplayName',
+          '| order by Timestamp asc',
+          '| take 40',
+        ].join('\n'),
+      );
+      return rows.map((r) => ({
+        at: String(r.Timestamp ?? ''),
+        app: String(r.Application ?? ''),
+        system: String(r.ResourceDisplayName ?? ''),
+        ok: Number(r.Failed ?? 0) === 0,
+      }));
+    },
+    async ready(user) {
+      const look = async (id: Readiness['id'], find: () => Promise<string>, off: string): Promise<Readiness> => {
+        try {
+          const found = await find();
+          return { id, state: found ? 'on' : 'off', detail: found || off };
+        } catch (error) {
+          return { id, state: 'off', detail: error instanceof Problem ? error.message : off };
+        }
+      };
+      const g = await graph(user);
+      const rows = async (query: string) => Number((await g.hunt(`${query} | count`))[0]?.Count ?? 0);
+      return Promise.all([
+        look('copilot', async () => (await (await copilot(user)).greet(), 'Copilot knows this Studio.'), ''),
+        look('audit', async () => (await g.mayAudit(), 'Purview lets you search.'), ''),
+        look(
+          'inventory',
+          async () => {
+            const n = await rows('AgentsInfo | summarize by AgentId');
+            return n ? `Defender lists ${n.toLocaleString('en-US')} agents and plugins.` : '';
+          },
+          'The inventory is empty.',
+        ),
+        look(
+          'activities',
+          async () => {
+            const n = await rows('CloudAppEvents');
+            return n ? `${n.toLocaleString('en-US')} activities in the last week.` : '';
+          },
+          'Not one activity in the last week.',
+        ),
+      ]);
+    },
     async activity(user, hours) {
       const { latest, totals } = await telemetry.calls(hours);
       const name = await naming(
@@ -635,7 +781,7 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
 
     async facts(user, c) {
       const through = isPublished(c) ? azureGateway(c) : null;
-      const known = isRegistered(c);
+      const known = isInAgent365(c);
       const checked = through?.kind === 'ai-gateway' && c.protection.purview !== 'off';
       // Agent 365 keeps the address of a registered system to itself.
       const host = !known && URL.canParse(c.system.url) ? new URL(c.system.url).hostname : '';

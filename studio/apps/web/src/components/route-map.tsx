@@ -14,15 +14,18 @@ import {
   Sparkle24Regular,
 } from '@fluentui/react-icons';
 import {
+  ACCOUNT_TEXT,
   ANY_PART,
   type Connection,
   gatewayName,
   identityOf,
+  isBuilt,
+  isInAgent365,
   isInside,
   isOwnGateway,
   isPublished,
-  isRegistered,
   isSimple,
+  methodOf,
   nameParts,
   NOT_CERTAIN,
   onlyCowork,
@@ -33,6 +36,7 @@ import {
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { region } from '../lib/format.ts';
+import { PieceIcon } from './area.tsx';
 import { Pill, Tile } from './ui.tsx';
 
 /**
@@ -43,7 +47,7 @@ export type PointState = 'idle' | 'waiting' | 'seen' | 'never' | 'blind' | 'miss
 
 /** Who keeps the address of a system to itself, so that the Studio can't look it up. Empty when nobody does. */
 const keeperOf = (c: Connection) =>
-  isRegistered(c) ? 'Agent 365' : isOwnGateway(c.path) && !isPublished(c) ? 'your gateway' : '';
+  isInAgent365(c) ? 'Agent 365' : isOwnGateway(c.path) && !isPublished(c) ? 'your gateway' : '';
 
 interface MapProps {
   connection: Connection;
@@ -71,7 +75,9 @@ export function RouteMap(props: MapProps) {
   const { connection: c, facts, caller, entry, states, times, titles, picked, onPick, moving, halted } = props;
   const points = pointsOf(c);
   const closed = isInside(c);
-  const known = isRegistered(c);
+  const known = isInAgent365(c);
+  /** The systems behind a server that Agent 365 built. The server itself runs at Microsoft. */
+  const parts = isBuilt(c) && !closed ? c.system.builtFrom : [];
   const azure = isPublished(c);
   /** WIQD made it, and Microsoft shows nothing of what happens there. */
   const made = c.path === 'managed' && !known;
@@ -194,7 +200,9 @@ export function RouteMap(props: MapProps) {
               open
             >
               {known
-                ? 'Checks who asks, and what is blocked'
+                ? parts.length
+                  ? `Runs ${nameParts(c.displayName).system}, and checks who asks`
+                  : 'Checks who asks, and what is blocked'
                 : azure
                   ? c.gateway && isSimple(c.gateway)
                     ? 'Checks the sign-in, the person and the tool'
@@ -209,9 +217,15 @@ export function RouteMap(props: MapProps) {
                 <div className="wire left" />
               </div>
               <Zone area="checks" tone="m365" label="Microsoft 365">
-                <Place tone="direct" icon={<ShieldCheckmark24Regular />} name="Defender">
-                  Reads what is sent and what returns
-                </Place>
+                {methodOf(c) === 'ready' ? (
+                  <Place tone="direct" icon={<ShieldCheckmark24Regular />} name="Purview">
+                    Keeps a record of each call
+                  </Place>
+                ) : (
+                  <Place tone="direct" icon={<ShieldCheckmark24Regular />} name="Defender">
+                    Reads what is sent and what returns
+                  </Place>
+                )}
               </Zone>
             </>
           ) : points.includes('before') || points.includes('after') ? (
@@ -253,7 +267,9 @@ export function RouteMap(props: MapProps) {
               'system',
               'down',
               !closed
-                ? 'Over the internet'
+                ? parts.length
+                  ? 'Through its connectors'
+                  : 'Over the internet'
                 : azure
                   ? 'The only way in'
                   : known
@@ -266,8 +282,8 @@ export function RouteMap(props: MapProps) {
       ) : made ? (
         <>
           <Zone area="gateway" tone="m365" label="Microsoft 365">
-            <Place tone="managed" icon={<Router24Regular />} name="Microsoft's gateway">
-              WIQD made this connection
+            <Place tone="managed" icon={<Router24Regular />} name="Connector service">
+              Microsoft runs it. WIQD made this connection
             </Place>
           </Zone>
           <div className="hop" style={{ gridArea: 'ask' }}>
@@ -277,8 +293,8 @@ export function RouteMap(props: MapProps) {
           <Ghost area="web" icon={<DocumentSearch24Regular />} title="No stops to inspect on this route">
             {facts?.extension
               ? `Microsoft runs it in Cowork's environment, which is joined to your network. So calls leave through your subnet ${facts.extension.subnets[0]?.name ?? ''}. `
-              : "Microsoft runs it, and doesn't publish a log of single requests. "}
-            <Link to="/paths?on=managed">What this path lets you do</Link>
+              : 'Microsoft runs it, and single calls leave no record that you could read. '}
+            <Link to="/paths?on=managed&managed=connected">What this way lets you do</Link>
           </Ghost>
         </>
       ) : (
@@ -291,7 +307,7 @@ export function RouteMap(props: MapProps) {
       <section className={`zone network ${closed ? 'locked' : 'open'}`} style={{ gridArea: 'net' }}>
         <header className="zone-label">
           {closed ? <LockClosed20Filled /> : <Globe20Regular />}
-          <b>{closed ? 'Your private network' : 'Open to the internet'}</b>
+          <b>{closed ? 'Your private network' : parts.length ? 'What it was built from' : 'Open to the internet'}</b>
           {closed && facts?.network ? (
             <span className="mono clip">
               {facts.network.name} {facts.network.range}
@@ -327,6 +343,18 @@ export function RouteMap(props: MapProps) {
               {systemPlace}
             </div>
           </div>
+        ) : parts.length ? (
+          <ul className="built-from">
+            {parts.map((p) => (
+              <li key={p.id}>
+                <PieceIcon kind={p.kind} />
+                <span>
+                  <b className="clip">{p.name}</b>
+                  <small className="muted clip">{p.accounts.map((a) => ACCOUNT_TEXT[a].label).join(' or ')}</small>
+                </span>
+              </li>
+            ))}
+          </ul>
         ) : (
           systemPlace
         )}
@@ -534,7 +562,9 @@ const Ghost = ({
 function Everyone({ c, known }: { c: Connection; known: boolean | null | undefined }) {
   const closed = isInside(c);
   const keeper = keeperOf(c);
-  const blocked = closed && known === false;
+  /** Its owner says so, or the Studio looked. */
+  const blocked = closed && (known === false || (known !== undefined && Boolean(keeper)));
+  const parts = isBuilt(c) ? c.system.builtFrom : [];
   return (
     <>
       <section className="zone web" style={{ gridArea: 'web' }}>
@@ -545,7 +575,7 @@ function Everyone({ c, known }: { c: Connection; known: boolean | null | undefin
         <div className="place">
           <h3>
             {!closed
-              ? 'Can reach it too'
+              ? `Can reach ${parts.length ? 'them' : 'it'} too`
               : known === undefined
                 ? 'Looking it up…'
                 : keeper
@@ -558,13 +588,15 @@ function Everyone({ c, known }: { c: Connection; known: boolean | null | undefin
           </h3>
           <p className="small muted">
             {!closed
-              ? c.signIn.kind === 'none'
-                ? 'It answers anyone who asks.'
-                : 'Its sign-in is what protects it.'
-              : blocked
-                ? 'The internet has no such name.'
-                : keeper
-                  ? 'So you said when you connected it. The Studio has no address to check.'
+              ? parts.length
+                ? 'Each has a sign-in of its own, or answers anyone.'
+                : c.signIn.kind === 'none'
+                  ? 'It answers anyone who asks.'
+                  : 'Its sign-in is what protects it.'
+              : keeper
+                ? 'So you said when you connected it. The Studio has no address to check.'
+                : blocked
+                  ? 'The internet has no such name.'
                   : known
                     ? 'Its firewall is what protects it.'
                     : null}

@@ -1,18 +1,32 @@
 import { randomUUID } from 'node:crypto';
 import {
   buildBundle,
+  callable,
   checkPlugin,
   type Connection,
+  discoverOpenApi,
   type Evidence,
+  exampleAt,
+  exampleOf,
+  isBuilt,
+  isRegistered,
   type Job,
   JobStep,
+  nameInAgent365,
   NetworkTest,
   openPluginFiles,
+  type Piece,
+  pieceOf,
   Plugin,
   type PluginBundle,
   type PluginInput,
+  READY_SERVERS_APP,
+  shorten,
   type SignIn,
   slugify,
+  swaggerOf,
+  systemScope,
+  USE_PERMISSION,
 } from '@studio/core';
 import { z } from 'zod';
 import type { User } from './auth.ts';
@@ -33,9 +47,37 @@ export interface Assignment {
     displayName: string;
     description: string;
     serverUrl: string;
-    signIn: SignIn;
+    /** The approved operations of a REST API, which has no server. */
+    apiDefinition?: object;
+    signIn: SignIn & { headerName: string };
     copilotClientId: string;
     tenantId: string;
+    /** Cowork's environment, where setup knows it. */
+    environmentId: string;
+  };
+  /** What has to go at Microsoft: a system that the Studio registered, or a connection that WIQD made somewhere. */
+  close?: { name: string; environmentId: string };
+  /** A server in Agent 365 that somebody has to build, or to let the Studio use. */
+  server?: {
+    connectionId: string;
+    displayName: string;
+    built: boolean;
+    appId: string;
+    permission: string;
+    environmentId: string;
+    pieces: (Piece & { definition?: object; keyHeader?: string })[];
+    callers: string[];
+    proof: { tool: string; args: Record<string, unknown> } | null;
+    /** Set for a system that has to be registered: what administrators see, and where it runs. */
+    register?: {
+      name: string;
+      url: string;
+      scope: string;
+      publisher: string;
+      about: string;
+      tools: { name: string; description: string }[];
+      policyId: string;
+    };
   };
   /** Where Microsoft's network test should start, and the system it should reach. */
   network?: { environmentId: string; region: string; host: string };
@@ -50,6 +92,7 @@ export const FinishInput = z.object({
     .object({
       titleId: z.string().max(200).optional(),
       appId: z.string().max(200).optional(),
+      copilotId: z.string().max(200).optional(),
       shareLink: z.string().max(2000).optional(),
       connectorId: z.string().max(200).optional(),
       /** When the sign-in of a connection that Microsoft runs ends. Empty when it doesn't. */
@@ -186,7 +229,7 @@ export class Plugins {
   }
 
   /** Hands the oldest waiting job to a runner. Work a runner abandoned is offered again. */
-  async claim(user: User, runner: string): Promise<Assignment | null> {
+  async claim(user: User, runner: string, origin = ''): Promise<Assignment | null> {
     const jobs = (await this.store.list('job')).sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
     const abandoned = (j: Job) =>
       j.state === 'running' && Date.now() - Date.parse(j.startedAt ?? j.requestedAt) > STALE;
@@ -204,7 +247,7 @@ export class Plugins {
         continue;
       }
       try {
-        return await this.assignment(user, claimed);
+        return await this.assignment(user, claimed, origin);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         await this.store.put('job', {
@@ -218,8 +261,13 @@ export class Plugins {
     return null;
   }
 
-  private async assignment(user: User, job: Stored<'job'>): Promise<Assignment> {
+  private async assignment(user: User, job: Stored<'job'>, origin: string): Promise<Assignment> {
     if (job.kind === 'catalog.sync') return { job };
+    if (job.kind === 'server.open') return { job, server: await this.serverOf(job.subjectId, origin) };
+    if (job.kind === 'server.close') {
+      const name = job.subjectId;
+      return { job, close: { name, environmentId: name.startsWith('ext_') ? '' : this.config.coworkEnvironmentId } };
+    }
     if (job.kind === 'connector.create' || job.kind === 'network.test') {
       const c = await this.connections.get(job.subjectId);
       const { coworkEnvironmentId: environmentId, coworkRegion: region } = this.config;
@@ -236,9 +284,11 @@ export class Plugins {
           displayName: c.displayName,
           description: c.description,
           serverUrl: c.system.url,
-          signIn: c.signIn,
+          ...(c.system.kind === 'openapi' ? { apiDefinition: await this.definitionOf(c) } : {}),
+          signIn: { ...c.signIn, headerName: c.signIn.keys[0]?.name ?? '' },
           copilotClientId: this.config.copilotClientId,
           tenantId: this.config.tenantId,
+          environmentId: this.config.coworkEnvironmentId,
         },
       };
     }
@@ -252,6 +302,62 @@ export class Plugins {
     // Packaging shares nothing, so it doesn't matter who is in the groups.
     const emails = job.kind === 'plugin.deploy' ? await this.sharedWith(user, plugin) : [];
     return { job, bundle: buildBundle(plugin, await this.members(plugin), settings, emails) };
+  }
+
+  /** What a REST API may do for this connection, in the form that Power Platform wants. */
+  private async definitionOf(c: Connection): Promise<object> {
+    const spec = await this.store.get('spec', c.id);
+    if (!spec) throw conflict('The API description is missing. Upload it again.');
+    const names = callable(c.tools).map((t) => t.name);
+    return swaggerOf(spec.content, names, c.system.url, c.signIn.kind === 'api-key' ? c.signIn.keys[0]?.name : '');
+  }
+
+  private async serverOf(id: string, origin: string): Promise<NonNullable<Assignment['server']>> {
+    const c = await this.connections.get(id);
+    const built = isBuilt(c);
+    const pieces = await Promise.all(
+      c.system.builtFrom.map(async (piece) => {
+        if (piece.kind !== 'api') return piece;
+        const url = piece.ref.startsWith('/') ? `${origin}${piece.ref}` : piece.ref;
+        const source = await this.cloud.document(url);
+        const chosen = callable(c.tools).flatMap((t) => {
+          const from = pieceOf(c.system, t);
+          return from?.piece.id === piece.id ? [from.action] : [];
+        });
+        const { baseUrl, signIn } = discoverOpenApi(source, url);
+        const keyHeader = signIn.kind === 'api-key' ? (signIn.keys[0]?.name ?? '') : '';
+        return { ...piece, definition: swaggerOf(source, chosen, baseUrl, keyHeader), keyHeader };
+      }),
+    );
+    const { copilotClientId, clientId, agentEnvironmentId, demoScope, extensionPolicyId } = this.config;
+    const example = exampleOf(exampleAt(c.system.url));
+    const own = isRegistered(c) ? c.system.builtFrom[0] : undefined;
+    if (own && !c.demo) throw conflict('This Studio only registers its own demo systems.');
+    return {
+      connectionId: c.id,
+      displayName: c.displayName,
+      built,
+      appId: built ? '' : READY_SERVERS_APP,
+      permission: built ? USE_PERMISSION : (systemScope(c.signIn).split('/').at(-1) ?? ''),
+      environmentId: agentEnvironmentId,
+      pieces,
+      // People connect to a ready-made server in Copilot, which has an app of its own for that.
+      callers: built || own ? [clientId, copilotClientId] : [clientId],
+      proof: example ? { tool: example.proof.tool, args: example.proof.args } : null,
+      ...(own
+        ? {
+            register: {
+              name: nameInAgent365(c.system.url),
+              url: own.ref,
+              scope: demoScope,
+              publisher: c.system.publisher,
+              about: shorten(`${own.name} with made-up data, to try out with Copilot.`, 80),
+              tools: c.tools.map(({ name, description }) => ({ name, description })),
+              policyId: c.path === 'extended' ? extensionPolicyId : '',
+            },
+          }
+        : {}),
+    };
   }
 
   private async sharedWith(user: User, { audience, createdBy }: Plugin): Promise<string[]> {
@@ -297,6 +403,8 @@ export class Plugins {
       });
       return;
     }
+    // The helper has reported everything about this one while it worked.
+    if (job.kind === 'server.open' || job.kind === 'server.close') return;
     if (job.kind === 'connector.create' || job.kind === 'network.test') {
       if (result.networkTest) await this.connections.networkTested(user, job.subjectId, result.networkTest);
       if (job.kind === 'connector.create' && input.ok && result.connectorId) {
@@ -320,6 +428,7 @@ export class Plugins {
     const next: Item = { ...plugin };
     if (result.titleId) next.titleId = result.titleId;
     if (result.appId) next.appId = result.appId;
+    if (result.copilotId) next.copilotId = result.copilotId;
     if (result.shareLink) next.shareLink = result.shareLink;
     if (result.package) {
       next.package = { sha256: result.package.sha256, bytes: result.package.bytes, at };
@@ -344,7 +453,14 @@ export class Plugins {
       }
     } else if (job.kind === 'plugin.withdraw' && input.ok) {
       next.evidence = note('withdraw', 'WIQD withdrew it');
-      Object.assign(next, { state: 'withdrawn', titleId: '', appId: '', shareLink: '', deployedVersion: '' });
+      Object.assign(next, {
+        state: 'withdrawn',
+        titleId: '',
+        appId: '',
+        copilotId: '',
+        shareLink: '',
+        deployedVersion: '',
+      });
     }
     const action = job.kind === 'plugin.package' ? 'Packaged' : job.kind === 'plugin.deploy' ? 'Deployed' : 'Withdrew';
     await this.save(user, next, input.ok ? `${action} plugin` : `${action} plugin: failed`, input.error);

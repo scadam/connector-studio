@@ -65,7 +65,7 @@ export function Connections() {
           ) : (
             'A connection lets Copilot use one system. Its path says what stands in between.'
           )}{' '}
-          <Link to="/paths">What each path lets you do</Link>
+          <Link to="/paths?view=compare">What each path lets you do</Link>
         </p>
       </header>
       {error && !data ? (

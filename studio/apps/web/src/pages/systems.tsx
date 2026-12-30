@@ -8,6 +8,8 @@ import {
   Search20Regular,
 } from '@fluentui/react-icons';
 import {
+  type Account,
+  ACCOUNTS,
   blankName,
   blanksIn,
   canConnect,
@@ -23,6 +25,8 @@ import {
   NEEDS,
   needText,
   type SystemEntry,
+  type Use,
+  USES,
 } from '@studio/core';
 import { type ReactNode, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
@@ -32,22 +36,26 @@ import { api as studio } from '../lib/api.ts';
 import { count, day, onlyLooks } from '../lib/format.ts';
 import { useQuery } from '../lib/query.ts';
 import { API, MCP } from '../lib/systems.ts';
+import { ConnectorAnswer, ConnectorList, connectorsFor, Fact } from './connectors.tsx';
 import { DemoList } from './demos.tsx';
 
-type View = 'mcp' | 'api' | 'demos';
+type View = 'mcp' | 'api' | 'connectors' | 'demos';
 
 /** Why each tab is there, in one line below the title. */
-const PURPOSE: Record<View, string> = {
+const PURPOSE: Record<View, ReactNode> = {
   mcp: 'Ready-made connections that suppliers run for AI assistants, called MCP servers. Pick one to see what you need first.',
-  api: 'Systems with an ordinary REST API. Your gateway turns the API into tools, so Copilot can use these too.',
+  api: 'Systems with an ordinary REST API. A gateway, yours or that of Microsoft, turns the API into tools for Copilot.',
+  connectors: <ConnectorAnswer />,
   demos: 'Stand-ins for well-known systems, filled with made-up data. Copilot can look things up and change them.',
 };
 
 export function Systems() {
   const [params, setParams] = useSearchParams();
-  const view = (['api', 'demos'] as const).find((v) => v === params.get('view')) ?? 'mcp';
+  const view = (['api', 'connectors', 'demos'] as const).find((v) => v === params.get('view')) ?? 'mcp';
   const need = (NEEDS as readonly string[]).includes(params.get('need') ?? '') ? (params.get('need') as Need) : 'all';
   const area = params.get('area') ?? '';
+  const how = USES.find((u) => u === params.get('how')) ?? 'all';
+  const account = ACCOUNTS.find((a) => a === params.get('account')) ?? 'all';
   const [text, setText] = useState(params.get('q') ?? '');
   const [chosen, setChosen] = useState(params.get('id') ?? '');
 
@@ -71,6 +79,7 @@ export function Systems() {
     return { found: close, guessed: close.mcp.length + close.api.length > 0 };
   }, [text]);
   const demos = findDemos(useQuery('demos', studio.demos).data ?? [], text);
+  const connectors = useMemo(() => connectorsFor(text).length, [text]);
   const list = view === 'api' ? API : MCP;
   const areas = useMemo(() => [...new Set(list.entries.map((e) => e.area))].sort(), [list]);
   const inArea = found[view === 'api' ? 'api' : 'mcp'].filter((e: SystemEntry) => !area || e.area === area);
@@ -87,12 +96,13 @@ export function Systems() {
           label="List"
           value={view}
           onChange={(v) => {
-            choose({ view: v === 'mcp' ? '' : v, need: '', area: '' });
+            choose({ view: v === 'mcp' ? '' : v, need: '', area: '', how: '', account: '' });
             setChosen('');
           }}
           options={[
             { id: 'mcp', label: 'MCP servers', count: found.mcp.length },
             { id: 'api', label: 'REST APIs', count: found.api.length },
+            { id: 'connectors', label: 'Connectors', count: connectors },
             { id: 'demos', label: 'Demo systems', count: demos.length },
           ]}
         />
@@ -109,12 +119,23 @@ export function Systems() {
           </span>
         </span>
         <p className="purpose muted">
-          {guessed ? `Nothing is called “${text.trim()}”. Did you mean one of these?` : PURPOSE[view]}
+          {guessed && view !== 'connectors'
+            ? `Nothing is called “${text.trim()}”. Did you mean one of these?`
+            : PURPOSE[view]}
         </p>
       </header>
 
       {view === 'demos' ? (
         <DemoList text={text} chosen={chosen} onChoose={setChosen} />
+      ) : view === 'connectors' ? (
+        <ConnectorList
+          text={text}
+          chosen={chosen}
+          onChoose={setChosen}
+          how={how as Use | 'all'}
+          account={account as Account | 'all'}
+          onFilter={choose}
+        />
       ) : (
         <div className="systems-body">
           <div className="row systems-filters">
@@ -275,7 +296,9 @@ function Details({ entry, tested, onOther }: { entry: SystemEntry; tested: strin
                   {count(entry.tools, 'tool')}, made for Copilot.{' '}
                   {entry.changing ? `${entry.changing} can change data.` : onlyLooks(entry.tools)}
                 </Fact>
-                <Fact label="Our test">{testOf(entry, tested)}</Fact>
+                <Fact label="Our test" rare>
+                  {testOf(entry, tested)}
+                </Fact>
               </>
             ) : null}
           </>
@@ -337,13 +360,6 @@ function Details({ entry, tested, onOther }: { entry: SystemEntry; tested: strin
   );
 }
 
-const Fact = ({ label, children }: { label: string; children: ReactNode }) => (
-  <div>
-    <dt>{label}</dt>
-    <dd>{children}</dd>
-  </div>
-);
-
 const Out = ({ to, children }: { to: string; children: ReactNode }) => (
   <a className="small out" href={to} target="_blank" rel="noreferrer">
     {children} <Open16Regular />
@@ -354,7 +370,7 @@ const testOf = (e: SystemEntry, tested: string) =>
   ({
     open: `Answered${e.tools && !isApi(e) ? ` with ${count(e.tools, 'tool')}` : ''}, ${day(tested)}`,
     'sign-in': `Asked for a sign-in, ${day(tested)}`,
-    pattern: 'None. Every customer has their own address.',
+    pattern: 'None. It takes your own address.',
     other: `Answered in an unexpected way, ${day(tested)}`,
     absent: '',
     unconfirmed: '',

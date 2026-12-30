@@ -26,7 +26,7 @@ import {
   isManaged,
   isOwnGateway,
   isPublished,
-  isRegistered,
+  isInAgent365,
   listOf,
   nameParts,
   newTools,
@@ -48,6 +48,7 @@ import { type ReactNode, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { Compare } from '../components/compare.tsx';
 import { Flow } from '../components/flow.tsx';
+import { GoalPage } from '../components/goal-page.tsx';
 import { type Cell, Matrix, type Step } from '../components/matrix.tsx';
 import { OnlyIn } from '../components/switcher.tsx';
 import {
@@ -62,7 +63,6 @@ import {
   Paged,
   PathTile,
   Switch,
-  Tabs,
 } from '../components/ui.tsx';
 import { api, type Etag, openFile, readAgain } from '../lib/api.ts';
 import { ago, count, day, ruleWorks, time } from '../lib/format.ts';
@@ -71,18 +71,18 @@ import { useStudio } from '../lib/studio.ts';
 import { useWorkspace } from '../lib/workspace.ts';
 import { ToolRow } from './connect-steps.tsx';
 
-type View = 'overview' | 'approvals' | 'changes' | 'rules' | 'activity';
+type View = 'connections' | 'approvals' | 'changes' | 'rules' | 'activity';
 type Item = Etag<Connection>;
 /** Why the last check for changes couldn't read a connection, by its ID. */
 type Unread = Record<string, string>;
 
 /** Why each tab is there, in one line below the title. */
 const PURPOSE: Record<View, string> = {
-  overview: 'Before people use a connection: who asked for it, who said yes, and what has changed since.',
+  connections: 'Before people use a connection: who asked for it, who said yes, and what has changed since.',
   approvals: 'Say yes or no to connections that people want to use.',
   changes: 'A supplier changed or added a tool after your yes. See what is different, and decide.',
   rules: 'What every connection has to keep to. One that breaks a rule cannot be approved.',
-  activity: 'Every decision and every change that anybody made in this Studio, newest first. Calls are under Purview.',
+  activity: 'Every decision and every change that anybody made in this Studio, newest first. Calls are under Observe.',
 };
 
 const keep = (next: Item) => {
@@ -90,9 +90,12 @@ const keep = (next: Item) => {
   return next;
 };
 
-export function Governance() {
+/** What the organization decides. */
+export function Govern() {
   const [params, setParams] = useSearchParams();
-  const view = (params.get('view') as View | null) ?? (params.has('id') ? 'approvals' : 'overview');
+  const view =
+    (Object.keys(PURPOSE) as View[]).find((v) => v === params.get('view')) ??
+    (params.has('id') ? 'approvals' : 'overview');
   const { data } = useQuery('connections', api.connections, 15_000);
   const rules = useQuery('rules', api.rules);
   const all = (data ?? []).filter((c) => c.state !== 'retired');
@@ -105,35 +108,31 @@ export function Governance() {
   const decisions = decisionsIn(mine);
   /** What this view leaves out, so that no decision is ever overlooked. */
   const hidden: Partial<Record<View, { n: number; one: string }>> = {
-    overview: { n: all.length - mine.length, one: 'connection' },
+    connections: { n: all.length - mine.length, one: 'connection' },
     approvals: { n: all.filter(waits).length - waiting.length, one: 'request' },
     changes: { n: decisionsIn(all) - decisions, one: 'change' },
   };
-  const left = now ? hidden[view] : undefined;
+  const left = now && view !== 'overview' ? hidden[view] : undefined;
   const [unread, setUnread] = useState<Unread>({});
   const checkAll = <CheckAll all={mine} onUnread={setUnread} />;
   return (
-    <div className="screen explained">
-      <header className="head">
-        <h1>Governance</h1>
-        <Tabs
-          label="View"
-          value={view}
-          onChange={(v) => setParams(v === 'overview' ? {} : { view: v })}
-          options={[
-            { id: 'overview', label: 'Overview' },
-            { id: 'approvals', label: 'Approvals', count: waiting.length },
-            { id: 'changes', label: 'Changed tools', count: decisions },
-            { id: 'rules', label: 'Rules' },
-            { id: 'activity', label: 'History' },
-          ]}
-        />
-        <p className="purpose muted">{left ? <OnlyIn hidden={left.n} one={left.one} /> : PURPOSE[view]}</p>
-      </header>
+    <GoalPage
+      goal="govern"
+      view={view}
+      onView={(v) => setParams(v === 'overview' ? {} : { view: v })}
+      views={[
+        { id: 'connections', label: 'Your connections' },
+        { id: 'approvals', label: 'Approvals', count: waiting.length },
+        { id: 'changes', label: 'Changed tools', count: decisions },
+        { id: 'rules', label: 'Rules' },
+        { id: 'activity', label: 'History' },
+      ]}
+      purpose={left ? <OnlyIn hidden={left.n} one={left.one} /> : view === 'overview' ? '' : PURPOSE[view]}
+    >
       {!data || !rules.data ? (
         <Loading />
-      ) : view === 'overview' ? (
-        <Overview all={mine} rules={rules.data} unread={unread} checkAll={checkAll} />
+      ) : view === 'connections' ? (
+        <Life all={mine} rules={rules.data} unread={unread} checkAll={checkAll} />
       ) : view === 'approvals' ? (
         <Approvals waiting={waiting} all={all} rules={rules.data} first={params.get('id')} />
       ) : view === 'changes' ? (
@@ -143,23 +142,13 @@ export function Governance() {
       ) : (
         <Activity />
       )}
-    </div>
+    </GoalPage>
   );
 }
 
-// Overview: the life of a connection, with every connection as a row
+// The life of a connection, with every connection as a row
 
-function Overview({
-  all,
-  rules,
-  unread,
-  checkAll,
-}: {
-  all: Item[];
-  rules: Rules;
-  unread: Unread;
-  checkAll: ReactNode;
-}) {
+function Life({ all, rules, unread, checkAll }: { all: Item[]; rules: Rules; unread: Unread; checkAll: ReactNode }) {
   const plugins = useQuery('plugins', api.plugins).data ?? [];
   const on = RULE_TEXT.filter((r) => rules[r.id]).length;
   const waiting = all.filter((c) => c.review.state === 'waiting').length;
@@ -402,7 +391,7 @@ function Approvals({
       <Empty
         icon={<ClipboardTask20Regular />}
         title="Nothing is waiting"
-        action={<Link to="?">See who approved what</Link>}
+        action={<Link to="?view=connections">See who approved what</Link>}
       >
         When somebody sends a connection for approval, you decide here. You see what Copilot could do with it, who would
         get it, and what watches over it.
@@ -448,7 +437,7 @@ function Decision({ c, all, rules }: { c: Item; all: Item[]; rules: Rules }) {
   const through = isPublished(c);
   const needsSecret = through && asksOf(c.signIn).length > 0;
   // WIQD makes some of them, which takes a while.
-  const canPublish = me.rights.includes('build') && !needsSecret && (!isManaged(c.path) || isRegistered(c));
+  const canPublish = me.rights.includes('build') && !needsSecret && (!isManaged(c.path) || isInAgent365(c));
   const [live, setLive] = useState(true);
   const [approve, approving] = useAction(
     async () => {
@@ -545,7 +534,7 @@ function Decision({ c, all, rules }: { c: Item; all: Item[]; rules: Rules }) {
             Each call: {watch.calls.text.toLowerCase()}, <span className="muted">{watch.calls.note.toLowerCase()}</span>
           </Fact>
           <Fact icon={watch.stops.has === 'no' ? 'warn' : 'info'}>
-            {watch.stops.has === 'no' || !(through || isRegistered(c))
+            {watch.stops.has === 'no' || !(through || isInAgent365(c))
               ? watch.stops.why
               : ruled
                 ? 'Your Defender rule stops calls for their content'
@@ -737,7 +726,7 @@ function stateOf(x: Choice): string {
 
 /** What takes a tool away from Copilot, where refusing it here doesn't. */
 const howToStop = (c: Connection) =>
-  isRegistered(c)
+  isInAgent365(c)
     ? 'To stop it, block the tool in the admin center.'
     : isOwnGateway(c.path)
       ? 'To stop it, take the tool off the list at your gateway.'

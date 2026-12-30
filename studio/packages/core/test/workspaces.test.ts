@@ -1,20 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import exported from '../data/demos.json' with { type: 'json' };
 import {
+  connectAtMicrosoft,
+  connectDemo,
+  connectExample,
   type Connection,
   type Demo,
   EXAMPLES,
   exampleAt,
+  exampleOf,
   haveOf,
+  isExampleOf,
+  onlyAtMicrosoft,
+  OPTIONS,
   type Part,
   partKey,
-  PATHS,
   planOf,
   PluginInput,
   RECIPES,
   recipeOf,
   type Shared,
   sharedOf,
+  slugify,
   systemOf,
   waysTo,
   whyNot,
@@ -27,10 +34,12 @@ const names = new Map(demos.map((d) => [d.id, d.product]));
 const all: Shared = {
   gateway: { registered: true },
   apim: true,
+  vendors: ['kong', 'litellm'],
   internet: true,
   network: true,
   joined: true,
   managed: true,
+  agent365: true,
   previews: true,
 };
 const demo = (id: string, more: Partial<Connection> = {}): Connection =>
@@ -113,12 +122,21 @@ describe('what a workspace finds, and what it has to make', () => {
     // Microsoft's own systems need no demo systems, and can't be private.
     expect(way({ path: 'direct' }, { internet: false, network: false }, 'learn')).toBe(true);
     expect(way({ path: 'extended' }, {}, 'learn')).toBe(false);
-    expect(waysTo('workday', { ...all, joined: false }).map((p) => [p.path, p.inside ?? false])).toEqual([
-      ['direct', false],
-      ['gateway', false],
-      ['registered', false],
-      ['registered', true],
-      ['managed', false],
+    expect(way({ path: 'gateway', vendor: 'kong' }, { vendors: [] })).toBe(false);
+    expect(way({ path: 'registered', vendor: 'litellm' }, { gateway: null })).toBe(true);
+    expect(way({ path: 'managed', registered: true }, { managed: false })).toBe(true);
+    expect(way({ path: 'managed', registered: true }, { agent365: false })).toBe(false);
+    expect(way({ path: 'managed', registered: true }, {}, 'learn')).toBe(false);
+    const ways = waysTo('workday', { ...all, joined: false }).map((p) => partKey({ ...p, exact: true }));
+    expect(ways).toEqual([
+      'workday',
+      'workday/apim',
+      'workday/kong',
+      'workday',
+      'workday/litellm',
+      'workday/private',
+      'workday/managed',
+      'workday/managed/registered',
     ]);
   });
 
@@ -159,8 +177,48 @@ describe('what a workspace finds, and what it has to make', () => {
   });
 });
 
-it('starts the list with the demo that shows every path', () => {
+it('starts the list with the demo that has a live example of every option, each with a plugin to ask', () => {
   const standard = recipeOf('standard')!;
   expect(RECIPES[0]).toBe(standard);
-  expect(new Set(standard.parts.map((p) => p.path))).toEqual(new Set(PATHS));
+  const gateway = (kind: 'ai-gateway' | 'api-management') => ({
+    id: '/g',
+    name: 'g',
+    kind,
+    tier: '',
+    hostname: 'g.example',
+  });
+  const made = standard.parts.map((part) => {
+    const { system, path, inside, apim, vendor } = part;
+    const place = { host: 'https://demo.contoso.com', scope: 'api://demo/Tools.Access', tenantId: 'tenant' };
+    const own = vendor
+      ? { kind: 'other' as const, product: vendor }
+      : path === 'gateway' || path === 'registered'
+        ? gateway(apim ? 'api-management' : 'ai-gateway')
+        : null;
+    const example = exampleOf(system);
+    const c = example
+      ? onlyAtMicrosoft(system)
+        ? connectAtMicrosoft(example, 'env', slugify(example.name))
+        : connectExample(example, part, {
+            url: example.url || 'https://hr-crm.contoso.com/mcp',
+            specUrl: '',
+            scope: place.scope,
+            gateway: own as ReturnType<typeof gateway> | null,
+            tools: [],
+          })
+      : connectDemo(
+          demos.find((d) => d.id === system)!,
+          { ...part, inside: inside ?? path === 'extended' },
+          { ...place, gateway: own },
+        );
+    return { key: partKey(part), c };
+  });
+  const asked = new Set([
+    ...standard.plugins.flatMap((p) => p.needs),
+    ...standard.parts.filter((p) => !exampleOf(p.system)).map(partKey),
+  ]);
+  for (const option of OPTIONS) {
+    const live = made.filter(({ c }) => isExampleOf(option, c)).map(({ key }) => key);
+    expect([option.id, live.some((key) => asked.has(key))]).toEqual([option.id, true]);
+  }
 });

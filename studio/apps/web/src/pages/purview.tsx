@@ -18,7 +18,7 @@ import {
   isManaged,
   isOwnGateway,
   isPublished,
-  isRegistered,
+  isInAgent365,
   PURVIEW_CAPABILITIES,
   recordedAs,
   recordedTool,
@@ -31,65 +31,68 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { Flow } from '../components/flow.tsx';
+import { GoalPage } from '../components/goal-page.tsx';
 import { caller, CheckMark, Journey, OUTCOME } from '../components/journey.tsx';
 import { type Cell, Matrix, type Step } from '../components/matrix.tsx';
 import { OnlyIn } from '../components/switcher.tsx';
 import { Button, Dialog, Empty, LevelIcon, Loading, Name, Note, Paged, Pill, Tabs, Tile } from '../components/ui.tsx';
 import { api, type AuditRecord, type CallOutcome, type CallTotal, type ToolCall } from '../lib/api.ts';
+import { noticeAudit, type Period, PERIODS, resumeAudit, searchAudit, useAudit } from '../lib/audit.ts';
 import { ago, capital, count, day, ruleWorks, tally, time } from '../lib/format.ts';
 import { useAction, useQuery } from '../lib/query.ts';
+import { useStudio } from '../lib/studio.ts';
 import { useWorkspace } from '../lib/workspace.ts';
 
-type View = 'overview' | 'checks' | 'audit' | 'features';
-
-/** Why each tab is there, in one line below the title. */
-const PURPOSE: Record<View, string> = {
-  overview: 'While people use a connection: what Microsoft Purview and Defender read, record and can stop.',
-  checks: 'Send a harmless call and watch how far it gets. The list shows every call through your Azure AI Gateway.',
-  audit: 'Who used Copilot, when, and with which tool. The same records that your compliance team sees.',
-  features: 'Everything Purview offers for Copilot, and where it works today.',
-};
-
-export function Purview() {
+/** What somebody can see while people use Copilot with the systems of the organization. */
+export function Observe() {
   const [params, setParams] = useSearchParams();
-  const view = (params.get('view') as View | null) ?? 'overview';
+  const view = (['connections', 'audit'] as const).find((v) => v === params.get('view')) ?? 'overview';
   return (
-    <div className="screen explained">
-      <header className="head">
-        <h1>Microsoft Purview</h1>
-        <Tabs
-          label="View"
-          value={view}
-          onChange={(v) => setParams(v === 'overview' ? {} : { view: v })}
-          options={[
-            { id: 'overview', label: 'Overview' },
-            { id: 'checks', label: 'Try a check' },
-            { id: 'audit', label: 'Audit log' },
-            { id: 'features', label: 'All features' },
-          ]}
-        />
-        <span className="end">
-          <a className="btn quiet" href="https://purview.microsoft.com" target="_blank" rel="noreferrer">
-            Open Purview <Open20Regular />
-          </a>
-        </span>
-        <p className="purpose muted">{PURPOSE[view]}</p>
-      </header>
-      {view === 'overview' ? (
-        <Overview />
-      ) : view === 'checks' ? (
-        <Checks />
-      ) : view === 'audit' ? (
-        <Audit />
-      ) : (
-        <Features />
-      )}
-    </div>
+    <GoalPage
+      goal="observe"
+      view={view}
+      onView={(v) => setParams(v === 'overview' ? {} : { view: v })}
+      views={[
+        { id: 'connections', label: 'Your connections' },
+        { id: 'audit', label: 'Audit log' },
+      ]}
+      purpose={
+        view === 'audit'
+          ? 'Who used Copilot, when, and with which tool. The same records that your compliance team sees.'
+          : 'While people use a connection: what Microsoft Purview and Defender read, record and can stop.'
+      }
+    >
+      {view === 'audit' ? <Audit /> : <Seen />}
+    </GoalPage>
+  );
+}
+
+/** What protects data, systems and people. */
+export function Secure() {
+  const [params, setParams] = useSearchParams();
+  const view = (['checks', 'features'] as const).find((v) => v === params.get('view')) ?? 'overview';
+  return (
+    <GoalPage
+      goal="secure"
+      view={view}
+      onView={(v) => setParams(v === 'overview' ? {} : { view: v })}
+      views={[
+        { id: 'checks', label: 'Try a check' },
+        { id: 'features', label: 'What Purview covers' },
+      ]}
+      purpose={
+        view === 'features'
+          ? 'Everything Purview offers for Copilot, and where it works today.'
+          : 'Send a harmless call and watch how far it gets. The list shows every call through your Azure AI Gateway.'
+      }
+    >
+      {view === 'features' ? <Features /> : <Checks />}
+    </GoalPage>
   );
 }
 
 /** What Microsoft sees of each connection: the conversation always, a single call only at some gateways. */
-function Overview() {
+function Seen() {
   const connections = useQuery('connections', api.connections);
   const totals = useQuery('calls-24', () => api.calls(24), 60_000).data?.totals ?? [];
   const [explaining, setExplaining] = useState(false);
@@ -144,7 +147,7 @@ function Overview() {
     const counted = isPublished(c) && c.gateway?.kind === 'ai-gateway';
     const own = tally(totals.filter((t) => counted && t.server === azureGateway(c)?.server));
     // A rule in Defender covers every call that Defender reads, whichever gateway passes it on.
-    const guarded = ruled && calls.has !== 'no' && (counted || isRegistered(c));
+    const guarded = ruled && calls.has !== 'no' && (counted || isInAgent365(c));
     return [
       { mark: 'yes', text: 'Recorded', note: 'With the tools it used' },
       { mark: calls.has, text: calls.text, note: calls.note, full: calls.why },
@@ -161,12 +164,12 @@ function Overview() {
             text: 'Not counted here',
             note: isPublished(c)
               ? 'See API Management'
-              : isRegistered(c)
+              : isInAgent365(c)
                 ? 'See the admin center'
                 : isOwnGateway(c.path)
                   ? 'See your gateway'
                   : isManaged(c.path)
-                    ? "Microsoft doesn't say"
+                    ? 'They leave no record'
                     : 'No gateway sees them',
           },
     ];
@@ -204,7 +207,6 @@ const titleIn = (c: Connection | undefined, name: string) =>
 const DOT: Record<Status, string> = {
   released: 'ok',
   preview: 'part',
-  'private-preview': 'part',
   'not-available': 'no',
   'not-documented': 'unknown',
 };
@@ -655,61 +657,32 @@ function outcomeOf(r: AuditRecord, nameOf: ReturnType<typeof namesIn>): { text: 
   return { text: EVENT[r.operation]?.kind === 'tool' ? 'No error' : r.app ? `In ${capital(r.app)}` : 'Nothing opened' };
 }
 
-/** A search with more records than this belongs in Purview itself. */
-const MOST_RECORDS = 5000;
+/** How long something has been running, kept up to date. */
+function Since({ at }: { at: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const s = Math.max(0, Math.round((now - at) / 1000));
+  return <>{s < 60 ? count(s, 'second') : `${Math.floor(s / 60)} min ${s % 60} s`}</>;
+}
 
+/** The search itself belongs to the app, so it goes on when somebody leaves this page. */
 function Audit() {
   const known = useQuery('connections', api.connections).data;
-  const [hours, setHours] = useState<'24' | '168' | '720' | '4320'>('24');
+  const { me } = useStudio();
+  const audit = useAudit();
+  const [picked, setPicked] = useState<Period | null>(null);
   const [kind, setKind] = useState<'all' | 'talk' | 'tool'>('all');
   const [opened, setOpened] = useState<AuditRecord | null>(null);
-  const [search, setSearch] = useState<{ id: string; started: number } | null>(null);
-  const [read, setRead] = useState(0);
-  const [records, setRecords] = useState<AuditRecord[] | null>(null);
-  const [partial, setPartial] = useState(false);
-  const [error, setError] = useState('');
-  const [start, starting] = useAction(async () => {
-    setRecords(null);
-    setRead(0);
-    setPartial(false);
-    setError('');
-    const { id } = await api.startAudit(Number(hours), '');
-    setSearch({ id, started: Date.now() });
-  });
-  useEffect(() => {
-    if (!search) return;
-    let stop = false;
-    const poll = async () => {
-      const found = new Map<string, AuditRecord>();
-      let next = '';
-      while (!stop) {
-        try {
-          const page = await api.readAudit(search.id, next);
-          if (stop) return;
-          if (page.state === 'failed')
-            return (setError('Purview could not finish this search. Try a shorter period.'), setSearch(null));
-          if (page.state === 'done') {
-            for (const r of page.records) found.set(r.id, r);
-            next = page.next;
-            setRead(found.size);
-            if (next && found.size < MOST_RECORDS) continue;
-            // The pages come in no particular order, so the list only makes sense once they are all here.
-            setRecords([...found.values()].sort((a, b) => b.at.localeCompare(a.at)));
-            setPartial(Boolean(next));
-            return setSearch(null);
-          }
-        } catch (e) {
-          return (setError(e instanceof Error ? e.message : 'Purview did not answer.'), setSearch(null));
-        }
-        await new Promise((r) => setTimeout(r, 4000));
-      }
-    };
-    void poll();
-    return () => {
-      stop = true;
-    };
-  }, [search]);
-  const busy = starting || Boolean(search);
+  useEffect(() => resumeAudit(me.id, true), [me.id]);
+  useEffect(noticeAudit, [audit?.state]);
+  const hours = picked ?? audit?.hours ?? '24';
+  const running = audit?.state === 'running';
+  const busy = running && audit.hours === hours;
+  const records = audit?.state === 'done' ? audit.records : null;
+  const start = () => void searchAudit(hours);
   const kindOf = (r: AuditRecord) => EVENT[r.operation]?.kind ?? 'talk';
   const all = records ?? [];
   const talks = all.filter((r) => kindOf(r) === 'talk').length;
@@ -723,17 +696,19 @@ function Audit() {
             pick
             label="Period"
             value={hours}
-            onChange={setHours}
-            options={[
-              { id: '24', label: 'Last day' },
-              { id: '168', label: 'Last week' },
-              { id: '720', label: 'Last month' },
-              { id: '4320', label: '6 months' },
-            ]}
+            onChange={setPicked}
+            options={(Object.keys(PERIODS) as Period[])
+              .sort((a, b) => Number(a) - Number(b))
+              .map((id) => ({ id, label: PERIODS[id].label }))}
           />
-          <Button size="compact" busy={busy} icon={<DocumentSearch20Regular />} onClick={() => void start()}>
-            {busy ? 'Searching Purview' : 'Search the audit log'}
+          <Button size="compact" busy={busy} icon={<DocumentSearch20Regular />} onClick={start}>
+            {busy ? 'Searching Purview' : records ? 'Search again' : 'Search the audit log'}
           </Button>
+          {audit && records ? (
+            <span className="small muted clip">
+              {PERIODS[audit.hours].label}, as of {time(new Date(audit.started).toISOString())}
+            </span>
+          ) : null}
           {all.length ? (
             <span style={{ marginLeft: 'auto' }}>
               <Tabs
@@ -754,15 +729,15 @@ function Audit() {
             </span>
           )}
         </div>
-        {partial ? (
+        {audit?.partial ? (
           <Note tone="warn">
             Purview has more records for this period, and these aren't always the latest. Choose a shorter period to see
             them all.
           </Note>
         ) : null}
       </div>
-      {error ? (
-        <Note tone="stop">{error}</Note>
+      {audit?.state === 'failed' ? (
+        <Note tone="stop">{audit.error}</Note>
       ) : records ? (
         <Paged
           key={kind}
@@ -790,19 +765,31 @@ function Audit() {
             );
           }}
         />
-      ) : busy ? (
-        <Loading
-          label={
-            read
-              ? `Reading the records: ${read.toLocaleString()} so far.`
-              : 'Purview runs the search in the background. It can take a few minutes.'
-          }
-        />
+      ) : running ? (
+        <div className="empty">
+          <span className="spin" />
+          <h2 role="status">
+            {audit.seen ? 'Getting your last search back' : `Purview is looking through ${PERIODS[audit.hours].text}`}
+          </h2>
+          <p className="muted">
+            {audit.read ? (
+              `${audit.read.toLocaleString()} records so far.`
+            ) : (
+              <>
+                Running for <Since at={audit.started} />. It can take several minutes.
+              </>
+            )}
+          </p>
+          <p className="muted">
+            You don't have to wait here. The search goes on while you do something else, and the Studio tells you when
+            it is done.
+          </p>
+        </div>
       ) : (
         <Empty
           icon={<DocumentSearch20Regular />}
           title="Who used Copilot, with which tool?"
-          action={<Button onClick={() => void start()}>Search the audit log</Button>}
+          action={<Button onClick={start}>Search the audit log</Button>}
         >
           These are the same records your compliance team sees in Purview.
         </Empty>

@@ -53,6 +53,7 @@ import { useStudio } from '../lib/studio.ts';
 import { hold } from '../lib/version.ts';
 import { useWorkspace } from '../lib/workspace.ts';
 import { CheckRow, GroupPicker } from './connect-steps.tsx';
+import { TryPlugin } from './plugin-try.tsx';
 
 const STATE = {
   draft: { label: 'Draft', tone: '' },
@@ -143,7 +144,7 @@ export function Plugins() {
   );
 }
 
-type View = 'about' | 'connections' | 'skills' | 'deploy';
+type View = 'about' | 'connections' | 'skills' | 'deploy' | 'try';
 
 const START: PluginInput = {
   name: '',
@@ -267,6 +268,8 @@ function Editor({
             { id: 'connections', label: 'Connections', count: draft.connections.length },
             { id: 'skills', label: 'Skills', count: draft.skills.length },
             { id: 'deploy', label: 'Check and deploy' },
+            // Copilot has to know it first.
+            ...(plugin?.titleId && plugin.state === 'deployed' ? [{ id: 'try' as const, label: 'Try it' }] : []),
           ]}
         />
         {build ? (
@@ -276,7 +279,9 @@ function Editor({
                 Save
               </Button>
             ) : null}
-            {view !== 'deploy' ? <Button onClick={() => go('deploy')}>Check and deploy</Button> : null}
+            {view !== 'deploy' && view !== 'try' ? (
+              <Button onClick={() => go('deploy')}>Check and deploy</Button>
+            ) : null}
             {plugin ? <PluginMenu plugin={plugin} onWithdraw={() => void run('withdraw')} /> : null}
           </span>
         ) : null}
@@ -284,6 +289,7 @@ function Editor({
       {view === 'about' ? <About draft={draft} change={change} /> : null}
       {view === 'connections' ? <Members draft={draft} change={change} connections={connections} /> : null}
       {view === 'skills' ? <Skills draft={draft} change={change} members={members} /> : null}
+      {view === 'try' && plugin ? <TryPlugin plugin={plugin} /> : null}
       {view === 'deploy' ? (
         <Deploy
           plugin={plugin}
@@ -742,16 +748,19 @@ function Deploy({
               </li>
             </ol>
             <div className="row">
+              <Link className="btn" to="?view=try">
+                Try it here
+              </Link>
               <a
-                className="btn"
+                className="btn ghost"
                 href={plugin.shareLink || 'https://m365.cloud.microsoft/cowork'}
                 target="_blank"
                 rel="noreferrer"
               >
-                <Open20Regular /> Try it yourself
+                <Open20Regular /> Open Copilot
               </a>
               <span className="small muted">
-                It takes a Microsoft 365 Copilot license. Cowork, Autopilot and Code also need usage-based billing.
+                Needs a Copilot license. Cowork, Autopilot and Code also need usage-based billing.
               </span>
             </div>
           </div>

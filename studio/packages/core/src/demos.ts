@@ -1,5 +1,6 @@
 import { asideOf, PATH_FACTS } from './facts.ts';
 import type { PathId, PluginInput } from './model.ts';
+import { type Vendor, vendorOf } from './paths.ts';
 import type { RawTool } from './tools.ts';
 import { closeTo, inWords } from './words.ts';
 
@@ -54,8 +55,9 @@ export interface Demo {
 export interface DemoSummary extends Pick<Demo, 'id' | 'product' | 'vendor' | 'area' | 'segment' | 'about'> {
   reads: number;
   changes: number;
-  /** The first questions that it can answer. */
-  asks: string[];
+  /** What people can ask it, with the tool that has the answer, and the skill that belongs to it. */
+  asks: { text: string; tool: string }[];
+  skill: string;
   /** Its screens, and how many records each one shows. */
   screens: Pick<DemoScreen, 'title' | 'count'>[];
 }
@@ -108,18 +110,25 @@ export const findDemos = (demos: DemoSummary[], text: string) => {
 export interface DemoWay {
   path: PathId;
   inside?: boolean;
-  /** Set for a gateway of another vendor. */
-  other?: boolean;
   /** Set for API Management, instead of the AI Gateway. */
   apim?: boolean;
+  /** Set for a gateway of another vendor, instead of the AI Gateway. */
+  vendor?: Vendor | undefined;
+  /** Set for a system that an administrator approves in Agent 365, instead of one that WIQD connects. */
+  registered?: boolean;
 }
 
 /** What sets the plugins and addresses of a demo apart when somebody connects it on more than one path. */
-function wayOf({ path, inside, other, apim }: DemoWay): { brief: string; tail: string } {
+function wayOf({ path, inside, apim, vendor, registered }: DemoWay): { brief: string; tail: string } {
   if (path === 'direct') return { brief: 'demo, direct', tail: '-direct' };
-  if (path === 'managed') return { brief: 'demo, hosted', tail: '-a365' };
-  if (path === 'extended') return { brief: 'demo, inside', tail: '-inside' };
-  if (other) return { brief: 'demo, other', tail: '-other' };
+  if (path === 'managed') {
+    return registered ? { brief: 'demo, A365', tail: '-ext' } : { brief: 'demo, hosted', tail: '-a365' };
+  }
+  if (path === 'extended') {
+    return registered ? { brief: 'demo, VNet', tail: '-extin' } : { brief: 'demo, inside', tail: '-inside' };
+  }
+  if (vendor === 'kong') return { brief: 'demo, Kong', tail: '-kong' };
+  if (vendor === 'litellm') return { brief: 'demo, LiteLLM', tail: '-llm' };
   if (apim) return { brief: 'demo, APIM', tail: '-apim' };
   return inside ? { brief: 'demo, private', tail: '-vnet' } : { brief: 'demo', tail: '' };
 }
@@ -138,6 +147,13 @@ export function demoPluginName({ product }: Pick<Demo, 'product'>, way: DemoWay)
  * characters, so it stays short.
  */
 export const demoSlug = (id: string, way: DemoWay) => `${id}-demo${wayOf(way).tail}`;
+
+/** What LiteLLM calls a demo. It goes in front of each tool's name, so a long one has to be shorter. */
+export const liteName = (id: string): string => (id.length > 10 ? id.slice(0, 7) : id);
+
+/** What a connection calls a tool of its demo. In LiteLLM, two servers can have tools of the same name. */
+export const demoTool = (c: { demo: string } & Parameters<typeof vendorOf>[0], tool: string): string =>
+  vendorOf(c) === 'litellm' ? `${liteName(c.demo)}-${tool}` : tool;
 
 /** The first question that only looks something up. It proves a new connection without changing anything. */
 export function firstLook(d: Demo) {

@@ -21,7 +21,7 @@ import { StudioApi, welcome } from '../src/hosted.ts';
 import { DEFAULT_CHOICE, STUDIO, suffixFor } from '../src/home.ts';
 import { serve } from '../src/server.ts';
 import type { Setup } from '../src/setup.ts';
-import { readWiqd } from '../src/tools.ts';
+import { isBusy, readWiqd } from '../src/tools.ts';
 import { addActions, registration, underFreeName, writeEnv } from '../src/wiqd.ts';
 
 const choice = { ...DEFAULT_CHOICE, subscriptionId: 's1' };
@@ -79,6 +79,23 @@ describe('the page on this PC', () => {
 
     expect((await call('POST', '/api/build', { ...good, origin: `http://${good.host}` })).status).toBe(200);
     expect(setup.build).toHaveBeenCalledOnce();
+  });
+
+  it('takes every choice that the page offers, and nothing else', async () => {
+    const { call, good } = await start();
+    const { tenant, ...choices } = DEFAULT_CHOICE;
+    const other = Object.fromEntries(
+      Object.entries(choices).map(([key, value]) => [key, typeof value === 'boolean' ? !value : 'changed']),
+    );
+    const body = JSON.stringify({ ...other, tenant: 'somebody else', anything: true });
+    await call(
+      'POST',
+      '/api/choose',
+      { ...good, origin: `http://${good.host}`, 'content-type': 'application/json' },
+      body,
+    );
+    expect(setup.choose).toHaveBeenCalledWith(other);
+    expect(tenant).toBe('');
   });
 
   it('serves its own files and nothing else', async () => {
@@ -434,6 +451,17 @@ describe('a connection in Agent 365', () => {
     );
   });
 
+  it('gets another name when Microsoft makes it but fails to finish, and leaves no half behind', async () => {
+    const half = vi.fn(async () => undefined);
+    const create = vi.fn(async (n: string) => {
+      if (n === name)
+        throw new Error('Creation may have taken effect. Connector API HTTP 500. (CONNECTOR_ADD_HTTP_FAILED)');
+      return n;
+    });
+    expect(await underFreeName(name, create, half)).toMatch(/^Microsoft Learn \(via Microsoft\) [0-9a-f]{4}$/);
+    expect(half.mock.calls).toEqual([[name]]);
+  });
+
   it('is never created twice when the outcome of the first attempt is unknown', async () => {
     const create = vi.fn(async () => Promise.reject(new Error('The service timed out.')));
     await expect(underFreeName(name, create)).rejects.toThrow('timed out');
@@ -465,6 +493,21 @@ describe('problems', () => {
       details: [{ message: 'See inner.', details: [{ message: inner }] }],
     };
     expect(explain(nested)).toBe('The subnet is too small.');
+  });
+
+  it('count as passing when Microsoft was only busy, and come without its error page', () => {
+    const fail = (message: string) => {
+      const out = JSON.stringify({ status: 'error', error: { message, code: 'failed' } });
+      try {
+        return readWiqd({ code: 1, out, err: '' });
+      } catch (error) {
+        return error;
+      }
+    };
+    const busy = fail('Request failed with status code 503. Try again later. data: "<!DOCTYPE html PUBLIC><html>');
+    expect(busy).toMatchObject({ message: 'Request failed with status code 503. Try again later. (failed)' });
+    expect(isBusy(busy)).toBe(true);
+    expect(isBusy(fail('Request failed with status code 400. The version must be higher.'))).toBe(false);
   });
 });
 

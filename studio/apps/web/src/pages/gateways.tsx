@@ -2,13 +2,12 @@ import { Add20Regular, Copy20Regular, Open20Regular, Router24Regular } from '@fl
 import { AI_GATEWAY_COST, GATEWAY_FACTS, isSimple } from '@studio/core';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
+import { TOOLS_PAGE } from '../components/admin-first.tsx';
 import { toast } from '../components/toast.tsx';
 import { Button, Dialog, Empty, LevelIcon, Loading, Note, Paged, PathTile, Pill } from '../components/ui.tsx';
 import { api, type Gateway } from '../lib/api.ts';
 import { count, gatewayLabel, region } from '../lib/format.ts';
 import { useQuery } from '../lib/query.ts';
-
-const TOOLS_PAGE = 'https://admin.cloud.microsoft/?#/agents/tools';
 
 /** The gateways in this person's Azure subscriptions, and whether Agent 365 knows them. */
 export function YourGateways() {

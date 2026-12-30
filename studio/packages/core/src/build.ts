@@ -1,7 +1,19 @@
-import { type Demo, demoPlugin, type DemoSummary, firstLook, MAKER } from './demos.ts';
-import { exampleOf } from './examples.ts';
+import { type Demo, demoPlugin, type DemoSummary, demoTool, type DemoWay, firstLook, MAKER } from './demos.ts';
+import { exampleOf, onlyAtMicrosoft } from './examples.ts';
 import type { Ask, Connection, Job, PathId, Plugin, PluginInput, Rules, Workspace } from './model.ts';
-import { azureGateway, isManaged, isOwnGateway } from './paths.ts';
+import {
+  awaitsAdmin,
+  azureGateway,
+  DATA_POLICY,
+  isInAgent365,
+  isMade,
+  isManaged,
+  isPublished,
+  isRegistered,
+  needsOpening,
+  type Vendor,
+  vendorOf,
+} from './paths.ts';
 import { partKey, type Recipe, type RecipePlugin } from './recipes.ts';
 import { draftSkill } from './skill.ts';
 import { listOf, shorten } from './words.ts';
@@ -173,7 +185,8 @@ export async function buildWorkspace(
       // needs a few seconds before it asks for work.
       idle = job.state === 'queued' && !(await helped(client, jobs)) ? idle + 1 : 0;
       if (idle > 3) skip(`${what} as soon as the Start-Studio window is open on your PC.`);
-      say(job.steps.find((s) => s.state === 'running')?.title ?? 'Waiting for WIQD');
+      const step = job.steps.find((s) => s.state === 'running');
+      say(step ? [step.title, step.detail].filter(Boolean).join('. ') : 'Waiting for WIQD');
       await client.pause(3000);
     }
     throw new Error('WIQD took too long. The Studio shows where it stopped.');
@@ -194,8 +207,16 @@ export async function buildWorkspace(
       if (!mine) return c.state === 'live' ? 'You had it already' : skip('You have it, but it is not live yet.');
     } else {
       say('Filling it in');
-      const wanted = { path: part.path, inside: part.inside === true, apim: part.apim === true };
-      const asks = exampleOf(part.system)?.signIn === 'entra' ? await client.tokenFor(settings.demos.scope) : '';
+      const { path, vendor } = part;
+      const wanted: DemoWay = {
+        path,
+        inside: part.inside === true,
+        apim: part.apim === true,
+        registered: part.registered === true,
+        ...(vendor ? { vendor } : {}),
+      };
+      const own = exampleOf(part.system)?.signIn === 'entra' && !onlyAtMicrosoft(part.system);
+      const asks = own ? await client.tokenFor(settings.demos.scope) : '';
       c = await call<Connection>('POST', `/demos/${part.system}/connect`, wanted, {
         ...here,
         ...(asks ? { 'x-system-token': asks } : {}),
@@ -204,6 +225,12 @@ export async function buildWorkspace(
       Object.assign(task(part.key), { name: c.displayName, path: c.path });
     }
     const { id } = c;
+    if (needsOpening(c)) {
+      say('Waiting for Agent 365');
+      if (!(await inLine(id))) await call('POST', `/connections/${id}/open`, {});
+      await finished(id, say, isRegistered(c) ? 'Agent 365 takes it in' : 'Agent 365 gets it ready');
+      c = await call<Connection>('GET', `/connections/${id}`);
+    }
     if (c.state === 'draft') {
       say('Approving it');
       if (c.review.state !== 'waiting') await call('POST', `/connections/${id}/submit`, {});
@@ -216,7 +243,7 @@ export async function buildWorkspace(
       }
     }
     if (c.state === 'approved') {
-      const made = isManaged(c.path);
+      const made = isMade(c);
       say(made ? 'Waiting for WIQD' : 'Publishing it');
       if (!made || !(await inLine(id))) c = await call<Connection>('POST', `/connections/${id}/publish`, {});
       if (made) {
@@ -231,22 +258,37 @@ export async function buildWorkspace(
 
   /** Asks a harmless question, wherever the Studio itself can ask one. That proves the whole route. */
   const prove = async (part: PlanPart, c: Connection, say: (detail: string) => void): Promise<string> => {
-    const asks = isOwnGateway(c.path) || (c.path === 'direct' && c.signIn.kind === 'none');
-    if (!asks) return 'Ready';
+    if (awaitsAdmin(c)) {
+      say('Looking whether an administrator approved it');
+      // An approval arrives within some minutes, and nobody has to wait for it here.
+      try {
+        await call('POST', `/connections/${c.id}/opened`, {});
+      } catch (error) {
+        skip((error as Error).message);
+      }
+    }
+    // Straight to a system, or through a gateway that isn't Azure's, the Studio holds no sign-in. For a demo system, the
+    // person's own will do.
+    const { scope } = settings.demos;
+    const own = !isManaged(c.path) && !isPublished(c) && scope !== '' && c.signIn.scopes.includes(scope);
+    const open = c.path === 'direct' && c.signIn.kind === 'none';
+    if (!own && !open && !isPublished(c) && !isInAgent365(c)) return 'Ready';
     if (c.evidence.some((e) => e.kind === 'test' && e.result === 'pass')) return 'Works already';
     const look = exampleOf(part.system)?.proof ?? firstLook(await demoOf(part.system));
     if (!look) return 'Ready';
     say('Asking it a first question');
     const until = (order.patience ?? 5) * 4;
     for (let i = 0; ; i++) {
-      const body = { tool: look.tool, args: look.args };
-      const answer = await call<{ outcome: string; message: string; ms: number }>(
+      // A gateway can have names of its own for the tools.
+      const body = { tool: demoTool(c, look.tool), args: look.args };
+      const answer = await call<{ outcome: string; message: string; code: string; ms: number }>(
         'POST',
         `/connections/${c.id}/call`,
         body,
+        own ? { 'x-system-token': await client.tokenFor(scope) } : undefined,
       );
       if (answer.outcome === 'ok') return `Answered a question in ${answer.ms.toLocaleString()} ms`;
-      if (i >= until) throw new Error(answer.message);
+      if (i >= until || answer.code === DATA_POLICY) throw new Error(answer.message);
       say('Waiting until your access works');
       await client.pause(15_000);
     }
@@ -333,14 +375,22 @@ async function wantedPlugins(
   return [...plugins, ...more];
 }
 
-const wayOf = ({ have, path, inside, apim }: PlanPart) =>
+const wayOf = ({ have, path, inside, apim, vendor, registered }: PlanPart): DemoWay =>
   have
     ? {
         path: have.path,
         inside: have.system.reachable === 'private' || have.path === 'extended',
         apim: azureGateway(have)?.kind === 'api-management',
+        vendor: (vendorOf(have) || undefined) as Vendor | undefined,
+        registered: isRegistered(have),
       }
-    : { path, inside: path === 'extended' || inside === true, apim: apim === true };
+    : {
+        path,
+        inside: path === 'extended' || inside === true,
+        apim: apim === true,
+        vendor,
+        registered: registered === true,
+      };
 
 /** Fills in a plugin: the instructions for the story first, then the ones that each system brings along. */
 async function pluginInput(

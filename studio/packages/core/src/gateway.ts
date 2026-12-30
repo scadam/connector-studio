@@ -1,4 +1,5 @@
 import { type AzureGateway, azureGateway, type Connection, type SecretHeader, type SignIn } from './model.ts';
+import { DATA_POLICY } from './paths.ts';
 import { callable, publishedName } from './tools.ts';
 
 export const AI_GATEWAY_API = '2026-11-01';
@@ -228,11 +229,18 @@ export interface Denial {
   message: string;
 }
 
-/** How Microsoft's own gateway says that an administrator blocked a tool. */
-export const readRefusal = (text: string): Denial | null =>
-  /disabled by your organization's administrator/i.test(text)
-    ? { code: 'BlockedInAgent365', message: 'An administrator blocked this tool in the admin center.' }
-    : null;
+/** How Microsoft's own gateway says that an administrator blocked a tool, or the connector behind it. */
+export function readRefusal(text: string): Denial | null {
+  if (/disabled by your organization's administrator/i.test(text)) {
+    return { code: 'BlockedInAgent365', message: 'An administrator blocked this tool in the admin center.' };
+  }
+  if (/data loss prevention|advanced connector polic/i.test(text)) {
+    const message =
+      'A data policy of Power Platform blocks this connector. An administrator can allow it in the Power Platform admin center.';
+    return { code: DATA_POLICY, message };
+  }
+  return null;
+}
 
 /**
  * Azure AI Gateway answers HTTP 503 to everyone for a minute once three calls to a system have failed within about a

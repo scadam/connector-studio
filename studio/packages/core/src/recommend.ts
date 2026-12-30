@@ -1,11 +1,13 @@
 import { unfitFor } from './apim.ts';
-import { gatewayKind, PATH_FACTS, registrationOf } from './facts.ts';
+import { gatewayKind, METHOD_FACTS, PATH_FACTS, registrationOf } from './facts.ts';
 import {
   type ConnectionInput,
   type GatewayTarget,
   isAgent365,
+  isBuilt,
   isClassic,
   isSimple,
+  methodOf,
   type PathId,
   PATHS,
   type Rules,
@@ -150,7 +152,9 @@ export function recommendPaths(
       if (inside)
         return no('Nothing stands in between here, so Copilot only reaches servers that are on the internet.');
       if (system.kind === 'openapi')
-        return no('Copilot needs an MCP server. Your gateway can turn this REST API into one.');
+        return no(
+          'Copilot needs an MCP server. A gateway, yours or that of Microsoft, turns this REST API into tools.',
+        );
       if (signIn.kind === 'api-key')
         return no("This Studio doesn't put API keys into plugins. Your gateway can keep the key.");
       const missing = lacks({ block: false, check: false, hide: false });
@@ -172,16 +176,18 @@ export function recommendPaths(
     gateway: () => own('gateway'),
     registered: () => own('registered'),
     managed: () => {
-      if (rules.releasedOnly) return no('Your organization allows released features only, and this is a preview.');
+      const { status } = METHOD_FACTS[methodOf(subject)];
+      if (rules.releasedOnly && status !== 'released') {
+        return no('Your organization allows released features only, and this is a preview.');
+      }
       if (inside) return no(`It needs a public address here. Choose “${PATH_FACTS.extended.title}”.`);
       return microsoft(PATH_FACTS.managed.warning);
     },
     extended: () => {
       if (system.reachable === 'internet') return no('This system is on the internet, so it needs no private network.');
       if (!inside && !known) return no('This system is on the internet, so it needs no private network.');
-      if (rules.releasedOnly) {
-        return no('Your organization allows released features only, and this is a private preview.');
-      }
+      if (known && methodOf(subject) === 'ready') return no('Microsoft runs this connector on the internet.');
+      if (rules.releasedOnly) return no('Your organization allows released features only, and this is a preview.');
       const verdict = microsoft(PATH_FACTS.extended.warning);
       // Only the people who registered it know where it is.
       return known && verdict.score > 0
@@ -190,34 +196,50 @@ export function recommendPaths(
     },
   };
 
-  /** Through Microsoft's gateway. A system that was registered in Agent 365 can do more than one that WIQD connects. */
+  /** Through Microsoft's own gateway. What that can do for a system depends on how the system got there. */
   const microsoft = (warning: string): Verdict => {
+    const method = methodOf(subject);
     if (known) {
-      const missing = lacks({ block: true, check: false, hide: false });
+      const missing = lacks({
+        block: method !== 'ready',
+        check: false,
+        hide: isBuilt({ ...subject, path: 'managed' }),
+      });
       if (missing) return no(missing);
-      return {
-        score: 8,
-        reasons: ['An administrator approved it in Agent 365. Purview records each call, and Defender can check it.'],
-        cautions: ["Microsoft doesn't list Copilot as a program that may use it yet. In Cowork it worked.", warning],
-      };
+      const why = {
+        connected: '',
+        registered: 'An administrator approved it in Agent 365. Purview records each call, and Defender can check it.',
+        composed: 'It has only the tools that you chose. Purview records each call, and Defender can check it.',
+        ready: 'Microsoft runs it already, so there is nothing to build. Purview records each call.',
+      }[method];
+      const unlisted = "Microsoft doesn't list Copilot as a program that may use it yet. In Cowork it worked.";
+      const cautions = method === 'registered' ? [unlisted, warning] : [METHOD_FACTS[method].warning];
+      return { score: 8, reasons: [why], cautions };
     }
-    if (system.kind === 'openapi') {
-      return no("Register this REST API with Microsoft's own tools, then enter its Agent 365 address here.");
-    }
-    const missing = lacks({ block: false, check: false, hide: false });
+    const api = system.kind === 'openapi';
+    const missing = lacks({ block: false, check: false, hide: api });
     if (missing) return no(missing);
+    if (api && signIn.keys.some((k) => k.asks.length > 1)) {
+      return no('Microsoft takes one key, and this REST API wants a user name and a password. Your own gateway can.');
+    }
+    if (api && signIn.keys.length > 1) return no('Microsoft takes one key, and this REST API wants several.');
     const reasons = inside
       ? [
           "Calls start inside your network, because Microsoft's environment is joined to it. Nothing faces the internet.",
         ]
       : signIn.kind === 'oauth' || signIn.kind === 'oauth-dynamic'
         ? ['Each person connects their own supplier account once, and Microsoft keeps it for them.']
-        : ['Microsoft runs the connection, so there is no gateway to look after.'];
+        : api
+          ? ['Microsoft turns the operations you choose into tools, so there is no gateway to look after.']
+          : ['Microsoft runs the connection, so there is no gateway to look after.'];
     return {
       score: inside ? 6 : signIn.kind === 'oauth' || signIn.kind === 'oauth-dynamic' ? 4 : 2,
       reasons,
       cautions: [
-        'WIQD connects it without asking an administrator. Register it in Agent 365 to have it approved and recorded.',
+        api
+          ? 'WIQD connects it without asking an administrator, and no single call is recorded.'
+          : 'WIQD connects it without asking an administrator. Register it in Agent 365 to have it approved and recorded.',
+        ...(api ? ['A REST API in a plugin is a developer preview.'] : []),
         warning,
       ],
     };

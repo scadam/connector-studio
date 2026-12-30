@@ -1,3 +1,4 @@
+import { WORK_IQ } from '../../../packages/core/src/run.ts';
 import type { Azure } from './azure.ts';
 import { AzureError } from './azure.ts';
 import { DEMO } from './hosted.ts';
@@ -166,9 +167,18 @@ async function ensureApp(azure: Azure, suffix: string, d: Definition): Promise<A
   return { appId: app.appId, objectId: app.id, principalId: (await ensurePrincipal(azure, app.appId)).id };
 }
 
-interface Principal {
+export interface Principal {
   id: string;
   oauth2PermissionScopes: { id: string; value: string }[];
+}
+
+/** What an application offers in this tenant. */
+export const principalOf = (azure: Azure, appId: string): Promise<Principal> => ensurePrincipal(azure, appId);
+
+/** Agrees, for everyone, that one app may use another one, which can be new. Returns false when that was so already. */
+export async function agree(azure: Azure, caller: string, resource: string, wanted: string[]): Promise<boolean> {
+  const { id } = await ensurePrincipal(azure, caller);
+  return grant(azure, id, (await offering(azure, resource, wanted)).id, wanted);
 }
 
 /** Makes sure an application exists in this tenant. Some of Microsoft's own appear only when first needed. */
@@ -246,6 +256,8 @@ const grant = (azure: Azure, clientId: string, resourceId: string, wanted: strin
   });
 
 const PUBLISH = 'AgentTools.PublishMCPServer.All';
+/** Lets the Studio build servers in Agent 365 as the person who uses it. */
+const BUILD = 'McpServers.Management.All';
 
 /** Lets WIQD create connections in Agent 365 as the signed-in person. Returns false when it already could. */
 export async function allowManaged(azure: Azure): Promise<boolean> {
@@ -287,11 +299,15 @@ export async function ensureApps(azure: Azure, suffix: string, onProgress: (deta
     'User.ReadBasic.All',
     'GroupMember.Read.All',
     'AuditLogsQuery.Read.All',
+    'ThreatHunting.Read.All',
     'InformationProtectionPolicy.Read',
     'CopilotPackages.Read.All',
   ]);
   await allow(azure, studio, AI_GATEWAY, ['Data.All']);
   await allow(azure, studio, system.appId, ['Tools.Access']);
+  await allow(azure, studio, AGENT_TOOLS, [BUILD]);
+  // Asks Copilot in the name of the person. A tenant without Copilot may not have it, and needs it for nothing else.
+  await allow(azure, studio, WORK_IQ.app, [WORK_IQ.permission]).catch(() => undefined);
   await allow(azure, exchange, system.appId, ['Tools.Access']);
   await allow(azure, copilot, MICROSOFT_GRAPH, ['openid', 'profile', 'offline_access']);
   await allow(azure, copilot, AI_GATEWAY, ['Data.All']);

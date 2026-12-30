@@ -1,6 +1,6 @@
 import { isReady } from './flow.ts';
 import { identityOf } from './identity.ts';
-import { type Connection, isInside, isOwnGateway, isRegistered, isSimple } from './model.ts';
+import { type Connection, isInAgent365, isInside, isOwnGateway, isSimple, methodOf } from './model.ts';
 import { nameParts } from './words.ts';
 
 /** One header. A value that could be used to sign in is hidden before it leaves the side that recorded it. */
@@ -161,10 +161,10 @@ export function tellStop(
       if (c.path === 'direct') {
         return { does: `${asker} asks ${system} directly`, means: `${over} Nothing of yours is in between. ${sees}` };
       }
-      if (isRegistered(c)) {
+      if (isInAgent365(c)) {
         return {
           does: `${asker} asks Microsoft's gateway`,
-          means: `It checks who asks, and Defender reads the call. Then it asks ${system}${c.path === 'extended' ? ', inside your network' : ''}. ${sees}`,
+          means: `It checks who asks${methodOf(c) === 'ready' ? '' : ', and Defender reads the call'}. Then it ${methodOf(c) === 'composed' ? 'uses the system that the tool was made from' : `asks ${system}`}${c.path === 'extended' ? ', inside your network' : ''}. ${sees}`,
         };
       }
       return {
@@ -194,12 +194,12 @@ export function tellStop(
         : {
             does: `The answer goes ${c.path === 'direct' ? 'straight ' : ''}back`,
             means:
-              isReady(c) && !isRegistered(c)
+              isReady(c) && !isInAgent365(c)
                 ? isOwnGateway(c.path)
                   ? "Your gateway's own log has the call. Purview only learns which tool Copilot used."
                   : 'Nothing of yours reads it. Purview only learns which tool Copilot used.'
-                : isRegistered(c)
-                  ? 'Defender reads the answer too, and Purview keeps a record of the call.'
+                : isInAgent365(c)
+                  ? `${methodOf(c) === 'ready' ? '' : 'Defender reads the answer too, and '}Purview keeps a record of the call.`
                   : app === 'Copilot'
                     ? 'Copilot puts it into plain words.'
                     : app === 'this Studio'

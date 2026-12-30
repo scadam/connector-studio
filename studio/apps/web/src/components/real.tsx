@@ -49,7 +49,7 @@ export function WhatIsReal({ demo, rules, onClose }: { demo: Demo; rules: Rules;
         ) : null}
         <Point icon={<Timeline20Regular />} title="Not everything is released">
           Released paths: {pathsThatAre('released')}. Preview: {pathsThatAre('preview')}, and the Purview and Defender
-          checks. Not for every customer: {pathsThatAre('private-preview')}. In Copilot itself,{' '}
+          checks of an Azure AI Gateway. Microsoft's own ready-made connectors are released. In Copilot itself,{' '}
           {listOf(COPILOT_PARTS.filter((p) => p.status !== 'released').map((p) => p.name))} is still a preview.
         </Point>
         <Point icon={<Certificate20Regular />} title="People need licenses">

@@ -3,17 +3,19 @@ import { identityOf } from './identity.ts';
 import {
   type Connection,
   type ConnectionInput,
+  isInAgent365,
   isInside,
+  isMade,
   isManaged,
   isOwnGateway,
   isPublished,
-  isRegistered,
   isSimple,
+  methodOf,
   type Plugin,
   type PluginInput,
   type Rules,
 } from './model.ts';
-import { PATH_FACTS, registrationOf } from './facts.ts';
+import { factsOf, PATH_FACTS, registrationOf } from './facts.ts';
 import { endsSoon } from './plugin.ts';
 import { recommendPaths } from './recommend.ts';
 import { ACCESS_LABEL, audienceOf } from './summary.ts';
@@ -125,10 +127,20 @@ export function checkConnection(
   } else if (c.path === 'registered' && !registrationOf(c.gateway).registers) {
     add('stop', 'gateway', "This gateway can't be registered", registrationOf(c.gateway).how, 'path');
   } else {
-    add('ok', 'path', `Path: ${PATH_FACTS[c.path].title}`, PATH_FACTS[c.path].line, 'path');
+    add('ok', 'path', `Path: ${PATH_FACTS[c.path].title}`, factsOf(c).line, 'path');
   }
 
-  if (c.signIn.kind === 'unknown') {
+  /** A server in Agent 365 that nobody has built yet, or that hasn't let the Studio in. */
+  const closed = isInAgent365(c) && c.system.builtFrom.length > 0 && !(c.signIn.scopes.length && c.tools.length);
+  if (closed) {
+    const [title, detail] = {
+      composed: ['Not built yet', 'Agent 365 has to build the server first.'],
+      registered: ['Not registered yet', 'Agent 365 has to take it in first.'],
+      ready: ['Its tools are not known yet', 'Agent 365 has to let this Studio in first.'],
+      connected: ['', ''],
+    }[methodOf(c)] as [string, string];
+    add('stop', 'sign-in', title, detail, 'system');
+  } else if (c.signIn.kind === 'unknown') {
     add('stop', 'sign-in', 'Sign-in not set', 'Choose how the system signs people in.', 'access');
   } else if (c.signIn.kind === 'entra' && !c.signIn.scopes.length) {
     add('stop', 'sign-in', 'Permission missing', 'Enter the permission (scope) that the system expects.', 'access');
@@ -192,7 +204,7 @@ export function checkConnection(
       'It lists them only after a sign-in. Copilot can use whatever the supplier lets each person use.',
       'tools',
     );
-  } else if (!on.length) {
+  } else if (!on.length && !closed) {
     add('stop', 'tools', 'No tools switched on', 'Switch on at least one tool.', 'tools');
   } else {
     const changing = on.filter((t) => t.access !== 'read').length;
@@ -233,7 +245,7 @@ export function checkConnection(
       'warn',
       'guessed',
       `Confirm ${count(guessed, 'tool')}`,
-      isInside(c) && !isRegistered(c)
+      isInside(c) && !isInAgent365(c)
         ? 'Your gateway passes on names, not what each tool may change. The Studio judged by name.'
         : "The server doesn't say what they do. The Studio judged by name.",
       'tools',
@@ -247,7 +259,7 @@ export function checkConnection(
       strict ? 'stop' : 'warn',
       'open-tools',
       `Copilot can reach ${count(open.length, 'unapproved tool')}`,
-      `${isRegistered(c) ? 'You can block them in the admin center.' : own ? 'Take them off the list at your gateway.' : 'No gateway hides tools on this path.'}${changing ? ` ${changing} can change data.` : ''}${strict ? ' Your organization does not allow that.' : ''}`,
+      `${isInAgent365(c) && methodOf(c) !== 'ready' ? 'You can block them in the admin center.' : own ? 'Take them off the list at your gateway.' : 'No gateway hides tools on this path.'}${changing ? ` ${changing} can change data.` : ''}${strict ? ' Your organization does not allow that.' : ''}`,
       'path',
     );
   }
@@ -297,12 +309,15 @@ export function checkConnection(
       'They record what they find. Stopping a call takes a rule in Defender.',
       'tools',
     );
-  } else if (isRegistered(c)) {
+  } else if (isInAgent365(c)) {
+    const ready = methodOf(c) === 'ready';
     add(
       'info',
       'purview',
-      'Defender reads each call, and Purview records it',
-      "At Microsoft's gateway, with nothing to switch on. Stopping a call takes a rule in Defender.",
+      ready ? 'Purview records each call' : 'Defender reads each call, and Purview records it',
+      ready
+        ? "At Microsoft's gateway, with nothing to switch on. Microsoft doesn't say whether Defender reads them."
+        : "At Microsoft's gateway, with nothing to switch on. Stopping a call takes a rule in Defender.",
       'path',
     );
   } else {
@@ -311,7 +326,7 @@ export function checkConnection(
       'purview',
       'Nobody reads the single calls',
       isManaged(c.path)
-        ? "Purview records which tools Copilot used. For a connection that WIQD made, more isn't proven."
+        ? 'Purview records which tools Copilot used. The single calls of a connection that WIQD made leave no record.'
         : 'Purview records which tools Copilot used, but not each call.',
       published ? 'tools' : 'path',
     );
@@ -416,7 +431,7 @@ export function checkPlugin(plugin: PluginInput, connections: Connection[]): Che
           'warn',
           `sign-in-${c.id}`,
           `Sign-in to ${c.displayName} ends on ${day}`,
-          isManaged(c.path) && !isRegistered(c)
+          isMade(c)
             ? 'Renew it on the connection, then deploy the plugin again.'
             : 'Deploy the plugin again to renew it.',
         );

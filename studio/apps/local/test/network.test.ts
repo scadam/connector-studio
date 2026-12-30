@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { closeAll, someCustomers } from '../src/agent365.ts';
 import type { Azure } from '../src/azure.ts';
 import { AzureError } from '../src/azure.ts';
 import { connect, retract } from '../src/cowork.ts';
 import { groupId } from '../src/deploy.ts';
 import { DEFAULT_CHOICE } from '../src/home.ts';
+import type { StudioApi } from '../src/hosted.ts';
 import { testNetwork } from '../src/network.ts';
 
 afterEach(() => {
@@ -145,4 +147,80 @@ describe('a network that somebody else owns', () => {
       { method: 'DELETE', path: `${theirs}/virtualNetworkPeerings/vnet-studio-abc123`, body: {} },
     ]);
   });
+});
+
+it('adds made-up customers to an empty table, and never next to real ones', async () => {
+  const added: object[] = [];
+  const azureWith = (rows: object[]) =>
+    ({
+      power: async () => ({
+        properties: { linkedEnvironmentMetadata: { instanceUrl: 'https://org.crm.dynamics.com' } },
+      }),
+      dataverse: async (_: string, method: string, __: string, body: object) =>
+        method === 'GET' ? { value: rows } : void added.push(body),
+    }) as unknown as Azure;
+  await someCustomers(azureWith([{ accountid: '1' }]), 'Default-t1');
+  expect(added).toEqual([]);
+  await someCustomers(azureWith([]), 'Default-t1');
+  expect(added).toHaveLength(3);
+  expect(added[0]).toMatchObject({
+    name: 'Fourth Coffee',
+    emailaddress1: 'hello@fourthcoffee.com',
+    description: expect.stringContaining('Made up'),
+  });
+});
+
+it('takes all that the Studio put there out of Agent 365, and one that fails keeps none of the others', async () => {
+  const item = (id: string, path: string, more: object = {}) => ({
+    id,
+    displayName: id,
+    path: 'managed',
+    state: 'live',
+    lastScan: {},
+    signIn: { scopes: [`app-of-${id}/Tools`] },
+    system: { url: `https://agent365.svc.cloud.microsoft${path}`, builtFrom: [{}] },
+    ...more,
+  });
+  const connections = [
+    item('jira', '/agents/servers/ext_jira_591/tenants/t'),
+    item('netsuite', '/agents/servers/ext_netsuite_444/tenants/t'),
+    item('visit', '/mcp/environments/Default-1/servers/new_studio_visit_abcde'),
+    // WIQD made this one.
+    item('learn', '', {
+      system: { url: 'https://learn.microsoft.com/api/mcp', builtFrom: [] },
+      reference: { id: 'shared_learn' },
+    }),
+    // Nobody has registered this one yet, and that one only has an address in Agent 365.
+    item('later', '/agents/servers/ext_later/tenants/t', { lastScan: null }),
+    item('theirs', '', {
+      system: { url: 'https://agent365.svc.cloud.microsoft/agents/servers/ext_theirs', builtFrom: [] },
+    }),
+  ];
+  const done: string[] = [];
+  vi.stubGlobal('fetch', async (url: string, { method }: RequestInit) => {
+    done.push(`${method} ${url.split('/').at(-2)}`);
+    return new Response('{}', { status: url.includes('ext_jira') ? 500 : 200 });
+  });
+  const azure = {
+    token: async () => 'token',
+    graph: async () => ({ value: [] }),
+    find: (work: Promise<unknown>) => work,
+    power: async (_: string, method: string, path: string) => {
+      if (method === 'DELETE') done.push(`DELETE ${path.split(/[/?]/).find((p) => /^(app-of-|shared_)/.test(p))}`);
+      const properties = { linkedEnvironmentMetadata: { instanceUrl: 'https://org.crm.dynamics.com' } };
+      return { value: [], properties };
+    },
+    dataverse: async () => ({ value: [] }),
+  } as unknown as Azure;
+  const call = async (method: string, path: string) =>
+    method === 'GET' ? connections : done.push(`${method} ${path}`);
+  const api = { call } as unknown as StudioApi;
+  await expect(closeAll(azure, api, 'cowork', () => undefined)).rejects.toThrow('ext_jira_591');
+  expect(done).toEqual([
+    'DELETE ext_jira_591',
+    'DELETE ext_netsuite_444',
+    'POST /connections/visit/retire',
+    'DELETE app-of-visit',
+    'DELETE shared_learn',
+  ]);
 });

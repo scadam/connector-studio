@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   approvalStatus,
+  builtUrl,
   calledByCopilot,
   checkConnection,
   compileApim,
@@ -9,10 +10,13 @@ import {
   type ControlId,
   controlsOf,
   controlsOn,
+  DATA_POLICY,
   describeFlow,
   editedParts,
   previewsOf,
   readDenial,
+  readRefusal,
+  readyUrl,
   recommendPaths,
   redact,
   Rules,
@@ -538,7 +542,7 @@ describe('describeFlow', () => {
 
   it('agrees with what the page says Copilot calls', () => {
     expect(calledByCopilot(connection())).toContain('ai.gateway.azure.com');
-    expect(calledByCopilot(connection({ path: 'managed' }))).toContain('Agent 365');
+    expect(calledByCopilot(connection({ path: 'managed' }))).toContain("Microsoft's connector service");
     expect(calledByCopilot(connection({ path: 'managed', deployed: null }))).toBe('Not published yet');
   });
 });
@@ -623,7 +627,11 @@ describe('controlsOf', () => {
         has({ path: 'managed', system: { ...input().system, url } }, id),
       );
     expect(answers(EXPENSES)).toEqual(['yes', 'yes', 'yes', 'yes']);
-    expect(answers('https://ess.example.com/mcp')).toEqual(['no', 'unknown', 'no', 'unknown']);
+    // The calls of a connection that WIQD made pass by the gateway that records and checks.
+    expect(answers('https://ess.example.com/mcp')).toEqual(['no', 'no', 'no', 'no']);
+    // Microsoft names servers of one's own for Defender's check, and not the ready-made ones.
+    expect(answers(readyUrl('mcp_SalesforceServer'))).toEqual(['partly', 'yes', 'unknown', 'unknown']);
+    expect(answers(builtUrl('Default-1', 'new_studio_visit'))).toEqual(['yes', 'yes', 'yes', 'yes']);
   });
 });
 
@@ -660,6 +668,10 @@ it('explains why the gateway stopped a call', () => {
   expect(readDenial({}, 'AccessBlockedByGateway')?.code).toBe('AccessBlockedByGateway');
   expect(readDenial({}, 'Unknown tool.')?.message).toContain('not approved');
   expect(readDenial({}, 'fine')).toBeNull();
+  const blocked =
+    'status code 442: Request blocked due to data loss prevention (DLP) or advanced connector policies (ACP).';
+  expect(readRefusal(blocked)).toEqual({ code: DATA_POLICY, message: expect.stringContaining('A data policy') });
+  expect(readRefusal('Nothing found.')).toBeNull();
 });
 
 it('points out tools that need a view which the chosen path cannot show', () => {

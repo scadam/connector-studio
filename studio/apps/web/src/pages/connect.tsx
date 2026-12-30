@@ -3,35 +3,46 @@ import {
   asksOf,
   azureGateway,
   blanksIn,
+  builtName,
+  builtUrl,
   checkConnection,
   type Connection,
   ConnectionInput,
+  type ConnectorEntry,
   count,
   fillIn,
   fillInAll,
   gatewayKind,
   isAgent365,
   isApi,
+  isBuilt,
   isClassic,
+  isInAgent365,
   isOwnGateway,
   isPublished,
-  isRegistered,
   isSimple,
   nameInAgent365,
+  needsOpening,
   type OpenApiDiscovery,
   ownSpec,
-  PATH_FACTS,
+  factsOf,
   type PathId,
+  pieceFrom,
   protectionOn,
+  READY_SERVERS_APP,
+  readyPermission,
+  recipeText,
   recommendPaths,
   registrationOf,
   Rules,
   selfApproval,
+  serverOf,
   slugify,
   SPREADING,
   suitTools,
   type SystemEntry,
   unfitFor,
+  UNNAMED,
   type Visit,
 } from '@studio/core';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -60,8 +71,8 @@ export type Draft = ConnectionInput;
 export type Change = (patch: Partial<Draft> | ((d: Draft) => Partial<Draft>)) => void;
 
 export interface Finding {
-  /** "away" is while a person signs in on the supplier's own page. */
-  state: 'idle' | 'checking' | 'away' | 'ready' | 'sign-in' | 'unreachable' | 'not-mcp' | 'failed';
+  /** "away" is while a person signs in on the supplier's own page, "opening" while Agent 365 gets a server ready. */
+  state: 'idle' | 'checking' | 'opening' | 'away' | 'ready' | 'sign-in' | 'unreachable' | 'not-mcp' | 'failed';
   message: string;
   warnings: string[];
   /** What still stands in the way of a system that is registered in Agent 365, and where a person clears it. */
@@ -77,9 +88,38 @@ interface Known {
   entry: SystemEntry | null;
   /** What only the customer knows about the system, such as a part of its address. */
   answers: Record<string, string>;
+  /** A connector that somebody picked, and whether to use Microsoft's own server for it or to build a new one. */
+  connector?: { entry: ConnectorEntry; ready: boolean } | null;
+  /** Where the Studio builds servers. */
+  environment: string;
 }
 
-const blank = ({ kind, url, name, entry }: Known): Draft => {
+/** A new server in Agent 365, or the ready-made one of a connector. */
+export const atAgent365 = (environment: string, from: Known['connector'] = null): Partial<Draft> => {
+  const entry = from?.entry;
+  const url = from?.ready && entry ? serverOf(entry) : builtUrl(environment, UNNAMED);
+  const parsed = ConnectionInput.parse({
+    displayName: 'New',
+    path: 'managed',
+    system: {
+      kind: 'mcp',
+      url,
+      source: 'connectors',
+      reachable: 'internet',
+      publisher: from?.ready ? (entry?.by ?? entry?.name ?? '') : '',
+      builtFrom: from?.ready && entry ? [pieceFrom(entry)] : [],
+    },
+    signIn: {
+      kind: 'entra',
+      scopes: from?.ready && entry ? [`${READY_SERVERS_APP}/${entry.scope ?? readyPermission(url)}`] : [],
+      evidence: ['Agent 365 wants to know who asks, so people use their work account.'],
+    },
+  });
+  const { path, system, signIn, tools, protection } = parsed;
+  return { path, system, signIn, tools, protection: { ...protection, ...protectionOn(null) } };
+};
+
+const blank = ({ kind, url, name, entry, connector, environment }: Known): Draft => {
   const draft = ConnectionInput.parse({
     displayName: 'New',
     description: entry?.does ?? '',
@@ -91,6 +131,7 @@ const blank = ({ kind, url, name, entry }: Known): Draft => {
     // Whoever may read it without a sign-in is everybody. For all other systems, a person has to say.
     ...(entry?.needs === 'nothing' ? { business: { dataClass: 'public' } } : {}),
   });
+  if (connector) return { ...draft, ...atAgent365(environment, connector), displayName: name };
   return { ...draft, displayName: name, system: { ...draft.system, url } };
 };
 
@@ -132,8 +173,13 @@ export function Connect() {
   const start = existing.data ?? null;
   const picked = editing ? start?.system.entry : params.get('system');
   const lists = useQuery(picked ? 'systems' : null, () => import('../lib/systems.ts'));
-  if ((editing && !start) || (picked && lists.loading && !lists.data))
+  const wanted = editing ? null : params.get('connector');
+  const connectors = useQuery(wanted ? 'connectors' : null, () => import('../lib/connectors.ts'));
+  const { config } = useStudio();
+  if ((editing && !start) || (picked && lists.loading && !lists.data) || (wanted && !connectors.data))
     return <Loading label="Opening the connection" />;
+  const found = wanted ? connectors.data?.connectorOf(wanted) : undefined;
+  const ready = params.get('use') === 'server';
   const kind = (start ? start.system.kind === 'openapi' : params.get('kind') === 'api') ? 'openapi' : 'mcp';
   const entry = (picked && lists.data?.entryOf(kind, picked)) || null;
   const answers = Object.fromEntries(
@@ -141,14 +187,16 @@ export function Connect() {
   );
   return (
     <Wizard
-      key={`${editing ?? 'new'} ${entry?.id ?? ''}`}
+      key={`${editing ?? 'new'} ${entry?.id ?? ''} ${found?.id ?? ''}`}
       start={start}
       known={{
         kind,
         url: entry ? fillIn(entry.url, answers) : (params.get('url') ?? ''),
-        name: (entry?.name ?? params.get('name') ?? '').slice(0, 60),
+        name: (entry?.name ?? (ready ? found?.name : '') ?? params.get('name') ?? '').slice(0, 60),
         entry,
         answers,
+        connector: found ? { entry: found, ready } : null,
+        environment: config.agentEnvironmentId,
       }}
       step={(params.get('step') as StepId | null) ?? 'system'}
       onStep={(step) =>
@@ -179,7 +227,7 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
   const [spec, setSpec] = useState('');
   const [finding, setFinding] = useState<Finding>({ state: 'idle', message: '', warnings: [] });
   const [asking, setAsking] = useState<'publish' | 'inspect' | null>(null);
-  const [touchedPath, setTouchedPath] = useState(Boolean(start));
+  const [touchedPath, setTouchedPath] = useState(Boolean(start || known.connector));
   /** What somebody wants to put right, after the last step named it. */
   const [fixing, setFixing] = useState('');
   const dirty = useRef(false);
@@ -231,7 +279,7 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
   // A gateway path needs a gateway, so start with the one that setup created. Where Microsoft's gateway reaches into the
   // network by itself, the Studio still reads the tools through one.
   const { path, gateway } = draft;
-  const joined = path === 'extended' && !isRegistered(draft);
+  const joined = path === 'extended' && !isInAgent365(draft);
   const usable = useMemo(
     () =>
       (gateways.data ?? []).filter(
@@ -393,8 +441,8 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
     void (entry && isApi(entry) ? readOurs() : known.kind === 'mcp' ? check() : readApi({ url: address }));
   }, [check, readApi, readOurs, start, entry, address, known.kind]);
 
-  const save = async (): Promise<Etag<Connection>> => {
-    const body = { ...ConnectionInput.parse(complete), ...(spec ? { spec } : {}) };
+  const save = async (more: Partial<Draft> = {}): Promise<Etag<Connection>> => {
+    const body = { ...ConnectionInput.parse({ ...complete, ...more }), ...(spec ? { spec } : {}) };
     const result = saved
       ? dirty.current || spec
         ? await api.updateConnection(saved.id, { ...body, ...(saved.etag ? { etag: saved.etag } : {}) })
@@ -432,7 +480,7 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
     (c) =>
       c.state === 'live'
         ? `${c.displayName} is live.${newest(c).endsWith(SPREADING) ? ` ${SPREADING}` : ''}`
-        : `Approved. WIQD is creating it in ${c.path === 'extended' ? "Cowork's environment" : 'Agent 365'}.`,
+        : `Approved. WIQD is creating it ${c.path === 'extended' ? "in Cowork's environment" : 'at Microsoft'}.`,
   );
 
   const [inspect, inspecting] = useAction(
@@ -440,7 +488,7 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
       const c = await save();
       setAsking(null);
       // Where no gateway of the customer's is on the path, reading opens an address on one by itself, and closes it again.
-      const inside = c.path === 'extended' && !isRegistered(c);
+      const inside = c.path === 'extended' && !isInAgent365(c);
       if (!inside) await api.inspect(c.id, secret);
       // New access takes a moment to reach the gateway, so keep trying for a while.
       for (let attempt = 0; ; attempt++) {
@@ -459,19 +507,71 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
     (n) => `Read ${count(n, 'tool')} through your gateway. Nothing can run yet.`,
   );
 
+  /** Has Agent 365 build the server, or let the Studio use a ready-made one. The helper on a PC does what takes an administrator. */
+  const prepare = async () => {
+    setFinding({ state: 'opening', message: 'Waiting for your PC', warnings: [] });
+    try {
+      const { system, displayName } = draft;
+      let next: Partial<Draft> = {};
+      // The first time, the server gets its name. After that, plugins may know its address.
+      if (nameInAgent365(system.url) === UNNAMED) {
+        const environment = known.environment || config.agentEnvironmentId;
+        next = { system: { ...system, url: builtUrl(environment, builtName(slugify(displayName))) } };
+        change(next);
+      }
+      const c = await save(next);
+      const job = await api.openServer(c.id);
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 2000));
+        const now = (await api.jobs()).find((j) => j.id === job.id);
+        if (!now || now.state === 'succeeded') break;
+        if (now.state === 'failed' || now.state === 'cancelled') throw new Error(now.error || 'It stopped.');
+        const doing = now.steps.find((s) => s.state === 'running')?.title ?? 'Waiting for your PC';
+        setFinding((f) => (f.message === doing ? f : { state: 'opening', message: doing, warnings: [] }));
+      }
+      const fresh = await api.connection(c.id);
+      dirty.current = false;
+      setSaved(fresh);
+      setDraft(ConnectionInput.parse(fresh));
+      setQuery(`connection-${c.id}`, fresh, 'overview', 'connections');
+      const tools = count(fresh.tools.length, 'tool');
+      setFinding({
+        state: 'ready',
+        message: isBuilt(fresh)
+          ? `Agent 365 built it, with ${tools}.`
+          : `Agent 365 lets this Studio in. It has ${tools}.`,
+        warnings: [],
+      });
+    } catch (error) {
+      setFinding({ state: 'failed', message: messageOf(error), warnings: [] });
+    }
+  };
+  /** Whether somebody has to build the server, or let the Studio in, before anything else makes sense. */
+  const closed =
+    draft.system.source === 'connectors' &&
+    (!draft.system.builtFrom.length ||
+      needsOpening({ ...draft, lastScan: saved?.lastScan ?? null }) ||
+      (isBuilt(draft) && saved !== null && recipeText(draft) !== recipeText(saved)));
+
   const index = STEPS.findIndex((s) => s.id === step);
   /** What the first step still needs, because every later step builds on it. */
-  const missing = !URL.canParse(draft.system.url)
-    ? draft.system.kind === 'openapi'
-      ? 'Say where the API runs first.'
-      : 'Enter an address first.'
-    : blanksIn(draft.system.url).length
-      ? 'Fill in your part of the address first.'
-      : draft.displayName.trim().length < 3
-        ? 'Give the connection a name first.'
-        : draft.business.dataClass
-          ? ''
-          : 'Choose how sensitive its data is first. The best path depends on it.';
+  const missing = closed
+    ? !draft.system.builtFrom.length
+      ? 'Choose a connector first.'
+      : isBuilt(draft)
+        ? 'Have Agent 365 build it first.'
+        : 'Have Agent 365 make it ready first.'
+    : !URL.canParse(draft.system.url)
+      ? draft.system.kind === 'openapi'
+        ? 'Say where the API runs first.'
+        : 'Enter an address first.'
+      : blanksIn(draft.system.url).length
+        ? 'Fill in your part of the address first.'
+        : draft.displayName.trim().length < 3
+          ? 'Give the connection a name first.'
+          : draft.business.dataClass
+            ? ''
+            : 'Choose how sensitive its data is first. The best path depends on it.';
   const go = (to: number) => {
     const next = STEPS[to];
     if (!next) return;
@@ -529,7 +629,16 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
       <div className={`split ${step === 'tools' ? 'wide-side' : ''}`}>
         <section className="card pad fill wizard-main" key={step}>
           {step === 'system' ? (
-            <SystemStep {...shared} fixing={fixing} onCheck={check} onApi={readApi} onOurs={readOurs} />
+            <SystemStep
+              {...shared}
+              fixing={fixing}
+              closed={closed}
+              first={known.connector && !known.connector.ready ? pieceFrom(known.connector.entry) : null}
+              onCheck={check}
+              onApi={readApi}
+              onOurs={readOurs}
+              onPrepare={() => void prepare()}
+            />
           ) : null}
           {step === 'path' ? (
             <PathStep
@@ -581,7 +690,7 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
               <p className="eyebrow">How a request travels</p>
               <Flow connection={complete} direction="down" />
               <p className="small muted side-line">
-                {step === 'path' ? advice.find((a) => a.path === draft.path)?.reasons[0] : PATH_FACTS[draft.path].line}
+                {step === 'path' ? advice.find((a) => a.path === draft.path)?.reasons[0] : factsOf(draft).line}
               </p>
             </div>
           )}

@@ -1512,6 +1512,10 @@ input[type='range'] {
     display: none;
   }
 
+  .facts > div {
+    padding-block: 4px;
+  }
+
   .capability .clip-3 {
     -webkit-line-clamp: 2;
     line-clamp: 2;
@@ -2022,6 +2026,11 @@ input[type='range'] {
     gap: 8px;
   }
 
+  .fit-3 .path-card {
+    gap: 7px;
+    padding-block: 12px;
+  }
+
   .home-stats .stat {
     height: 66px;
   }
@@ -2048,4 +2057,141 @@ input[type='range'] {
   .paged {
     min-height: 260px;
   }
+}
+
+/* What a server in Agent 365 is built from */
+.pieces {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.piece {
+  display: flex;
+  align-items: center;
+  max-width: 260px;
+  border: 1px solid #c4d3ea;
+  border-radius: 14px;
+  background: linear-gradient(160deg, #edf5ff, #fff);
+}
+
+.piece > button:first-child {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px 4px 6px 12px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+}
+
+.piece > button:first-child > svg {
+  flex: none;
+  color: var(--navy);
+}
+
+.piece span {
+  min-width: 0;
+}
+
+.piece small {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.piece b {
+  display: block;
+  font-size: 14px;
+  line-height: 18px;
+}
+
+.piece > button:first-child:hover b {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.picked .use-icon {
+  width: 36px;
+  height: 36px;
+}
+
+.find {
+  width: 100%;
+}
+
+.find .input {
+  width: 100%;
+}
+
+/* A list in a dialog has a height of its own, so it turns pages instead of scrolling. */
+.dialog-list {
+  display: grid;
+  height: min(46vh, 380px);
+  min-height: 0;
+}
+
+.dialog-list .item small {
+  display: block;
+}
+
+.dialog-list .item .clip {
+  display: block;
+}
+
+.action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.action input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--navy);
+}
+
+.piece-accounts {
+  display: grid;
+  gap: 8px;
+}
+
+.piece-accounts li {
+  display: grid;
+  grid-template-columns: 20px minmax(110px, 0.8fr) minmax(130px, 0.9fr) minmax(0, 1.5fr);
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  line-height: 19px;
+}
+
+.piece-accounts li > svg {
+  color: var(--navy);
+}
+
+/* The four ways to Microsoft, next to each other */
+.way-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  justify-items: start;
+  gap: 6px 14px;
+  padding: 9px 14px;
+  border-radius: 16px;
+  background: #f3f7fd;
+}
+
+.way-row .tabs button {
+  padding-inline: 11px;
+  font-size: 13px;
+}
+
+.way-row > p {
+  grid-column: 1 / -1;
 }

@@ -24,6 +24,7 @@ import {
   removeFormer,
   removeGroup,
   TAG,
+  vendorGateways,
 } from './deploy.ts';
 import {
   allowManaged,
@@ -35,6 +36,7 @@ import {
   removeFormerApp,
 } from './entra.ts';
 import { type Choice, DEFAULT_CHOICE, HOME, load, save, suffixFor } from './home.ts';
+import { closeAll } from './agent365.ts';
 import { createStandardDemo, DEMO, hasStandardDemo, StudioApi, welcome, withdrawAll } from './hosted.ts';
 import { Runner, type RunnerView } from './runner.ts';
 import { startSample } from './sample.ts';
@@ -343,6 +345,8 @@ export class Setup {
               privateSystem: known.options.includes('private'),
               extended: known.options.includes('extended'),
               apiManagement: known.options.includes('apim'),
+              // It is newer than some Studios. Whoever wants the whole standard demo gets it with the next update.
+              vendors: known.options.includes('vendors') || choice.vendors,
               managed: known.options.includes('managed'),
             }
           : {}),
@@ -461,6 +465,7 @@ export class Setup {
         ...(choice.extended ? ([['extension', "Cowork's environment"]] as [string, string][]) : []),
         ['gateway', 'AI Gateway'],
         ...(choice.apiManagement ? ([['apim', 'API Management']] as [string, string][]) : []),
+        ...(choice.vendors ? ([['vendors', 'Kong and LiteLLM']] as [string, string][]) : []),
         ['studio', 'The Studio'],
         ['system', 'Demo systems'],
         ['running', 'Apps and access'],
@@ -561,6 +566,8 @@ export class Setup {
     const running = parts.then(([b, a, [studioImage, demoImage], log, x]) =>
       this.work('running', async (say) => {
         const version = studioImage.split(':')[1] ?? '';
+        if (choice.vendors) this.set('vendors', 'working');
+        const vendors = choice.vendors ? await vendorGateways(azure, choice, b.environmentDomain) : {};
         const result = await deploy<Running>(
           azure,
           choice,
@@ -595,14 +602,20 @@ export class Setup {
             extensionPolicyId: x?.policyId ?? '',
             coworkEnvironmentId: x?.environmentId ?? '',
             coworkRegion: x?.region ?? '',
+            // Every tenant has one, and its name never changes. Servers that people build in Agent 365 live there.
+            agentEnvironmentId: `Default-${azure.tenantId}`,
             managed: choice.managed,
+            ...vendors,
             version,
           },
           (steps) => {
+            const theirs = steps.filter((s) => /^ca-(kong|litellm)$/.test(s.name));
+            if (theirs.length > 1 && theirs.every((s) => s.state === 'Succeeded')) this.set('vendors', 'done');
             const active = steps.find((s) => s.state !== 'Succeeded')?.name;
             if (active) say(`Starting ${active.replace(/^ca-/, '')}`);
           },
         );
+        this.set('vendors', 'done');
         say('Finishing sign-in');
         await finishApps(azure, suffix, a, {
           studioUrl: result.studioUrl,
@@ -651,6 +664,7 @@ export class Setup {
       ...(choice.privateSystem ? ['private'] : []),
       ...(extended ? ['extended'] : []),
       ...(choice.apiManagement ? ['apim'] : []),
+      ...(choice.vendors ? ['vendors'] : []),
       ...(choice.managed && agent365 ? ['managed'] : []),
       'studio',
     ];
@@ -732,6 +746,7 @@ export class Setup {
         problems: [],
         tiles: [
           { id: 'plugins', title: 'Plugins in Microsoft 365', state: 'waiting', detail: '' },
+          { id: 'servers', title: 'Systems in Agent 365', state: 'waiting', detail: '' },
           { id: 'azure', title: 'Everything in Azure', state: 'waiting', detail: '' },
           { id: 'apps', title: 'Sign-in apps', state: 'waiting', detail: '' },
         ],
@@ -740,6 +755,9 @@ export class Setup {
       const url = view.studioUrl;
       await this.tolerate('plugins', async (say) => {
         if (url && view.wiqd.account) await withdrawAll(await this.open(url), say);
+      });
+      await this.tolerate('servers', async (say) => {
+        if (url) await closeAll(azure, await this.open(url), known?.extension?.environmentId ?? '', say);
       });
       this.runner.stop();
       const apps = Promise.withResolvers<void>();

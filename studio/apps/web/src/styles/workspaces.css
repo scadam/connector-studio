@@ -476,6 +476,15 @@
 
 /* A low window has room for the questions only. Their systems are in the picture beside them. */
 @media (max-height: 699px) {
+  .plan.most {
+    row-gap: 5px;
+  }
+
+  .plan.most li {
+    min-height: 40px;
+    padding-block: 1px;
+  }
+
   .script li {
     padding-block: 5px;
     font-size: 13.5px;
@@ -532,11 +541,5 @@
 
   .story-copy .lead {
     max-width: none;
-  }
-}
-
-@media (min-width: 560px) and (max-width: 1099px) and (min-height: 1160px) {
-  .plan.most {
-    grid-template-columns: minmax(0, 1fr);
   }
 }

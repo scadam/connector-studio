@@ -12,9 +12,13 @@ import {
   type Goal,
   GOALS,
   IN_SHORT,
-  isManaged,
   isOwnGateway,
+  type Method,
+  METHOD_FACTS,
+  methodOf,
+  METHODS_ON,
   numberOf,
+  OPTIONS,
   type Owner,
   OWNERS,
   PATH_FACTS,
@@ -33,8 +37,14 @@ import { useQuery } from '../lib/query.ts';
 import { useStudio } from '../lib/studio.ts';
 import { useWorkspace } from '../lib/workspace.ts';
 import { YourGateways } from './gateways.tsx';
+import { EveryOption } from './options.tsx';
+import { Wishes } from './wishes.tsx';
 
 type OwnPath = 'gateway' | 'registered';
+type MicrosoftPath = 'managed' | 'extended';
+/** What stands behind a path's column: a kind of gateway, or a way to Microsoft. */
+type Pick = GatewayKind | Method;
+const isMicrosoft = (path: PathId): path is MicrosoftPath => path === 'managed' || path === 'extended';
 const KIND_LABEL: Record<GatewayKind, string> = {
   'ai-gateway': 'Azure AI Gateway',
   'api-management': 'Azure API Management',
@@ -47,34 +57,58 @@ const KINDS: Record<OwnPath, GatewayKind[]> = {
   gateway: [...GATEWAY_KINDS],
   registered: GATEWAY_KINDS.filter((k) => GATEWAY_FACTS[k].registers),
 };
-/** What to say where nobody has to choose a gateway. */
-const BETWEEN: Partial<Record<PathId, string>> = {
-  direct: 'No gateway',
-  managed: 'Agent 365',
-  extended: 'In your network',
+/** What somebody can choose above each column. Nothing stands in between on the first path. */
+const PICKS: Record<PathId, { id: Pick; label: string }[]> = {
+  direct: [],
+  gateway: KINDS.gateway.map((id) => ({ id, label: KIND_LABEL[id] })),
+  registered: KINDS.registered.map((id) => ({ id, label: KIND_LABEL[id] })),
+  managed: METHODS_ON.managed.map((id) => ({ id, label: METHOD_FACTS[id].title })),
+  extended: METHODS_ON.extended.map((id) => ({ id, label: METHOD_FACTS[id].title })),
 };
+/** What each column starts with. Another vendor's gateway next to an Azure one shows best what that choice changes. */
+const FIRST: Record<PathId, Pick | undefined> = {
+  direct: undefined,
+  gateway: 'other',
+  registered: 'ai-gateway',
+  managed: 'registered',
+  extended: 'registered',
+};
+const labelOf = (path: PathId, pick: Pick | undefined) => PICKS[path].find((p) => p.id === pick)?.label ?? '';
 
 /** What each path lets an organization do, and the customer's own gateways next to it. */
 export function Paths() {
   const [params, setParams] = useSearchParams();
-  const gateways = params.get('view') === 'gateways';
+  const view =
+    (['compare', 'options', 'gateways'] as const).find((v) => v === params.get('view')) ??
+    // A link to one answer leads to the table, as it always did.
+    (['on', 'ask', 'by'].some((key) => params.has(key)) ? 'compare' : 'wishes');
   return (
     <div className="screen explained">
       <header className="head">
-        <h1>What each path lets you do</h1>
+        <h1>Choose</h1>
         <Tabs
           label="View"
-          value={gateways ? 'gateways' : 'compare'}
-          onChange={(v) => setParams(v === 'gateways' ? { view: v } : {}, { replace: true })}
+          value={view}
+          onChange={(v) => setParams(v === 'wishes' ? {} : { view: v }, { replace: true })}
           options={[
-            { id: 'compare', label: 'Compare' },
+            { id: 'wishes', label: 'What fits you?' },
+            { id: 'compare', label: 'Compare the paths' },
+            { id: 'options', label: 'Every option' },
             { id: 'gateways', label: 'Your gateways' },
           ]}
         />
-        {gateways ? (
+        {view === 'wishes' ? (
+          <p className="purpose muted">
+            Say what matters to you, or to the people in the room. The way that fits best comes first.
+          </p>
+        ) : view === 'gateways' ? (
           <p className="purpose muted">
             A gateway is your own checkpoint. Every call to a system behind it stops here first, and only approved tools
             get through.
+          </p>
+        ) : view === 'options' ? (
+          <p className="purpose muted">
+            Five paths make {OPTIONS.length} options. Each one differs in what you can see, decide and check.
           </p>
         ) : (
           <div className="purpose muted row purpose-key">
@@ -83,7 +117,15 @@ export function Paths() {
           </div>
         )}
       </header>
-      {gateways ? <YourGateways /> : <ControlTable />}
+      {view === 'wishes' ? (
+        <Wishes />
+      ) : view === 'gateways' ? (
+        <YourGateways />
+      ) : view === 'options' ? (
+        <EveryOption />
+      ) : (
+        <ControlTable />
+      )}
     </div>
   );
 }
@@ -92,11 +134,8 @@ export function Paths() {
 function ControlTable() {
   const [params, setParams] = useSearchParams();
   const table = useRef<HTMLElement>(null);
-  const kindOn = (path: OwnPath, first: GatewayKind) => KINDS[path].find((k) => k === params.get(path)) ?? first;
-  // Another vendor's gateway next to an Azure one shows best what the choice of gateway changes.
-  const second = kindOn('gateway', 'other');
-  const third = kindOn('registered', 'ai-gateway');
-  const kindOf = (path: PathId) => (path === 'gateway' ? second : path === 'registered' ? third : undefined);
+  const pickOn = (path: PathId) => PICKS[path].find((p) => p.id === params.get(path))?.id ?? FIRST[path];
+  const [second, third, fourth, fifth] = (['gateway', 'registered', 'managed', 'extended'] as const).map(pickOn);
   const byProduct = params.get('by') === 'product';
   const on = PATHS.find((p) => p === params.get('on')) ?? null;
   const ask = CONTROLS.find((c) => c.id === params.get('ask'))?.id ?? null;
@@ -116,19 +155,18 @@ function ControlTable() {
   const answers = useMemo(
     () => ({
       direct: controlsOn('direct'),
-      gateway: controlsOn('gateway', second),
-      registered: controlsOn('registered', third),
-      managed: controlsOn('managed'),
-      extended: controlsOn('extended'),
+      gateway: controlsOn('gateway', second as GatewayKind),
+      registered: controlsOn('registered', third as GatewayKind),
+      managed: controlsOn('managed', undefined, fourth as Method),
+      extended: controlsOn('extended', undefined, fifth as Method),
     }),
-    [second, third],
+    [second, third, fourth, fifth],
   );
   const groups = byProduct
-    ? (Object.keys(OWNERS) as Owner[]).map((id) => ({
-        id,
-        title: OWNERS[id],
-        rows: CONTROLS.filter((c) => c.owner === id),
-      }))
+    ? (Object.keys(OWNERS) as Owner[])
+        .map((id) => ({ id, title: OWNERS[id], rows: CONTROLS.filter((c) => c.owner === id) }))
+        // What Copilot does by itself is the same on every path.
+        .filter((g) => g.rows.length)
     : (Object.keys(GOALS) as Goal[]).map((id) => ({
         id,
         title: GOALS[id].title,
@@ -186,10 +224,10 @@ function ControlTable() {
                 <PathTile path={path} size="s" />
                 <b>{PATH_FACTS[path].short}</b>
               </button>
-              {path === 'gateway' || path === 'registered' ? (
-                <KindPicker path={path} value={kindOf(path)!} onChange={(k) => set({ [path]: k, on: path })} />
+              {PICKS[path].length ? (
+                <Picker path={path} value={pickOn(path)!} onChange={(k) => set({ [path]: k, on: path })} />
               ) : (
-                <small className="muted clip">{BETWEEN[path]}</small>
+                <small className="muted clip">No gateway</small>
               )}
             </div>
           ))}
@@ -249,9 +287,9 @@ function ControlTable() {
       </section>
       <aside className="card pad fill control-side" aria-live="polite">
         {on && ask ? (
-          <Answer id={ask} path={on} kind={kindOf(on)} answer={answers[on][ask]} onBack={back} />
+          <Answer id={ask} path={on} pick={pickOn(on)} answer={answers[on][ask]} onBack={back} />
         ) : on ? (
-          <About path={on} kind={kindOf(on)} onKind={(k) => set({ [on]: k })} onBack={back} />
+          <About path={on} pick={pickOn(on)} onPick={(k) => set({ [on]: k })} onBack={back} />
         ) : (
           <InShort />
         )}
@@ -260,25 +298,17 @@ function ControlTable() {
   );
 }
 
-const KindPicker = ({
-  path,
-  value,
-  onChange,
-}: {
-  path: OwnPath;
-  value: GatewayKind;
-  onChange: (k: GatewayKind) => void;
-}) => (
+const Picker = ({ path, value, onChange }: { path: PathId; value: Pick; onChange: (k: Pick) => void }) => (
   <select
     className="kind-picker"
-    aria-label={`Gateway on path ${numberOf(path)}`}
-    title={`Which gateway? ${KIND_LABEL[value]}`}
+    aria-label={`${isMicrosoft(path) ? 'Way there' : 'Gateway'} on path ${numberOf(path)}`}
+    title={`${isMicrosoft(path) ? 'How does the system get there?' : 'Which gateway?'} ${labelOf(path, value)}`}
     value={value}
-    onChange={(e) => onChange(e.target.value as GatewayKind)}
+    onChange={(e) => onChange(e.target.value as Pick)}
   >
-    {KINDS[path].map((k) => (
-      <option key={k} value={k}>
-        {KIND_LABEL[k]}
+    {PICKS[path].map(({ id, label }) => (
+      <option key={id} value={id}>
+        {label}
       </option>
     ))}
   </select>
@@ -311,13 +341,13 @@ const Back = ({ onBack }: { onBack: () => void }) => (
 function Answer({
   id,
   path,
-  kind,
+  pick,
   answer,
   onBack,
 }: {
   id: ControlId;
   path: PathId;
-  kind: GatewayKind | undefined;
+  pick: Pick | undefined;
   answer: Control;
   onBack: () => void;
 }) {
@@ -332,7 +362,7 @@ function Answer({
         <h2>{title}</h2>
         <p className="small muted">
           {numberOf(path)}. {PATH_FACTS[path].title}
-          {kind ? `: ${KIND_LABEL[kind]}` : ''}
+          {pick ? `: ${labelOf(path, pick)}` : ''}
         </p>
       </div>
       <p className="control-answer">
@@ -373,56 +403,75 @@ const SourceLink = ({ of }: { of: Source }) => (
 /** A path as a whole: how it runs, what somebody sets up, and what it costs. */
 function About({
   path,
-  kind,
-  onKind,
+  pick,
+  onPick,
   onBack,
 }: {
   path: PathId;
-  kind: GatewayKind | undefined;
-  onKind: (k: GatewayKind) => void;
+  pick: Pick | undefined;
+  onPick: (k: Pick) => void;
   onBack: () => void;
 }) {
   const { me } = useStudio();
   const navigate = useNavigate();
   const facts = PATH_FACTS[path];
+  const method = isMicrosoft(path) && pick ? METHOD_FACTS[pick as Method] : null;
+  const kind = isOwnGateway(path) ? (pick as GatewayKind) : undefined;
   const all = useQuery('overview', api.overview).data?.connections ?? [];
   const { shows } = useWorkspace();
-  const mine = all.filter((c) => c.path === path && c.state !== 'retired' && shows(c)).length;
+  const mine = all.filter(
+    (c) => c.path === path && c.state !== 'retired' && shows(c) && (!method || methodOf(c) === pick),
+  ).length;
+  const status = method && path === 'managed' ? method.status : facts.status;
+  const warning = method && path === 'managed' ? method.warning : facts.warning;
   return (
     <>
       <div className="row">
         <Pill>Path {numberOf(path)}</Pill>
-        <StatusPill status={facts.status} />
+        <StatusPill status={status} />
         <Back onBack={onBack} />
       </div>
-      <h2>{facts.title}</h2>
+      <div>
+        <h2>{facts.title}</h2>
+        {method ? <p className="small muted">{method.title}</p> : null}
+      </div>
       <PathPicture path={path} inside={isOwnGateway(path)} />
-      <p>{facts.line}</p>
+      <p>{method && path === 'managed' ? method.line : facts.line}</p>
       <dl className="control-proof small">
-        {path === 'gateway' || path === 'registered' ? (
+        {pick ? (
           <div className="narrow-only">
-            <dt>Gateway</dt>
+            <dt>{method ? 'Way there' : 'Gateway'}</dt>
             <dd>
-              <KindPicker path={path} value={kind ?? 'ai-gateway'} onChange={onKind} />
+              <Picker path={path} value={pick} onChange={onPick} />
             </dd>
           </div>
         ) : null}
         <div>
           <dt>You set up</dt>
-          <dd>{path === 'registered' && kind ? GATEWAY_FACTS[kind].how : facts.takes}</dd>
+          <dd>
+            {path === 'registered' && kind
+              ? GATEWAY_FACTS[kind].how
+              : method && path === 'managed'
+                ? method.takes
+                : facts.takes}
+          </dd>
         </div>
         <div className="roomy-only">
           <dt>Good for</dt>
-          <dd>{facts.bestFor}</dd>
+          <dd>{method && path === 'managed' ? method.bestFor : facts.bestFor}</dd>
         </div>
         <div>
           <dt>Cost</dt>
           <dd>{kind === 'ai-gateway' ? AI_GATEWAY_COST.short : facts.cost}</dd>
         </div>
       </dl>
-      {facts.warning ? <p className="small against">{facts.warning}</p> : null}
-      {isManaged(path) ? (
-        <p className="small muted">WIQD can also connect it right away. Most answers aren't proven for that.</p>
+      {warning ? <p className="small against">{warning}</p> : null}
+      {method ? (
+        <p className="small">
+          <a href={method.source.url} target="_blank" rel="noreferrer">
+            {method.source.label} <Open16Regular />
+          </a>
+        </p>
       ) : null}
       <div className="foot push-down">
         {mine ? (

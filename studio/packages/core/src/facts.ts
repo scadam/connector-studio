@@ -1,11 +1,11 @@
 import type { DemoWay } from './demos.ts';
-import type { GatewayTarget, PathId, Product } from './model.ts';
-import { isClassic } from './paths.ts';
+import type { ConnectionInput, GatewayTarget, PathId, Product } from './model.ts';
+import { isClassic, isManaged, type Method, methodOf } from './paths.ts';
 
 /** Date these facts were last checked against Microsoft's own pages. Shown next to every one of them. */
 export const FACTS_CHECKED = '2026-12-29';
 
-export type Status = 'released' | 'preview' | 'private-preview' | 'not-available' | 'not-documented';
+export type Status = 'released' | 'preview' | 'not-available' | 'not-documented';
 
 export interface Source {
   label: string;
@@ -14,6 +14,96 @@ export interface Source {
 }
 
 export const SOURCES = {
+  signInEvents: {
+    label: 'Sign-ins in advanced hunting',
+    url: 'https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-entraidsigninevents-table',
+    updated: '2026-12-05',
+  },
+  conditionalAccess: {
+    label: 'Plan Conditional Access',
+    url: 'https://learn.microsoft.com/en-us/entra/identity/conditional-access/plan-conditional-access',
+    updated: '2026-12-07',
+  },
+  dataProtection: {
+    label: 'Data protection and auditing for Copilot',
+    url: 'https://learn.microsoft.com/en-us/copilot/plan/architecture-data-protection-auditing',
+    updated: '2026-11-19',
+  },
+  promptDefense: {
+    label: 'Copilot’s own protections, step by step',
+    url: 'https://learn.microsoft.com/en-us/copilot/plan/copilot-prompt-defense-in-depth',
+    updated: '2026-11-03',
+  },
+  dspm: {
+    label: 'Data Security Posture Management',
+    url: 'https://learn.microsoft.com/en-us/purview/data-security-posture-management-learn-about',
+    updated: '2026-12-10',
+  },
+  dspmRoles: {
+    label: 'Who may see what in DSPM',
+    url: 'https://learn.microsoft.com/en-us/purview/data-security-posture-management-permissions',
+    updated: '2026-12-08',
+  },
+  agentInventory: {
+    label: 'AI agents in Microsoft Defender',
+    url: 'https://learn.microsoft.com/en-us/defender-xdr/security-for-ai/ai-agent-inventory',
+    updated: '2026-12-10',
+  },
+  ediscovery: {
+    label: 'Copilot data in eDiscovery',
+    url: 'https://learn.microsoft.com/en-us/purview/edisc-search-copilot-data',
+    updated: '2026-12-08',
+  },
+  retention: {
+    label: 'Retention for Copilot',
+    url: 'https://learn.microsoft.com/en-us/purview/retention-policies-copilot',
+    updated: '2026-12-08',
+  },
+  riskyAi: {
+    label: 'Policy templates of Insider Risk Management',
+    url: 'https://learn.microsoft.com/en-us/purview/insider-risk-management-policy-templates',
+    updated: '2026-12-08',
+  },
+  coworkAccess: {
+    label: 'Who has access to Cowork',
+    url: 'https://learn.microsoft.com/en-us/copilot/cowork/cowork-access',
+    updated: '2026-12-18',
+  },
+  coworkUsage: {
+    label: 'Usage report for Cowork',
+    url: 'https://learn.microsoft.com/en-us/microsoft-365/admin/activity-reports/cowork-usage-report',
+    updated: '2026-12-15',
+  },
+  coworkUse: {
+    label: 'Use Copilot Cowork: approve actions',
+    url: 'https://learn.microsoft.com/en-us/copilot/cowork/use-cowork',
+    updated: '2026-12-18',
+  },
+  aiDashboard: {
+    label: 'Security Dashboard for AI',
+    url: 'https://learn.microsoft.com/en-us/security/security-for-ai/security-dashboard-for-ai',
+    updated: '2026-09-11',
+  },
+  webAccess: {
+    label: 'Data, privacy and security for web search',
+    url: 'https://learn.microsoft.com/en-us/copilot/plan/manage-public-web-access',
+    updated: '2026-12-15',
+  },
+  accessReviews: {
+    label: 'Access reviews in Microsoft Entra',
+    url: 'https://learn.microsoft.com/en-us/entra/id-governance/access-reviews-overview',
+    updated: '2026-12-08',
+  },
+  workIq: {
+    label: 'Ask Copilot through Work IQ',
+    url: 'https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/a2a/overview',
+    updated: '2026-12-16',
+  },
+  wiqdEval: {
+    label: 'Evaluate a plugin with WIQD',
+    url: 'https://microsoft.github.io/wiqd/extensions/provided/eval/cli/',
+    updated: '2026-12-26',
+  },
   coworkOverview: {
     label: 'Copilot Cowork overview',
     url: 'https://learn.microsoft.com/en-us/copilot/cowork/',
@@ -84,15 +174,40 @@ export const SOURCES = {
     url: 'https://learn.microsoft.com/en-us/microsoft-agent-365/admin/manage-plugins-skills-mcp-servers',
     updated: '2026-11-25',
   },
+  serverOptions: {
+    label: 'Understand MCP server options in Agent 365',
+    url: 'https://learn.microsoft.com/en-us/microsoft-agent-365/tooling-servers-overview',
+    updated: '2026-11-19',
+  },
+  buildServer: {
+    label: 'Build a scenario-focused MCP server',
+    url: 'https://learn.microsoft.com/en-us/microsoft-agent-365/add-mcp-tools-developer-experiences#build-a-scenario-focused-mcp-server',
+    updated: '2026-10-23',
+  },
   virtualServers: {
-    label: 'Make an MCP server from a connector or an API, without code',
+    label: 'Microsoft MCP management MCP server (preview)',
     url: 'https://learn.microsoft.com/en-us/microsoft-copilot-studio/mcp-management',
     updated: '2026-12-17',
   },
   coworkConnectors: {
-    label: 'Message center: Cowork obeys the connector settings of the admin center',
+    label: 'Message center: Power Platform connectors in Cowork',
     url: 'https://mc.merill.net/message/MC1542062',
     updated: '2026-11-06',
+  },
+  dataPolicies: {
+    label: 'Data policies of Power Platform',
+    url: 'https://learn.microsoft.com/en-us/power-platform/admin/wp-data-loss-prevention',
+    updated: '2026-10-16',
+  },
+  pluginCatalog: {
+    label: 'Every ready-made plugin for Copilot',
+    url: 'https://www.microsoft.com/en-us/copilot/features/plugins/catalog',
+    updated: '2026-12-29',
+  },
+  connectors: {
+    label: 'Every connector of Power Platform',
+    url: 'https://learn.microsoft.com/en-us/connectors/connector-reference/',
+    updated: '2026-12-29',
   },
   auditCopilot: {
     label: 'Audit records for Copilot and AI applications',
@@ -312,8 +427,6 @@ export interface PathFacts {
   short: string;
   /** What happens on this path, in one short sentence for the map. */
   brief: string;
-  /** The same where WIQD makes the connection, which asks nobody. Only Microsoft's own paths have that. */
-  made?: string;
   line: string;
   bestFor: string;
   /** What somebody has to set up before the first connection can use it. */
@@ -417,34 +530,35 @@ export const PATH_FACTS: Record<PathId, PathFacts> = {
   managed: {
     title: "Microsoft's gateway",
     short: "Microsoft's",
-    brief: 'The Agent 365 Tooling Gateway. Admins approve, each call is recorded.',
-    made: 'The Agent 365 Tooling Gateway. WIQD connects it, and nobody is asked.',
-    line: "Microsoft's own gateway calls the system for Copilot. Its full name is Agent 365 Tooling Gateway, and you run nothing yourself.",
+    brief: 'For MCP servers, REST APIs and Power Platform connectors. Four ways to get there.',
+    line: 'Microsoft calls the system for Copilot, so you run nothing yourself. There are four ways to get a system there, and they differ in what you can see and control.',
     bestFor: 'MCP servers, REST APIs and Power Platform connectors, with nothing of your own to run.',
-    takes: 'Nothing in Azure. You register the system in Agent 365, and an administrator approves it.',
+    takes: 'Nothing in Azure. What else it takes depends on the way there.',
     cost: 'Nothing for the gateway',
     status: 'preview',
     warning: 'Systems of your own are a preview here, so Microsoft advises against production use.',
-    extras: [
-      { label: 'Copilot as a program that may use it', status: 'not-documented', note: COPILOT_UNLISTED },
-      NO_VIEWS,
+    extras: [NO_VIEWS],
+    sources: [
+      SOURCES.serverOptions,
+      SOURCES.byo,
+      SOURCES.virtualServers,
+      SOURCES.coworkConnectors,
+      SOURCES.wiqdConnector,
+      SOURCES.defenderRules,
+      SOURCES.toolsPage,
     ],
-    sources: [SOURCES.byo, SOURCES.virtualServers, SOURCES.wiqdConnector, SOURCES.defenderRules, SOURCES.toolsPage],
   },
   extended: {
     title: "Microsoft's gateway, private",
     short: 'Private',
     brief: 'The same gateway, inside your network. Nothing faces the internet.',
-    made: 'The same gateway, inside your network. WIQD connects it, and nobody is asked.',
     line: "Microsoft's gateway gets an address in your own network, through a subnet that you lend to Microsoft. Nothing of yours faces the internet.",
     bestFor: 'Internal systems that may not have a public front door at all, not even a gateway.',
     takes: 'Two subnets that you lend to Microsoft, and an administrator who joins its environment to them.',
     cost: 'Only your network',
-    status: 'private-preview',
-    warning:
-      "Joining Microsoft's environment to your network is a private preview. It needs a module from Microsoft that isn't public.",
+    status: 'preview',
+    warning: 'A private connection from Copilot to Azure is a preview, so try it before anything depends on it.',
     extras: [
-      { label: 'Copilot as a program that may use it', status: 'not-documented', note: COPILOT_UNLISTED },
       {
         label: 'The first call after a quiet time',
         status: 'not-documented',
@@ -466,12 +580,245 @@ export const PATH_FACTS: Record<PathId, PathFacts> = {
   },
 };
 
+export interface MethodFacts {
+  /** What somebody does, for a list to choose from. */
+  title: string;
+  /** The same in a word or two. */
+  short: string;
+  /** What it is, in one short sentence. */
+  brief: string;
+  line: string;
+  /** What somebody has to do before the first connection works. */
+  takes: string;
+  bestFor: string;
+  status: Status;
+  /** What to know before choosing it. */
+  warning: string;
+  extras: PathFacts['extras'];
+  source: Source;
+}
+
+/** The four ways to one of Microsoft's own paths. Every list keeps the order of `METHODS`. */
+export const METHOD_FACTS: Record<Method, MethodFacts> = {
+  connected: {
+    title: 'Connected with WIQD',
+    short: 'With WIQD',
+    brief: 'An MCP server or a REST API, connected right away. Nobody is asked.',
+    line: "WIQD connects an MCP server or a REST API right away. The calls go through Microsoft's connector service, not through the Agent 365 Tooling Gateway. So no single call is recorded or checked.",
+    takes: 'Nothing. WIQD makes the connection in about a minute, and nobody is asked.',
+    bestFor: 'Trying something out, and systems with little to protect.',
+    status: 'preview',
+    warning: 'No administrator approves it, and no single call is recorded. Register the system when that matters.',
+    extras: [
+      {
+        label: 'A REST API in a plugin',
+        status: 'preview',
+        note: 'Microsoft calls it a developer preview. The plugin deploys, and the connection answered on December 29, 2026.',
+      },
+    ],
+    source: SOURCES.wiqdConnector,
+  },
+  registered: {
+    title: 'Registered in Agent 365',
+    short: 'Registered',
+    brief: 'Your own MCP server. An administrator approves it, and each call is recorded.',
+    line: 'You register an MCP server that runs somewhere, and an administrator approves it. From then on the Agent 365 Tooling Gateway records each call, and Defender reads it.',
+    takes: 'One command of the Agent 365 CLI, and an approval in the Microsoft 365 admin center.',
+    bestFor: 'MCP servers of your own that administrators should approve and watch.',
+    status: 'preview',
+    warning: 'Registering your own server is a preview, so Microsoft advises against production use.',
+    extras: [{ label: 'Copilot as a program that may use it', status: 'not-documented', note: COPILOT_UNLISTED }],
+    source: SOURCES.byo,
+  },
+  composed: {
+    title: 'Built from connectors',
+    short: 'Built',
+    brief: 'A new MCP server without code, from connectors, Microsoft Graph, Dataverse and REST APIs.',
+    line: 'You choose a few actions of Power Platform connectors, Microsoft Graph, Dataverse or REST APIs. Microsoft runs them as one MCP server.',
+    takes: 'The actions that you want, and an administrator who allows the new server.',
+    bestFor: 'One small server for one job, with a few actions of several systems.',
+    status: 'preview',
+    warning: 'The tool that builds these servers is a preview. Each person connects to its connectors once.',
+    extras: [
+      {
+        label: 'Copilot as a program that may use it',
+        status: 'not-documented',
+        note: "Microsoft doesn't say yet which parts of Copilot may use a server that was built this way.",
+      },
+    ],
+    source: SOURCES.virtualServers,
+  },
+  ready: {
+    title: 'Ready-made connector',
+    short: 'Ready-made',
+    brief: 'Microsoft already runs an MCP server for it, as for Salesforce, ServiceNow and SAP.',
+    line: 'Microsoft runs an MCP server for many Power Platform connectors, such as Salesforce, ServiceNow and SAP. Nothing has to be built. Administrators allow or block each one.',
+    takes: 'Nothing. Each person signs in to the system once.',
+    bestFor: 'Well-known products, without building or running anything.',
+    status: 'released',
+    warning:
+      "The plugins in Copilot's own catalog are released. Putting such a connector into a plugin of your own isn't documented yet.",
+    extras: [],
+    source: SOURCES.coworkConnectors,
+  },
+};
+
+/** One way to connect a system, with everything that makes it differ from the others. */
+export interface Option {
+  id: string;
+  path: PathId;
+  title: string;
+  text: string;
+  /** The kind of gateway, on the customer's own paths. */
+  kind?: GatewayKind;
+  /** The way to Microsoft, on Microsoft's own paths. */
+  method?: Method;
+  /** Set where it is about a REST API. */
+  api?: boolean;
+}
+
+/** Every option there is, in the order of the paths. A demo tenant can have a live example of each one. */
+export const OPTIONS: Option[] = [
+  {
+    id: 'direct',
+    path: 'direct',
+    title: 'Straight to an MCP server',
+    text: 'On the internet, with nothing in between.',
+  },
+  {
+    id: 'own-azure',
+    path: 'gateway',
+    kind: 'api-management',
+    title: 'Your Azure gateway, by itself',
+    text: 'API Management or AI Gateway, not in Agent 365.',
+  },
+  {
+    id: 'own-other',
+    path: 'gateway',
+    kind: 'other',
+    title: "Another vendor's gateway",
+    text: 'AWS, Apigee, Kong, MuleSoft and others.',
+  },
+  {
+    id: 'registered-azure',
+    path: 'registered',
+    kind: 'ai-gateway',
+    title: 'Your Azure gateway, registered',
+    text: 'Agent 365 lists its systems, and can block them.',
+  },
+  {
+    id: 'registered-other',
+    path: 'registered',
+    kind: 'litellm',
+    title: 'LiteLLM or Databricks, registered',
+    text: 'The other two gateways that Agent 365 takes in.',
+  },
+  {
+    id: 'connected-mcp',
+    path: 'managed',
+    method: 'connected',
+    title: 'An MCP server, connected with WIQD',
+    text: 'Connected in a minute. Nobody is asked.',
+  },
+  {
+    id: 'connected-api',
+    path: 'managed',
+    method: 'connected',
+    api: true,
+    title: 'A REST API, connected with WIQD',
+    text: 'The operations that you choose become tools.',
+  },
+  {
+    id: 'registered-mcp',
+    path: 'managed',
+    method: 'registered',
+    title: 'Your MCP server, registered',
+    text: 'An administrator approves it in Agent 365.',
+  },
+  {
+    id: 'composed',
+    path: 'managed',
+    method: 'composed',
+    title: 'A server built from connectors',
+    text: 'Also from Microsoft Graph, Dataverse and REST APIs.',
+  },
+  {
+    id: 'ready',
+    path: 'managed',
+    method: 'ready',
+    title: 'A ready-made connector',
+    text: 'Salesforce, ServiceNow, SAP and about 220 more.',
+  },
+  {
+    id: 'private-connected',
+    path: 'extended',
+    method: 'connected',
+    title: 'A private system, with WIQD',
+    text: "Cowork's environment is joined to your network.",
+  },
+  {
+    id: 'private-registered',
+    path: 'extended',
+    method: 'registered',
+    title: 'A private MCP server, registered',
+    text: 'The same, with an approval and a record.',
+  },
+];
+
+/** Whether a connection is an example of an option. */
+export const isExampleOf = (
+  { path, kind, method, api = false }: Option,
+  c: Pick<ConnectionInput, 'path' | 'gateway' | 'system'>,
+): boolean => {
+  if (c.path !== path) return false;
+  if (method) return methodOf(c) === method && (method !== 'connected' || (c.system.kind === 'openapi') === api);
+  // Both Azure gateways stand for one option, and so do all the others.
+  return !kind || (c.gateway?.kind === 'other') === (kind === 'other' || kind === 'litellm');
+};
+
+const INSIDE: Record<Method, string> = {
+  connected:
+    "Cowork's own environment joins your network through a subnet that you lend to Microsoft. Nothing of yours faces the internet, and nobody records the single calls.",
+  registered:
+    'Agent 365 joins your network through a subnet that you lend to Microsoft. An administrator approves the system, and each call is recorded.',
+  composed:
+    'Agent 365 joins your network through a subnet that you lend to Microsoft. The server that it runs reaches your systems from there.',
+  ready: '',
+};
+
+/** What a path is for one connection. On Microsoft's own paths, the way there decides most of it. */
+export function factsOf(c: Pick<ConnectionInput, 'path' | 'system'>): PathFacts & { method?: MethodFacts } {
+  const facts = PATH_FACTS[c.path];
+  if (!isManaged(c.path)) return facts;
+  const method = METHOD_FACTS[methodOf(c)];
+  const inside = c.path === 'extended';
+  return {
+    ...facts,
+    method,
+    brief: method.brief,
+    line: inside ? INSIDE[methodOf(c)] : method.line,
+    takes: inside ? `${facts.takes} ${method.takes}` : method.takes,
+    status: inside ? facts.status : method.status,
+    warning: inside ? facts.warning : method.warning,
+    extras: [...method.extras, ...facts.extras],
+    sources: [method.source, ...facts.sources.filter((s) => s !== method.source)],
+  };
+}
+
+/** What sets a way apart from the others on the same path. */
+export const wayLabel = ({ path, inside, apim, vendor, registered }: DemoWay): string => {
+  if (path === 'direct') return 'Nothing in between';
+  if (isManaged(path)) return METHOD_FACTS[registered ? 'registered' : 'connected'].title;
+  const gateway = vendor ? PRODUCT_LABEL[vendor] : GATEWAY_FACTS[apim ? 'api-management' : 'ai-gateway'].name;
+  return inside ? `${gateway}, to a private system` : gateway;
+};
+
 /** What a connection's name says in brackets, when two of them lead to the same system. */
-export const asideOf = ({ path, inside, other, apim }: DemoWay): string => {
+export const asideOf = ({ path, inside, apim, vendor, registered }: DemoWay): string => {
   if (path === 'direct') return 'direct';
-  if (path === 'managed') return 'via Microsoft';
-  if (path === 'extended') return 'private, via Microsoft';
-  return [inside ? 'private' : '', other ? 'other gateway' : apim ? 'via API Management' : '']
+  if (path === 'managed') return registered ? 'registered' : 'via Microsoft';
+  if (path === 'extended') return registered ? 'private, registered' : 'private, via Microsoft';
+  return [inside ? 'private' : '', vendor ? `via ${PRODUCT_LABEL[vendor]}` : apim ? 'via API Management' : '']
     .filter(Boolean)
     .join(', ');
 };
@@ -553,7 +900,7 @@ export const PURVIEW_CAPABILITIES: PurviewCapability[] = [
     cowork: 'released',
     chat: 'released',
     gateway: 'released',
-    note: "Conversations arrive within about 60 to 90 minutes. A call at Microsoft's gateway leaves one record. An Azure AI Gateway leaves one for each check, and none while the checks are off.",
+    note: 'Conversations arrive within 10 to 90 minutes. A call at the Agent 365 Tooling Gateway leaves one record. An Azure AI Gateway leaves one for each check, and none while the checks are off.',
     source: SOURCES.auditSearch,
   },
   {
@@ -631,7 +978,6 @@ export const PURVIEW_CAPABILITIES: PurviewCapability[] = [
 export const STATUS_LABEL: Record<Status, string> = {
   released: 'Released',
   preview: 'Preview',
-  'private-preview': 'Private preview',
   'not-available': 'Not available',
   'not-documented': 'Not documented',
 };

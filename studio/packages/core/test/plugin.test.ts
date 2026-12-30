@@ -197,7 +197,7 @@ describe('readImport', () => {
 
 it('finds a connection under every name that a record in Purview has for it', () => {
   const c = connection();
-  expect(recordedAs(c)).toEqual(['contoso-hr-and-crm', 'contoso-hr-and-crm']);
+  expect(recordedAs(c)).toEqual(['contoso-hr-and-crm', c.displayName, 'contoso-hr-and-crm']);
   expect(recordedTool(c, 'contoso_find_records')).toBe('find_records');
   const known = connection({
     path: 'managed',
@@ -205,7 +205,7 @@ it('finds a connection under every name that a record in Purview has for it', ()
     gateway: null,
     system: { ...c.system, url: EXPENSES },
   });
-  expect(recordedAs(known)).toEqual(['expenses', 'ext_expenses']);
+  expect(recordedAs(known)).toEqual(['expenses', 'Expenses', 'ext_expenses']);
   expect(recordedTool(known, 'contoso_find_records')).toBe('contoso_find_records');
 });
 

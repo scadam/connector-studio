@@ -1,0 +1,1495 @@
+/* A question on its way: the box where it starts, its six stops, and what happened at the chosen one */
+.show {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  gap: 12px;
+}
+
+.ask-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 5px 5px 16px;
+  border: 1px solid #b9c9e4;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: var(--shadow-1);
+}
+
+.ask-bar:focus-within {
+  border-color: var(--link);
+  box-shadow: 0 0 0 3px rgb(0 103 184 / 0.16);
+}
+
+.ask-bar > svg {
+  flex: none;
+  color: var(--gateway-b);
+}
+
+.ask-bar input {
+  flex: 1;
+  min-width: 0;
+  height: 42px;
+  border: 0;
+  outline: 0;
+  background: none;
+  font-size: 17px;
+}
+
+.ask-bar input::placeholder {
+  color: #667085;
+}
+
+.ask-bar select {
+  flex: 0 1 auto;
+  min-width: 120px;
+  max-width: 270px;
+  height: 36px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--tint);
+  color: var(--navy);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.ask-bar .btn {
+  min-height: 42px;
+  padding-block: 8px;
+  border-radius: 12px;
+}
+
+.ask-more {
+  gap: 8px;
+  min-height: 32px;
+}
+
+.chip.slim {
+  min-width: 0;
+  min-height: 30px;
+  padding: 3px 12px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.chip.slim:not(.risky) {
+  flex: 0 1 auto;
+}
+
+.chip.risky {
+  flex: none;
+  border-color: #eec3a4;
+  background: #fff6ef;
+  color: #8a3510;
+}
+
+.chip.risky svg {
+  color: var(--managed-b);
+}
+
+/* Without the person's account, Copilot leaves a plugin out. So this comes before every question. */
+.chip.slim.wants {
+  flex: none;
+  border-color: #e0a63a;
+  background: #fff6df;
+  color: #6b4300;
+  font-weight: 600;
+}
+
+.worked {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: #1f8a4d;
+}
+
+.chip.slim > .worked {
+  margin-left: -4px;
+}
+
+.ask-more > .push-right {
+  flex: none;
+}
+
+.ask-more .menu {
+  flex: none;
+}
+
+.ask-more .menu > .sheet {
+  width: 480px;
+}
+
+/* Three questions would leave no room to read them. The list next to them has them all. */
+@media (max-width: 1499px) and (min-width: 1100px) {
+  .ask-more > .chip.slim ~ .chip.slim ~ .chip.slim {
+    display: none;
+  }
+}
+
+.ask-more .menu > .btn:not(.icon) {
+  min-height: 30px;
+  padding: 3px 8px;
+  font-size: 13px;
+}
+
+.stops {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.way-stop {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 62px;
+  padding: 8px 10px 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: var(--shadow-1);
+  color: var(--ink);
+  text-align: left;
+  transition: box-shadow 0.2s;
+}
+
+.way-stop b {
+  display: block;
+  font: 600 14.5px/19px var(--display);
+}
+
+.way-stop small {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 16px;
+}
+
+/* The way to the next stop */
+.way-stop:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  top: calc(50% - 5px);
+  right: -14px;
+  width: 9px;
+  height: 9px;
+  border-top: 2px solid #7d95bb;
+  border-right: 2px solid #7d95bb;
+  transform: rotate(45deg);
+}
+
+.way-stop:hover {
+  box-shadow: var(--shadow-2);
+}
+
+.way-stop[aria-checked='true'] {
+  border-color: var(--link);
+  box-shadow:
+    0 0 0 1px var(--link),
+    var(--shadow-1);
+}
+
+.way-stop.ok small {
+  color: var(--ok);
+}
+
+.way-stop.stop {
+  background: #fff5f5;
+}
+
+.way-stop.stop small {
+  color: var(--stop);
+  font-weight: 600;
+}
+
+.way-stop.wait {
+  background: #fffaf1;
+}
+
+.way-stop.wait small {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.way-stop.off .tile {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+
+.stops.running .way-stop .tile {
+  animation: along-stops 2.4s var(--ease) infinite;
+}
+
+.stops.running .way-stop:nth-child(2) .tile {
+  animation-delay: 0.3s;
+}
+
+.stops.running .way-stop:nth-child(3) .tile {
+  animation-delay: 0.6s;
+}
+
+.stops.running .way-stop:nth-child(4) .tile {
+  animation-delay: 0.9s;
+}
+
+.stops.running .way-stop:nth-child(5) .tile {
+  animation-delay: 1.2s;
+}
+
+.stops.running .way-stop:nth-child(6) .tile {
+  animation-delay: 1.5s;
+}
+
+@keyframes along-stops {
+  0%,
+  35%,
+  100% {
+    scale: 1;
+  }
+
+  14% {
+    scale: 1.18;
+  }
+}
+
+.show-more {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
+  gap: 16px;
+  min-height: 0;
+}
+
+.happened {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.happened > * {
+  flex: none;
+}
+
+.happened blockquote,
+.proof-body blockquote {
+  margin: 0;
+  padding: 9px 14px;
+  border-left: 4px solid var(--gateway-a);
+  border-radius: 4px 12px 12px 4px;
+  background: #f6f3ff;
+  color: var(--ink);
+}
+
+.number-row {
+  height: 30px;
+}
+
+.number-row code,
+.prose code {
+  font: 12.5px/18px var(--mono);
+}
+
+.happened > .flowing,
+.happened > .payloads,
+.happened > .empty {
+  flex: 1;
+  min-height: 0;
+}
+
+.trail,
+.looked,
+.reached {
+  display: grid;
+  gap: 5px;
+}
+
+.trail li,
+.looked li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.trail small {
+  flex: none;
+  min-width: 68px;
+}
+
+.trail svg {
+  vertical-align: -3px;
+  color: var(--muted);
+}
+
+.looked svg,
+.looked i {
+  flex: none;
+  width: 20px;
+}
+
+.looked svg {
+  color: #1f8a4d;
+}
+
+.looked i::before {
+  content: '';
+  display: block;
+  width: 7px;
+  height: 7px;
+  margin: 0 auto;
+  border-radius: 50%;
+  background: #b6c1d2;
+}
+
+.looked .on {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.reached {
+  gap: 10px;
+}
+
+.reached li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.reached b,
+.reached small {
+  display: block;
+}
+
+.payloads {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  gap: 12px;
+  min-height: 0;
+}
+
+.happened > .planned {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  flex: 1;
+  gap: 5px;
+  min-height: 60px;
+}
+
+.planned figcaption {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.payloads figure {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 4px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.payloads figcaption {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 17px;
+  font-weight: 600;
+}
+
+.payload {
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: #f3f6fb;
+}
+
+.payload pre,
+.prose pre,
+.proof-code pre {
+  margin: 0;
+  color: var(--ink);
+  font: 12.5px/18px var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Text that turns its pages instead of scrolling */
+.flowing {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.flowing-window {
+  overflow: hidden;
+}
+
+.flowing-text {
+  height: 100%;
+  column-fill: auto;
+  transition: translate 0.25s var(--ease);
+}
+
+.flowing > .pager {
+  height: 28px;
+  margin-top: 6px;
+}
+
+.prose {
+  font-size: 14.5px;
+  line-height: 21px;
+}
+
+.prose :is(p, ul, ol, table, pre) {
+  margin-bottom: 9px;
+}
+
+.prose h3 {
+  margin: 0 0 5px;
+  break-after: avoid;
+}
+
+.prose :is(ul, ol) {
+  padding-left: 20px;
+  list-style: disc;
+}
+
+.prose ol {
+  list-style: decimal;
+}
+
+.prose table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.prose :is(th, td) {
+  padding: 4px 8px 4px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.prose tr {
+  break-inside: avoid;
+}
+
+.whole {
+  height: min(460px, calc(100dvh - 190px));
+}
+
+.whole > .payloads {
+  height: 100%;
+}
+
+.whole > .prose {
+  height: 100%;
+  font-size: 17px;
+  line-height: 26px;
+}
+
+.whole .payload pre {
+  font-size: 14px;
+  line-height: 21px;
+}
+
+/* What somebody can do at a stop, by goal */
+.provable {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.provable > div {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.provable h2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 16px;
+}
+
+.provable h2 svg {
+  color: var(--navy);
+}
+
+.proof-row {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px 9px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 13.5px;
+  line-height: 18px;
+  text-align: left;
+}
+
+.proof-row b {
+  font-weight: 600;
+}
+
+.proof-row:hover {
+  border-color: var(--link);
+  background: #f5faff;
+}
+
+/* It works on other paths, but not for what was just asked */
+.proof-row.missing {
+  border-style: dashed;
+  background: #f6f8fb;
+}
+
+.proof-row.missing b,
+.proof-row small:not(.owner) {
+  color: var(--muted);
+}
+
+.owner.copilot {
+  background: #f3e8fd;
+  color: #7a2aa8;
+}
+
+/* One thing to show: what to say on the left, and the same with a script on the right */
+.proof-tags {
+  gap: 8px 10px;
+}
+
+.proof-body.coded {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+  gap: 22px;
+}
+
+.proof-body blockquote small {
+  color: var(--muted);
+}
+
+.proof-body blockquote p {
+  font-size: 16px;
+  line-height: 23px;
+}
+
+.proof-body .guide {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.proof-code {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  align-self: start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dialog-body.stack {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.proof-code > .row {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.proof-code pre {
+  min-height: 90px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #0f2233;
+  color: #e6eef8;
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.proof-code .tabs button {
+  height: 28px;
+  padding-inline: 11px;
+  font-size: 12.5px;
+}
+
+.path-marks {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.path-marks i {
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: var(--b);
+  color: #fff;
+  font: 700 11px/19px var(--display);
+  text-align: center;
+}
+
+.path-marks i.partly {
+  background: #fff;
+  box-shadow: inset 0 0 0 1.5px var(--b);
+  color: var(--b);
+}
+
+.path-marks i:is(.no, .unknown, .moot) {
+  background: #eef1f6;
+  color: #7b8698;
+}
+
+/* What the numbers mean */
+.path-key {
+  white-space: nowrap;
+}
+
+.path-key i {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: #eef1f6;
+  color: #7b8698;
+  font: 700 10px/16px var(--display);
+  text-align: center;
+}
+
+.path-key .full {
+  background: var(--navy);
+  color: #fff;
+}
+
+.path-key .half {
+  background: #fff;
+  box-shadow: inset 0 0 0 1.5px var(--navy);
+  color: var(--navy);
+}
+
+/* Everything for one goal, along the way of a question */
+.board {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.board > section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.board header {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 54px;
+}
+
+.board header h2 {
+  font-size: 16px;
+  line-height: 20px;
+}
+
+.board header small {
+  font-size: 12.5px;
+  line-height: 16px;
+}
+
+.board-proof {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 158px;
+  gap: 7px;
+  min-height: 96px;
+  padding: 12px 14px;
+  border: 0;
+  color: var(--ink);
+  font-size: 14.5px;
+  line-height: 19px;
+  text-align: left;
+}
+
+.board-proof > * {
+  flex: none;
+}
+
+.board-proof > .row {
+  gap: 8px;
+}
+
+.board-proof b {
+  font-weight: 600;
+}
+
+.board-proof .where-to {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 16px;
+}
+
+.board-proof > :last-child {
+  margin-top: auto;
+}
+
+.path-marks-all {
+  font-size: 12.5px;
+  line-height: 19px;
+}
+
+/* Who is in the room, and what they ask */
+.room {
+  display: grid;
+  grid-template-columns: minmax(230px, 0.36fr) minmax(0, 1fr);
+  gap: 18px;
+}
+
+.room-roles {
+  display: grid;
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 10px;
+  max-height: 640px;
+}
+
+.room-roles .item b,
+.room-roles .item small {
+  display: block;
+}
+
+.room-roles .item small {
+  display: -webkit-box;
+  line-height: 17px;
+}
+
+.room-asks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 16px;
+  max-height: 640px;
+}
+
+.room-asks > .card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 20px;
+}
+
+.room-asks h2 {
+  font-size: 20px;
+  line-height: 26px;
+}
+
+.room-asks p {
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.room-asks .row {
+  margin-top: auto;
+}
+
+/* A big window is most likely on the wall of a meeting room. */
+@media (min-width: 1500px) and (min-height: 800px) {
+  .room-asks h2 {
+    font-size: 24px;
+    line-height: 31px;
+  }
+
+  .room-asks p {
+    font-size: 19px;
+    line-height: 29px;
+  }
+}
+
+/* Questions that show whether Copilot chooses a plugin */
+.try-list {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.try-list > * {
+  flex: none;
+}
+
+.try-list > :is(.paged, .empty) {
+  flex: 1;
+  min-height: 0;
+}
+
+/* What pressing a question does */
+.try-ask {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  color: var(--link);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.door-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ok);
+}
+
+.door-line svg {
+  flex: none;
+}
+
+.door-line.wants {
+  gap: 10px;
+  padding: 8px 10px 8px 14px;
+  border-radius: 14px;
+  background: #fff3d8;
+  color: #5a3a00;
+  font-size: 14px;
+  line-height: 19px;
+}
+
+.note-actions {
+  gap: 6px;
+  margin-top: 7px;
+}
+
+/* The connections of a plugin, each with the way to Microsoft's page for it */
+.doors {
+  display: grid;
+  gap: 8px;
+}
+
+.doors.many {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.doors li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 52px;
+  padding: 7px 8px 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.doors .grow > :is(b, small) {
+  display: block;
+}
+
+.doors .connected {
+  color: var(--ok);
+}
+
+.tour-count {
+  padding-right: 8px;
+}
+
+.tour-bar {
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--line);
+}
+
+.tour-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--link);
+  transition: width 0.3s;
+}
+
+/* What an administrator does, step by step, and what they copy for it */
+.admin-steps {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+  padding-left: 22px;
+  list-style: decimal;
+}
+
+.admin-steps li::marker {
+  color: var(--link);
+  font-weight: 600;
+}
+
+.admin-steps a svg,
+.note a svg {
+  vertical-align: -3px;
+}
+
+.copy-values {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+}
+
+.copy-values > div {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 3px 5px 3px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.copy-values dt {
+  color: var(--muted);
+}
+
+.copy-values dd {
+  margin: 0;
+}
+
+/* Which of the ways on a path a new demo takes, with what to know about it next to that */
+.how-line {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.how-line .input {
+  width: 236px;
+}
+
+.how-line .note {
+  flex: 1;
+  padding-block: 8px;
+}
+
+.try-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+}
+
+.try-row > .item {
+  flex: 1;
+  color: var(--ink);
+}
+
+.try-row .item > :is(svg, .spin) {
+  flex: none;
+}
+
+.try-row .clip,
+.try-row small {
+  display: block;
+}
+
+.try-row > .btn {
+  align-self: center;
+}
+
+.try-list input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--navy);
+}
+
+/* What has to be in place */
+.get-ready {
+  display: flex;
+  flex-direction: column;
+}
+
+.get-ready > * {
+  flex: none;
+}
+
+.get-ready > .tabs {
+  align-self: flex-start;
+}
+
+.get-ready > :is(.paged, .empty) {
+  flex: 1;
+  min-height: 0;
+}
+
+.rehearse {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 8px 12px 8px 16px;
+}
+
+.rehearse > :is(svg, .spin, .btn) {
+  flex: none;
+}
+
+.rehearse :is(b, small) {
+  display: block;
+}
+
+.rehearse small {
+  color: var(--muted);
+}
+
+.rehearse small.warn {
+  color: var(--warn);
+}
+
+.rehearse small.stop {
+  color: var(--stop);
+}
+
+.ready {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 14px 16px;
+}
+
+.ready.is-off {
+  box-shadow:
+    inset 0 0 0 1.5px #e9b872,
+    var(--shadow-1);
+}
+
+/* Somebody says what matters, and the best way comes first */
+.wishes {
+  display: grid;
+  grid-template-columns: minmax(0, 0.94fr) minmax(0, 1fr);
+  gap: 18px;
+}
+
+.wish-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.wish-group {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: 4px 14px;
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+}
+
+.wish-group h3 {
+  display: flex;
+  align-items: center;
+  align-self: start;
+  gap: 7px;
+  min-height: 34px;
+}
+
+.wish-group h3 svg {
+  flex: none;
+  color: var(--navy);
+}
+
+.wish-group > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wish {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 4px 14px 4px 9px;
+  border: 1px solid #b9c4d4;
+  border-radius: 100px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 18px;
+  text-align: left;
+}
+
+.wish i {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border: 1.5px solid #8a94a6;
+  border-radius: 6px;
+  color: #fff;
+}
+
+.wish:hover {
+  border-color: var(--link);
+}
+
+.wish[aria-pressed='true'] {
+  border-color: var(--link);
+  background: #eaf4fe;
+  font-weight: 600;
+}
+
+.wish[aria-pressed='true'] i {
+  border-color: var(--link);
+  background: var(--link);
+}
+
+.wish-answer {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 14px;
+}
+
+.fits-best {
+  display: grid;
+  gap: 12px;
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in srgb, var(--b) 45%, transparent),
+    var(--shadow-1);
+}
+
+.best-said {
+  display: block;
+  color: color-mix(in srgb, var(--b) 82%, #000);
+  font-weight: 600;
+}
+
+.fits-best h2 {
+  font-size: 21px;
+  line-height: 27px;
+}
+
+.best-fits {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 16px;
+}
+
+.best-fits li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.best-fits.many {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px 12px;
+}
+
+.best-fits.many li {
+  gap: 6px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.best-fits .no {
+  color: #a3261d;
+}
+
+.wish-others {
+  padding: 6px 8px;
+}
+
+.wish-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-width: 0;
+  padding: 0 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 14px;
+  text-align: left;
+}
+
+.wish-row b {
+  margin-left: 5px;
+  font-weight: 600;
+}
+
+.wish-row > span:not(.tile) {
+  display: grid;
+}
+
+.wish-row.not b {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.wish-row:hover {
+  background: #f5faff;
+}
+
+.wish-row[aria-current='true'] {
+  border-radius: 10px;
+  background: #eaf4fe;
+}
+
+@media (max-height: 699px) {
+  .board-proof .where-to {
+    display: none;
+  }
+
+  .ready {
+    gap: 5px;
+    padding: 10px 14px;
+  }
+}
+
+@media (max-width: 1340px), (max-height: 699px) {
+  .wish-list {
+    gap: 9px;
+    padding: 14px 16px;
+  }
+
+  .wish-group {
+    grid-template-columns: 92px minmax(0, 1fr);
+    padding-top: 9px;
+  }
+
+  .wish-group > div {
+    gap: 6px;
+  }
+
+  .wish-group h3,
+  .wish {
+    min-height: 30px;
+  }
+
+  .wish {
+    gap: 7px;
+    padding: 3px 11px 3px 7px;
+    font-size: 13px;
+  }
+
+  .wish-answer {
+    gap: 10px;
+  }
+
+  .fits-best {
+    gap: 8px;
+    padding: 13px 16px;
+  }
+
+  .fits-best h2 {
+    font-size: 18px;
+    line-height: 23px;
+  }
+
+  .fits-best .control-proof {
+    gap: 4px;
+  }
+
+  .show {
+    gap: 9px;
+  }
+
+  .ask-bar input,
+  .ask-bar .btn {
+    height: 38px;
+    min-height: 38px;
+    font-size: 15.5px;
+  }
+
+  .stops {
+    gap: 14px;
+  }
+
+  .way-stop {
+    min-height: 54px;
+    padding: 5px 8px 5px 10px;
+  }
+
+  .way-stop b {
+    font-size: 13.5px;
+    line-height: 17px;
+  }
+
+  .way-stop small {
+    font-size: 12px;
+    line-height: 15px;
+  }
+
+  .happened,
+  .provable {
+    padding: 13px 16px;
+  }
+
+  .happened {
+    gap: 8px;
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  .happened h2 {
+    font-size: 16.5px;
+    line-height: 21px;
+  }
+
+  .provable {
+    gap: 12px;
+  }
+
+  .provable > div {
+    gap: 6px;
+  }
+
+  .provable h2 {
+    font-size: 15px;
+    line-height: 20px;
+  }
+
+  .proof-row {
+    gap: 2px;
+    padding: 5px 9px 6px;
+    font-size: 13px;
+    line-height: 16px;
+  }
+
+  .board {
+    gap: 12px;
+  }
+
+  .board-proof {
+    gap: 5px;
+    padding: 10px 12px;
+    font-size: 13.5px;
+    line-height: 17px;
+  }
+
+  .room-asks h2 {
+    font-size: 17px;
+    line-height: 22px;
+  }
+
+  .room-asks p {
+    font-size: 14.5px;
+    line-height: 21px;
+  }
+
+  .room-asks > .card {
+    gap: 7px;
+    padding: 14px 16px;
+  }
+
+  .proof-body blockquote p {
+    font-size: 14.5px;
+    line-height: 21px;
+  }
+
+  .proof-body .stack {
+    gap: 9px;
+  }
+
+  .proof-body .guide {
+    gap: 6px;
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  .proof-body .control-proof {
+    gap: 5px;
+  }
+}
+
+/* A panel beside other work */
+@media (max-width: 1099px) {
+  .ask-bar select {
+    max-width: 190px;
+  }
+
+  .ask-more {
+    flex-wrap: wrap;
+  }
+
+  .ask-more .chip.slim:not(.risky) {
+    max-width: 100%;
+  }
+
+  .ask-more .menu > .sheet {
+    width: min(420px, calc(100vw - 60px));
+  }
+
+  .stops {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .way-stop:nth-child(3)::after {
+    display: none;
+  }
+
+  .show-more {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1.25fr) minmax(0, 1fr);
+  }
+
+  .board {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: auto auto;
+    align-content: start;
+    row-gap: 20px;
+  }
+
+  .board-proof {
+    min-height: 140px;
+  }
+
+  .wishes {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .room {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .room-roles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-auto-rows: 78px;
+  }
+
+  .room-roles .item {
+    padding-inline: 10px;
+    gap: 9px;
+  }
+
+  .room-asks {
+    grid-template-columns: minmax(0, 1fr);
+    max-height: none;
+  }
+
+  .proof-body.coded {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+}

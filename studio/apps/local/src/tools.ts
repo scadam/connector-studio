@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
-import { type Command, readJson, type Result, run, type RunOptions, SetupError } from './shell.ts';
+import { type Command, messageOf, readJson, type Result, run, type RunOptions, SetupError } from './shell.ts';
 
 const windows = process.platform === 'win32';
 
@@ -87,10 +87,15 @@ export function readWiqd<T>(result: Result): T {
   type Answer = { status?: string; data?: T; error?: { message?: string; code?: string; suggestion?: string } };
   const answer = readJson<Answer>(result.out) ?? readJson<Answer>(result.err);
   if (result.code === 0 && answer?.status !== 'error') return (answer?.data ?? {}) as T;
-  const { message, code, suggestion } = answer?.error ?? {};
+  const { code, suggestion } = answer?.error ?? {};
+  // When a service of Microsoft's is busy, WIQD adds the whole page that it got.
+  const message = answer?.error?.message?.replace(/\s*data: "?<(!doctype|html)[\s\S]*$/i, '');
   const plain = `${result.err}\n${result.out}`.trim().split(/\r?\n/).slice(-6).join('\n');
   throw new SetupError(message ? `${message}${code ? ` (${code})` : ''}` : plain || 'WIQD stopped.', suggestion ?? '');
 }
+
+/** Whether one of Microsoft's services was only busy, so that the same work can go well a moment later. */
+export const isBusy = (error: unknown): boolean => /status code (429|50[234])\b/i.test(messageOf(error));
 
 export async function wiqdTermsAccepted(): Promise<boolean> {
   const status = await wiqd<{ wiqd?: { state?: string } }>(['eula', 'status']);

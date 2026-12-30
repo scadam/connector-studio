@@ -29,9 +29,12 @@ export class StudioApi {
       signal: AbortSignal.timeout(280_000),
     });
     if (response.status === 204) return null as T;
-    const answer = (await response.json().catch(() => ({}))) as T & { message?: string };
-    if (!response.ok)
-      throw new StudioError(response.status, answer.message ?? `The Studio answered ${response.status}.`);
+    type Refusal = { error?: string; message?: string; link?: string };
+    const answer = (await response.json().catch(() => ({}))) as T & Refusal;
+    if (!response.ok) {
+      const { error = '', message = `The Studio answered ${response.status}.`, link = '' } = answer;
+      throw new StudioError(response.status, message, error, link);
+    }
     return answer;
   }
 
@@ -78,10 +81,15 @@ export class StudioApi {
 
 export class StudioError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** What kind of problem it is, and a page that solves it, where there is one. */
+  readonly code: string;
+  readonly link: string;
+  constructor(status: number, message: string, code = '', link = '') {
     super(message);
     this.name = 'StudioError';
     this.status = status;
+    this.code = code;
+    this.link = link;
   }
 }
 

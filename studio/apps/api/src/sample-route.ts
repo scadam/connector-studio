@@ -11,7 +11,7 @@ import {
   isInside,
   isManaged,
   isPublished,
-  isRegistered,
+  isInAgent365,
   type NetworkTest,
   type RouteFacts,
   type Sent,
@@ -40,7 +40,7 @@ export const hex = (seed: string, length = 32) => createHash('sha256').update(se
 const hostOf = (c: Connection) => new URL(c.system.url).hostname;
 
 export function sampleFacts(c: Connection): RouteFacts {
-  const known = isRegistered(c);
+  const known = isInAgent365(c);
   // What is behind the gateway of another vendor stays unknown, so only the address of that gateway counts.
   const closed = isInside(c) && !known && c.gateway?.kind !== 'other';
   const gateway = isPublished(c) ? azureGateway(c) : null;
@@ -292,7 +292,7 @@ export function sampleSent(
   return {
     trace,
     url,
-    address: gateway ? ADDRESS.gateway : isRegistered(c) ? ADDRESS.checks : ADDRESS.system,
+    address: gateway ? ADDRESS.gateway : isInAgent365(c) ? ADDRESS.checks : ADDRESS.system,
     tls: 'TLS 1.3',
     certificate: `${gateway ? front : hostOf(c)}, issued by Microsoft Corporation`,
     request: hideSecrets([
@@ -300,7 +300,7 @@ export function sampleSent(
       ['connection', 'close'],
       ['content-type', 'application/json'],
       ['accept', 'application/json, text/event-stream'],
-      ...(gateway || isRegistered(c) ? ([['authorization', TOKEN]] as const) : []),
+      ...(gateway || isInAgent365(c) ? ([['authorization', TOKEN]] as const) : []),
       ['mcp-protocol-version', '2025-11-25'],
       ...(managed ? ([['apim-debug-authorization', 'x'.repeat(202)]] as const) : []),
       ['user-agent', 'connector-studio'],

@@ -465,3 +465,55 @@ export function subsetSpec(source: string, toolNames: string[], serverUrl = ''):
     paths,
   };
 }
+
+/**
+ * The approved operations once more, in the older form that Power Platform wants for a connector of one's own. It knows
+ * one key at most, and people enter that when they connect.
+ */
+export function swaggerOf(source: string, toolNames: string[], serverUrl = '', keyHeader = ''): Json {
+  const spec = subsetSpec(source, toolNames, serverUrl);
+  const server = string(object(list(spec.servers)[0]).url);
+  if (!URL.canParse(server)) throw new Error('Nobody knows where this API runs. Enter its https:// address.');
+  const { host, pathname } = new URL(server);
+  const paths = Object.entries(object(spec.paths)).map(([path, operations]) => {
+    const methods = Object.entries(object(operations)).map(([method, value]) => {
+      const { requestBody, parameters, responses: _all, ...operation } = object(value);
+      const [[type, body] = []] = Object.entries(object(object(requestBody).content));
+      return [
+        method,
+        {
+          ...operation,
+          summary: shorten(string(operation.description), 80),
+          ...(type ? { consumes: [type] } : {}),
+          parameters: [
+            ...list(parameters).map((entry) => {
+              const { schema, ...input } = object(entry);
+              return { ...input, ...object(schema), description: string(input.description) };
+            }),
+            ...(body
+              ? [{ name: 'body', in: 'body', required: object(requestBody).required, schema: object(body).schema }]
+              : []),
+          ],
+          responses: { default: { description: 'What the system answers.', schema: {} } },
+        },
+      ];
+    });
+    return [path, Object.fromEntries(methods) as Json];
+  });
+  return {
+    swagger: '2.0',
+    info: { ...object(spec.info), description: 'Made with Copilot Connector Studio.' },
+    host,
+    basePath: pathname.replace(/\/+$/, '') || '/',
+    schemes: ['https'],
+    consumes: ['application/json'],
+    produces: ['application/json'],
+    paths: Object.fromEntries(paths),
+    ...(keyHeader
+      ? {
+          securityDefinitions: { api_key: { type: 'apiKey', in: 'header', name: keyHeader } },
+          security: [{ api_key: [] }],
+        }
+      : { securityDefinitions: {}, security: [] }),
+  };
+}

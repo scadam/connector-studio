@@ -6,7 +6,7 @@ import { type Choice, REPOSITORY, STUDIO } from './home.ts';
 import { patiently, readJson, run, SetupError } from './shell.ts';
 import { findPwsh } from './tools.ts';
 
-/** Microsoft's admin module for Cowork's own environment. It isn't public, so this repository never holds it. */
+/** Microsoft's admin module for Cowork's own environment. It isn't published, so this repository never holds it. */
 const MODULE = join(REPOSITORY, 'vendor', 'M365CoworkAdmin.psm1');
 const WRAPPER = join(STUDIO, 'infra', 'cowork-environment.ps1');
 const POWER = 'https://service.powerapps.com';

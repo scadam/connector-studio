@@ -1,24 +1,25 @@
 import { GATEWAY_FACTS, type GatewayKind, gatewayKind, type Source, SOURCES, type Status } from './facts.ts';
-import { identityOf } from './identity.ts';
+import { accountsOf, identityOf } from './identity.ts';
 import {
   type ConnectionInput,
   isInside,
   isSimple,
   isManaged,
   isOwnGateway,
-  isRegistered,
+  type Method,
+  methodOf,
   type PathId,
   type Protection,
 } from './model.ts';
 import { count } from './words.ts';
 
-// What each path lets an organization monitor, govern and secure, and with which Microsoft product. Every page, the
+// What each path lets an organization observe, secure and govern, and with which Microsoft product. Every page, the
 // checks and the risk pack take their answers from here.
 
 export const GOALS = {
-  monitor: { title: 'Monitor', asks: 'What can you see?' },
+  observe: { title: 'Observe', asks: 'What can you see?' },
+  secure: { title: 'Secure', asks: 'What can you protect?' },
   govern: { title: 'Govern', asks: 'What can you decide?' },
-  secure: { title: 'Secure', asks: 'What is checked and stopped?' },
 } as const;
 export type Goal = keyof typeof GOALS;
 
@@ -27,6 +28,8 @@ export const OWNERS = {
   defender: 'Defender',
   agent365: 'Agent 365',
   entra: 'Entra',
+  copilot: 'Copilot',
+  power: 'Power Platform',
   own: 'Your own',
 } as const;
 export type Owner = keyof typeof OWNERS;
@@ -49,11 +52,11 @@ export type ControlId =
   | 'hidden';
 
 export const CONTROLS: { id: ControlId; goal: Goal; owner: Owner; title: string }[] = [
-  { id: 'answers', goal: 'monitor', owner: 'purview', title: 'Who used which tool' },
-  { id: 'calls', goal: 'monitor', owner: 'purview', title: 'Each call and its result' },
-  { id: 'hunting', goal: 'monitor', owner: 'defender', title: 'Search for suspicious use' },
-  { id: 'activity', goal: 'monitor', owner: 'agent365', title: 'Use of each system' },
-  { id: 'requests', goal: 'monitor', owner: 'own', title: 'Addresses and headers' },
+  { id: 'answers', goal: 'observe', owner: 'purview', title: 'Who used which tool' },
+  { id: 'calls', goal: 'observe', owner: 'purview', title: 'Each call and its result' },
+  { id: 'hunting', goal: 'observe', owner: 'defender', title: 'Search for suspicious use' },
+  { id: 'activity', goal: 'observe', owner: 'agent365', title: 'Use of each system' },
+  { id: 'requests', goal: 'observe', owner: 'own', title: 'Addresses and headers' },
   { id: 'plugin', goal: 'govern', owner: 'agent365', title: 'Who gets the plugin' },
   { id: 'approval', goal: 'govern', owner: 'agent365', title: 'Approval before first use' },
   { id: 'inventory', goal: 'govern', owner: 'agent365', title: 'One list of all systems' },
@@ -71,12 +74,16 @@ export const IN_SHORT: { owner: Owner; text: string }[] = [
   { owner: 'purview', text: 'Records who asked and which tools Copilot used, on every path.' },
   {
     owner: 'purview',
-    text: "Records each single call at Microsoft's gateway and at an Azure AI Gateway. Elsewhere, only the gateway or the supplier has it.",
+    text: 'Records each single call at the Agent 365 Tooling Gateway and at an Azure AI Gateway. Elsewhere, only the gateway or the supplier has it.',
   },
   { owner: 'defender', text: 'Reads calls at the same two gateways. It stops one once you add a rule.' },
   {
     owner: 'agent365',
     text: 'Lists the systems of a gateway that you register, and lets administrators block them. The route stays the same.',
+  },
+  {
+    owner: 'agent365',
+    text: "On Microsoft's own paths, the way there decides. A registered or built server is recorded and checked. One that WIQD connects is not.",
   },
   {
     owner: 'own',
@@ -102,13 +109,17 @@ export interface Control {
 }
 export type Controls = Record<ControlId, Control>;
 
-/** Everything that an answer depends on. The last four are known for a single connection only. */
+/** Everything that an answer depends on. What comes after the first three is known for a single connection only. */
 export interface Setting {
   path: PathId;
   /** The kind of gateway. It matters on the customer's own paths only. */
   kind: GatewayKind;
-  /** Whether an administrator approved the system in Agent 365. It matters on Microsoft's own paths only. */
-  registered: boolean;
+  /** How the system got to Microsoft. It matters on Microsoft's own paths only. */
+  method: Method;
+  /** Set for a REST API. */
+  api?: boolean;
+  /** What a server is built from, or the connector behind a ready-made one. */
+  builtFrom?: ConnectionInput['system']['builtFrom'];
   /** Set for the Consumption tier of API Management, which can do less than its other tiers. */
   simple?: boolean;
   inside?: boolean;
@@ -129,12 +140,15 @@ const [yes, partly, no, unknown] = [say('yes'), say('partly'), say('no'), say('u
 const PREVIEW = { status: 'preview' } as const;
 /** The checks that an Azure AI Gateway has done by Defender and Purview. */
 const CHECKS = { ...PREVIEW, seen: 'On December 27, 2026.', source: SOURCES.toolThreat };
-const UNSEEN = "WIQD made this connection, and nobody has used one of those in Copilot yet. So this isn't proven.";
+/** Why the controls of the Agent 365 Tooling Gateway don't reach what WIQD connects. */
+const PASSES_BY =
+  "The calls of a connection that WIQD made go through Microsoft's connector service, not through the Agent 365 Tooling Gateway.";
+const TESTED = 'On December 29, 2026, with test calls to an MCP server and to a REST API.';
 const RULE = 'By default it only records what it finds. A rule of yours in Defender makes it stop the call.';
 
 const JUDGE: Record<ControlId, (s: Setting) => Control> = {
-  answers: ({ path, registered }) => {
-    const seen = !isOwnGateway(path) && (path === 'direct' || registered);
+  answers: ({ path, method }) => {
+    const seen = path === 'direct' || (isManaged(path) && method === 'registered');
     return yes(
       'Recorded',
       "Purview's audit log has a record of each answer: who asked, when, and the name of every tool that Copilot used. In Cowork it also has each permission that Copilot asked for, and what the person chose. It doesn't have what was sent or what came back.",
@@ -147,20 +161,32 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
     );
   },
 
-  calls: ({ path, kind, registered, protection, simple }) => {
+  calls: ({ path, kind, method, protection, simple }) => {
     if (path === 'direct')
       return no('Supplier only', "Only the system's own log has each call. Ask its supplier what they keep.");
     if (isManaged(path)) {
-      return registered
-        ? yes(
-            'Recorded',
-            "Purview's audit log has a record of each call, with nothing to switch on: person, program, tool, start and end, and the reason when it fails. It doesn't have what was sent or what came back.",
-            {
-              seen: 'For calls from Cowork, on October 20 and November 21, 2026. On December 28, a test call was on record after 18 minutes.',
-              source: SOURCES.byo,
-            },
-          )
-        : unknown('Not proven', UNSEEN);
+      if (method === 'connected') {
+        return no('Not recorded', `${PASSES_BY} We looked for records of single calls, and found none.`, {
+          seen: TESTED,
+          source: SOURCES.wiqdConnector,
+        });
+      }
+      const record =
+        "Purview's audit log has a record of each call, with nothing to switch on: person, program, tool, start and end, and the reason when it fails. It doesn't have what was sent or what came back.";
+      return {
+        registered: yes('Recorded', record, {
+          seen: 'For calls from Cowork, on October 20 and November 21, 2026. On December 28, a test call was on record after 18 minutes.',
+          source: SOURCES.byo,
+        }),
+        composed: yes('Recorded', `${record} Who built or changed the server is on record too.`, {
+          seen: 'On December 29, 2026, within 25 minutes.',
+          source: SOURCES.byo,
+        }),
+        ready: yes('Recorded', record, {
+          seen: 'On December 29, 2026, for seven connectors, within 40 minutes.',
+          source: SOURCES.byo,
+        }),
+      }[method];
     }
     if (kind === 'ai-gateway' && protection?.purview !== 'off') {
       return yes(
@@ -193,11 +219,11 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
     return (calls ? yes : partly)(
       calls ? 'Each call' : 'Answers only',
       `Defender can search the same records as Purview${calls ? '' : ', so single calls are missing there too'}. An administrator switches on its Microsoft 365 connector first.`,
-      { source: isManaged(s.path) && s.registered ? SOURCES.byo : SOURCES.defenderConnector },
+      { source: isManaged(s.path) && s.method !== 'connected' ? SOURCES.byo : SOURCES.defenderConnector },
     );
   },
 
-  activity: ({ path, kind, registered }) => {
+  activity: ({ path, kind, method }) => {
     const counts =
       'Calls, programs and errors of the last 30 days, on the Activity tab of the system in the admin center.';
     if (path === 'direct') {
@@ -208,9 +234,18 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
     }
     if (path === 'gateway') return no('No', "Agent 365 doesn't know your gateway, so it can't count its calls.");
     if (isManaged(path)) {
-      return registered
-        ? yes('Last 30 days', counts, { ...PREVIEW, source: SOURCES.toolsPage })
-        : unknown('Not proven', UNSEEN);
+      if (method === 'connected') {
+        return unknown(
+          'Nobody says',
+          `${PASSES_BY} Microsoft doesn't say whether the admin center counts them all the same.`,
+        );
+      }
+      return method === 'composed'
+        ? partly('Once published', `${counts} That takes a server which was published to the whole organization.`, {
+            ...PREVIEW,
+            source: SOURCES.toolsPage,
+          })
+        : yes('Last 30 days', counts, { ...PREVIEW, source: SOURCES.toolsPage });
     }
     if (kind === 'ai-gateway') return yes('Last 30 days', counts, { ...PREVIEW, source: SOURCES.apimAgent365 });
     if (kind === 'api-management') {
@@ -223,8 +258,10 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
     });
   },
 
-  requests: ({ path, kind }) => {
+  requests: ({ path, kind, method }) => {
     if (path === 'direct') return no('Supplier only', 'Nobody but the supplier sees the request arrive.');
+    if (path === 'managed' && method === 'ready')
+      return no('Supplier only', "Microsoft's gateway shows you nothing of this. Ask the supplier what they log.");
     if (path === 'managed')
       return partly(
         'At your system',
@@ -252,7 +289,7 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
       { source: SOURCES.manageServers },
     ),
 
-  approval: ({ path, registered }) => {
+  approval: ({ path, method }) => {
     if (path === 'direct') {
       return partly(
         'Only the plugin',
@@ -267,22 +304,31 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
         path === 'registered' ? { source: SOURCES.toolsGateway } : {},
       );
     }
-    return registered
-      ? yes(
-          'By an admin',
-          'The system waits under Requests in the admin center until an administrator has seen its tools, approved it and given consent.',
-          { ...PREVIEW, seen: 'On October 18 and 20, 2026.', source: SOURCES.byo },
-        )
-      : no(
-          'Nobody is asked',
-          'WIQD makes the connection right away. Only this Studio asks somebody to approve it first.',
-          {
-            source: SOURCES.wiqdConnector,
-          },
-        );
+    return {
+      connected: no(
+        'Nobody is asked',
+        'WIQD makes the connection right away. Only this Studio asks somebody to approve it first.',
+        { source: SOURCES.wiqdConnector },
+      ),
+      registered: yes(
+        'By an admin',
+        'The system waits under Requests in the admin center until an administrator has seen its tools, approved it and given consent.',
+        { ...PREVIEW, seen: 'On October 18 and 20, 2026.', source: SOURCES.byo },
+      ),
+      composed: yes(
+        'By consent',
+        'Nobody can use the server until an administrator agrees to what it may do, and puts it on the allow list of Power Platform. Publishing it to the whole organization takes an approval in the admin center too.',
+        { ...PREVIEW, seen: 'On December 29, 2026.', source: SOURCES.virtualServers },
+      ),
+      ready: partly(
+        'Allowed or blocked',
+        'Administrators allow or block each connector under Agents, Tools. Nobody approves a single connection.',
+        { source: SOURCES.coworkConnectors },
+      ),
+    }[method];
   },
 
-  inventory: ({ path, registered }) => {
+  inventory: ({ path, method }) => {
     if (path === 'direct') {
       return partly(
         'Via its plugins',
@@ -304,15 +350,28 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
         { ...PREVIEW, source: SOURCES.toolsGateway },
       );
     }
-    return registered
-      ? yes('Admin center', 'Every registered system is under Agents, Tools, with its tools.', {
-          ...PREVIEW,
-          source: SOURCES.toolsPage,
-        })
-      : unknown('Not proven', UNSEEN);
+    return {
+      connected: partly(
+        'Via its plugins',
+        'The admin center lists it once a plugin brings it, within seconds, together with the plugins that use it.',
+        { seen: 'On December 29, 2026.', source: SOURCES.manageServers },
+      ),
+      registered: yes('Admin center', 'Every registered system is under Agents, Tools, with its tools.', {
+        ...PREVIEW,
+        source: SOURCES.toolsPage,
+      }),
+      composed: yes(
+        'Admin center',
+        'It is under Agents, Tools, once a plugin brings it or it is published to the whole organization. Its maker finds it in Power Platform.',
+        { ...PREVIEW, seen: 'On December 29, 2026.', source: SOURCES.toolsPage },
+      ),
+      ready: yes('Admin center', 'Every connector that Copilot may use is under Agents, Tools.', {
+        source: SOURCES.coworkConnectors,
+      }),
+    }[method];
   },
 
-  block: ({ path, registered }) => {
+  block: ({ path, method }) => {
     if (path === 'direct') {
       return partly(
         'Plugins too',
@@ -332,20 +391,35 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
         source: SOURCES.apimAgent365,
       });
     }
-    return registered
-      ? partly(
-          'Not at once',
-          "Microsoft's gateway should then refuse every call. In our one test, in October 2026, calls still got through 20 minutes later. Blocking its tools one by one was quicker.",
-          { ...PREVIEW, source: SOURCES.byo },
-        )
-      : partly(
-          'As a connector',
-          "Cowork obeys what the admin center allows and blocks for Power Platform connectors. Whether that covers one that WIQD made isn't proven.",
-          { source: SOURCES.coworkConnectors },
-        );
+    return {
+      connected: partly(
+        'Its plugins',
+        'Block the plugins that use it. Cowork also obeys what is blocked for Power Platform connectors, but nobody has tested that for one that WIQD made.',
+        { source: SOURCES.coworkConnectors },
+      ),
+      registered: partly(
+        'Not at once',
+        "Microsoft's gateway should then refuse every call. In our one test, in October 2026, calls still got through 20 minutes later. Blocking its tools one by one was quicker.",
+        { ...PREVIEW, source: SOURCES.byo },
+      ),
+      composed: partly(
+        'Take it back',
+        'An administrator takes the server off the allow list of Power Platform, or withdraws the consent. A data policy of Power Platform blocks single connectors in it, mostly within an hour. Once the server is published, the admin center can block it too.',
+        {
+          ...PREVIEW,
+          seen: 'On December 30, 2026: a data policy stopped every call after 31 minutes. The day before, it had taken longer than 35.',
+          source: SOURCES.dataPolicies,
+        },
+      ),
+      ready: yes(
+        'Admin center',
+        "Cowork obeys what is blocked there, also for connections that people made before. The data policies of Power Platform don't apply to Cowork.",
+        { source: SOURCES.coworkConnectors },
+      ),
+    }[method];
   },
 
-  tool: ({ path, kind, registered }) => {
+  tool: ({ path, kind, method, api }) => {
     if (path === 'direct') return no('All or nothing', 'Copilot can use every tool that the server offers.');
     if (path === 'registered' && kind === 'ai-gateway') {
       return yes('Admin center', 'One by one, in the admin center or in this Studio. Your gateway enforces it.', {
@@ -368,16 +442,49 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
         source: GATEWAY_FACTS[kind].source,
       });
     }
-    return registered
-      ? yes(
-          'Admin center',
-          'One by one. It took about eight minutes when we tried it. Microsoft calls this planned for servers of your own.',
-          { ...PREVIEW, seen: 'On October 18, 2026.', source: SOURCES.manageServers },
-        )
-      : no('All or nothing', 'Copilot can use every tool that the server offers.');
+    return {
+      connected: api
+        ? partly(
+            'Chosen first',
+            'Only the operations that you approve are in the connection. Later changes take a new one.',
+            {
+              source: SOURCES.wiqdConnector,
+            },
+          )
+        : no('All or nothing', 'Copilot can use every tool that the server offers.'),
+      registered: yes(
+        'Admin center',
+        'One by one. It took about eight minutes when we tried it. Microsoft says that this works for some kinds of servers so far.',
+        { ...PREVIEW, seen: 'On October 18, 2026.', source: SOURCES.manageServers },
+      ),
+      composed: yes(
+        'Take it out',
+        'The server has only the tools that you chose. One that you take out is gone from its list within seconds. Whoever still knew its name could call it for ten more minutes.',
+        { ...PREVIEW, seen: 'On December 29, 2026.', source: SOURCES.virtualServers },
+      ),
+      ready: unknown(
+        'Nobody says',
+        'Microsoft says that single tools can be blocked for some kinds of servers, but not whether these are among them.',
+        { source: SOURCES.manageServers },
+      ),
+    }[method];
   },
 
-  person: ({ path, kind, signIn }) => {
+  person: ({ path, kind, method, builtFrom, signIn }) => {
+    if (isManaged(path) && (method === 'composed' || method === 'ready')) {
+      const accounts = accountsOf(builtFrom ?? []);
+      const each = 'Each person connects once, and nobody can do that for them.';
+      const depends = `Each connector signs in its own way. With a work account, or an own account at the supplier, the system sees the person. With a key or an app, it sees whoever that belongs to. ${each}`;
+      const more = { seen: 'On December 29, 2026.', source: SOURCES.connectors };
+      if (!accounts.length) return partly('Depends on it', depends, more);
+      if (accounts.every((a) => a === 'none'))
+        return say('moot')('No sign-in', 'The system answers anyone, so it is not told who asks.');
+      if (accounts.every((a) => a === 'key' || a === 'app' || a === 'none'))
+        return no('A key or an app', `The system sees whoever the key or the app belongs to. ${each}`, more);
+      return accounts.some((a) => a === 'key' || a === 'app')
+        ? partly('Depends on it', depends, more)
+        : yes('Yes', `People use their own accounts, so their own permissions apply. ${each}`, more);
+    }
     const who = signIn && signIn.kind !== 'unknown' ? identityOf({ path, signIn }).who : 'person';
     if (who === 'nobody') return say('moot')('No sign-in', 'The system answers anyone, so it is not told who asks.');
     if (who === 'shared') {
@@ -404,15 +511,22 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
       : partly('Not always', 'Your gateway has to pass the person on. Many sign in with one account for everybody.');
   },
 
-  threats: ({ path, kind, registered, protection }) => {
+  threats: ({ path, kind, method, protection }) => {
     if (path === 'direct') return no('No', 'Defender only checks calls that pass a gateway which asks it to.');
     if (isManaged(path)) {
-      return registered
-        ? yes('Both ways', `Defender reads what is sent and what comes back. ${RULE}`, {
-            status: 'released',
-            source: SOURCES.defenderRules,
-          })
-        : unknown('Not proven', UNSEEN);
+      if (method === 'connected')
+        return no('No', `${PASSES_BY} Only there does Defender read them.`, { source: SOURCES.defenderRules });
+      if (method === 'ready') {
+        return unknown(
+          'Nobody says',
+          'Microsoft names Work IQ and servers of your own for this check, but not the ready-made connectors.',
+          { source: SOURCES.defenderRules },
+        );
+      }
+      return yes('Both ways', `Defender reads what is sent and what comes back. ${RULE}`, {
+        status: 'released',
+        source: SOURCES.defenderRules,
+      });
     }
     if (kind === 'ai-gateway') {
       const part = checkedPart(protection, 'Defender', RULE);
@@ -434,8 +548,10 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
     });
   },
 
-  content: ({ path, kind, protection }) => {
-    if (path === 'direct') return no('No', 'Purview sees the conversation, but not what goes to the server.');
+  content: ({ path, kind, method, protection }) => {
+    const blind = 'Purview sees the conversation, but not what goes to the server.';
+    if (path === 'direct') return no('No', blind);
+    if (isManaged(path) && method === 'connected') return no('No', blind);
     if (isManaged(path)) {
       return unknown(
         'Nobody says',
@@ -479,16 +595,19 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
     );
   },
 
-  hidden: ({ path, kind, inside, simple }) => {
+  hidden: ({ path, kind, method, inside, simple }) => {
     if (path === 'extended') {
       return yes(
         'Yes, all of it',
         "Microsoft's gateway gets an address in your network. Nothing of yours faces the internet.",
-        {
-          status: 'private-preview',
-          seen: 'On October 20 and December 28, 2026.',
-          source: SOURCES.coworkNetwork,
-        },
+        { ...PREVIEW, seen: 'On October 20 and December 28, 2026.', source: SOURCES.coworkNetwork },
+      );
+    }
+    if (path === 'managed' && method === 'ready') {
+      return partly(
+        'With a data gateway',
+        'A few connectors, such as SAP ERP and Oracle, reach into your network through a data gateway that you install there. Nobody has tried that with Copilot yet.',
+        { source: SOURCES.connectors },
       );
     }
     if (isOwnGateway(path)) {
@@ -528,13 +647,18 @@ function checkedPart(protection: Protection | undefined, who: string, does: stri
   }
 }
 
-/** What a path offers in general, for a gateway of this kind. Servers behind Microsoft's gateway count as registered. */
-export const controlOf = (id: ControlId, path: PathId, kind: GatewayKind = 'ai-gateway'): Control =>
-  JUDGE[id]({ path, kind, registered: true });
+/** What a path offers in general, for a gateway of this kind, and for this way to Microsoft. */
+export const controlOf = (
+  id: ControlId,
+  path: PathId,
+  kind: GatewayKind = 'ai-gateway',
+  method: Method = 'registered',
+  api = false,
+): Control => JUDGE[id]({ path, kind, method, api });
 
-/** Everything that a path offers in general. */
-export const controlsOn = (path: PathId, kind?: GatewayKind): Controls =>
-  Object.fromEntries(CONTROLS.map(({ id }) => [id, controlOf(id, path, kind)])) as Controls;
+/** Everything that a path offers in general, for an MCP server or a REST API. */
+export const controlsOn = (path: PathId, kind?: GatewayKind, method?: Method, api = false): Controls =>
+  Object.fromEntries(CONTROLS.map(({ id }) => [id, controlOf(id, path, kind, method, api)])) as Controls;
 
 /** What one connection has in place, with its own settings. */
 export function controlsOf(
@@ -543,7 +667,9 @@ export function controlsOf(
   const setting: Setting = {
     path: c.path,
     kind: gatewayKind(c.gateway),
-    registered: isRegistered(c),
+    method: methodOf(c),
+    api: c.system.kind === 'openapi',
+    builtFrom: c.system.builtFrom,
     signIn: c.signIn,
     ...(c.gateway && isSimple(c.gateway) ? { simple: true } : {}),
     ...(c.system.reachable === 'unknown' ? {} : { inside: isInside(c) }),

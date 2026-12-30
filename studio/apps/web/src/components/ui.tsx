@@ -16,6 +16,7 @@ import {
 } from '@fluentui/react-icons';
 import {
   approvalStatus,
+  awaitsAdmin,
   type Check,
   type Connection,
   nameParts,
@@ -30,6 +31,7 @@ import {
   type CSSProperties,
   type Key,
   type ReactNode,
+  type Ref,
   useCallback,
   useEffect,
   useId,
@@ -45,6 +47,7 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   size?: 'big' | 'compact' | 'icon' | '';
   busy?: boolean;
   icon?: ReactNode;
+  ref?: Ref<HTMLButtonElement>;
 }
 
 export function Button({
@@ -80,7 +83,6 @@ export const Pill = ({ tone = '', children, title }: { tone?: Tone; children: Re
 const STATUS_TONE: Record<Status, Tone> = {
   released: 'ok',
   preview: 'warn',
-  'private-preview': 'warn',
   'not-available': 'stop',
   'not-documented': '',
 };
@@ -99,6 +101,7 @@ export function standing(c: Connection): { label: string; tone: Tone } {
   const approval = approvalStatus(c);
   if (approval === 'changed') return { label: 'Changed since approval', tone: 'warn' };
   if (approval === 'expired') return { label: 'Review overdue', tone: 'stop' };
+  if (awaitsAdmin(c)) return { label: 'Needs an admin', tone: 'warn' };
   return c.state === 'live' ? { label: 'Live', tone: 'ok' } : { label: 'Approved', tone: 'info' };
 }
 
@@ -383,18 +386,36 @@ export function useSheet<E extends HTMLElement>() {
 }
 
 /** A button that opens a short list of further actions. */
-export function Menu({ label, children }: { label: string; children: ReactNode }) {
+export function Menu({
+  label,
+  text,
+  icon = <MoreHorizontal20Regular />,
+  children,
+}: {
+  label: string;
+  /** What the button says. Without it, there is only the sign. */
+  text?: string;
+  icon?: ReactNode;
+  children: ReactNode;
+}) {
   const [ref, open, setOpen] = useSheet<HTMLDivElement>();
   return (
     <div className="menu" ref={ref}>
       <Button
         kind="quiet"
-        size="icon"
+        size={text ? '' : 'icon'}
         aria-label={label}
+        title={label}
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        icon={<MoreHorizontal20Regular />}
-      />
+        icon={text ? undefined : icon}
+      >
+        {text ? (
+          <>
+            {text} {icon}
+          </>
+        ) : null}
+      </Button>
       {open ? (
         <div className="sheet" onClick={() => setOpen(false)}>
           {children}

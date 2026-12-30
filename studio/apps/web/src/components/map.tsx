@@ -173,7 +173,7 @@ export function ConnectionMap({ connections }: { connections: Connection[] }) {
           </Link>
           <p className="map-head" style={{ left: hubX, top: hubY(0) - hubHeight / 2 - HEAD + 4 }}>
             <b>Five paths</b>
-            <Link to="/paths">What each lets you do</Link>
+            <Link to="/paths?view=compare">What each lets you do</Link>
           </p>
           {PATHS.map((path, i) => (
             <Link

@@ -37,15 +37,35 @@ export const Slug = z
 export const Person = z.object({ id: text(100), name: text(200), upn: text(320).default('') });
 export type Person = z.infer<typeof Person>;
 
+/** Who a connector of Power Platform signs in as, from the best to the least: the person first, nobody last. */
+export const ACCOUNTS = ['work', 'own', 'key', 'app', 'none'] as const;
+export type Account = (typeof ACCOUNTS)[number];
+
+/** What a server in Agent 365 takes tools from. For a registered one, that is the MCP server itself. */
+export const PIECES = ['connector', 'graph', 'dataverse', 'api', 'mcp'] as const;
+export const Piece = z.object({
+  /** A short name of its own. The operation of each tool that comes from it starts with this. */
+  id: z.string().regex(/^[a-z][a-z0-9-]{0,29}$/),
+  kind: z.enum(PIECES),
+  name: text(80),
+  /** What Power Platform calls a connector, such as "shared_salesforce". Or where a REST API is described, or an MCP server runs. */
+  ref: text(500).default(''),
+  /** The ways to sign in to it. A person picks one of them when they connect. */
+  accounts: z.array(z.enum(ACCOUNTS)).max(5).default([]),
+});
+export type Piece = z.infer<typeof Piece>;
+
 export const System = z.object({
   kind: z.enum(['mcp', 'openapi']),
   url: HttpsUrl,
   specUrl: OptionalUrl,
   publisher: text(120).default(''),
-  source: z.enum(['url', 'registry', 'catalog', 'import', 'gateway']).default('url'),
+  source: z.enum(['url', 'registry', 'catalog', 'import', 'gateway', 'connectors']).default('url'),
   /** What it is called in the list of systems, if somebody picked it there. */
   entry: text(60).default(''),
   reachable: z.enum(['internet', 'private', 'unknown']).default('unknown'),
+  /** What a server that was built in Agent 365 is made of, or the one connector behind a ready-made server. */
+  builtFrom: z.array(Piece).max(8).default([]),
   serverName: text(200).default(''),
   serverVersion: text(100).default(''),
   protocolVersion: text(40).default(''),
@@ -193,15 +213,18 @@ export type ConnectionInput = z.infer<typeof ConnectionInput>;
 
 /**
  * Brings a stored connection up to date. A private system behind the customer's gateway used to be a path of its own.
- * Whether Agent 365 knows that gateway is found out later. A sign-in used to know only the name of its header.
+ * Whether Agent 365 knows that gateway is found out later. A sign-in used to know only the name of its header, and no
+ * server used to be built from others.
  */
 export function upgrade<T>(stored: T): T {
-  const old = stored as { path?: string; system?: object; signIn?: { headerName?: string } };
+  const old = stored as { path?: string; system?: { builtFrom?: Piece[] }; signIn?: { headerName?: string } };
   const { headerName, ...signIn } = old.signIn ?? {};
   const keys: SecretHeader[] = headerName ? [{ name: headerName, format: '{}', asks: ['API key'] }] : [];
+  const system = { builtFrom: [], ...old.system };
   return {
     ...stored,
-    ...(old.path === 'private' ? { path: 'gateway', system: { ...old.system, reachable: 'private' } } : {}),
+    ...(old.system ? { system } : {}),
+    ...(old.path === 'private' ? { path: 'gateway', system: { ...system, reachable: 'private' } } : {}),
     ...(old.signIn ? { signIn: { keys, headers: [], tokenParameters: [], ...signIn } } : {}),
   };
 }
@@ -325,6 +348,8 @@ export const Plugin = PluginInput.extend({
   state: z.enum(['draft', 'packaged', 'deployed', 'withdrawn']),
   titleId: text(200).default(''),
   appId: text(200).default(''),
+  /** What Copilot itself calls the plugin. The page where people connect their account wants to know it. */
+  copilotId: text(200).default(''),
   shareLink: text(2000).default(''),
   deployedVersion: text(20).default(''),
   package: z
@@ -373,6 +398,8 @@ export const JOB_KINDS = [
   'plugin.deploy',
   'plugin.withdraw',
   'connector.create',
+  'server.open',
+  'server.close',
   'network.test',
   'catalog.sync',
 ] as const;
@@ -391,7 +418,8 @@ export type JobStep = z.infer<typeof JobStep>;
 export const Job = z.object({
   id: z.uuid(),
   kind: z.enum(JOB_KINDS),
-  subjectId: text(60),
+  /** The ID of what it is about, or the name that it has at Microsoft. */
+  subjectId: text(200),
   subjectName: text(200),
   state: z.enum(['queued', 'running', 'succeeded', 'failed', 'cancelled']),
   requestedBy: Person,

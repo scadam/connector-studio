@@ -5,6 +5,10 @@ import { findAz } from './tools.ts';
 
 export const ARM = 'https://management.azure.com';
 export const GRAPH = 'https://graph.microsoft.com';
+/** Power Platform keeps connectors and connections in one place, and environments in another. One token does for both. */
+export const POWER_APPS = 'https://api.powerapps.com';
+export const POWER_ENVIRONMENTS = 'https://api.bap.microsoft.com';
+const POWER_SCOPE = 'https://service.powerapps.com/.default';
 
 /** An answer from Azure or Microsoft Graph that wasn't a success. */
 export class AzureError extends Error {
@@ -133,6 +137,18 @@ export class Azure {
     return this.request<T>(GRAPH, method, path.startsWith(GRAPH) ? path : `${GRAPH}${path}`, body, headers);
   }
 
+  /** Calls Power Platform. */
+  power<T>(base: typeof POWER_APPS | typeof POWER_ENVIRONMENTS, method: string, path: string, body?: unknown) {
+    return this.request<T>(base, method, `${base}/providers${path}`, body, {}, POWER_SCOPE);
+  }
+
+  /** Calls the database of one environment. */
+  dataverse<T>(address: string, method: string, path: string, body?: unknown): Promise<T> {
+    const base = address.replace(/\/$/, '');
+    const url = `${base}/api/data/v9.2/${path}`;
+    return this.request<T>(base, method, url, body, { accept: 'application/json', prefer: 'return=representation' });
+  }
+
   async all<T>(path: string, api: string): Promise<T[]> {
     const items: T[] = [];
     let next = `${ARM}${path}${path.includes('?') ? '&' : '?'}api-version=${api}`;
@@ -160,6 +176,7 @@ export class Azure {
     url: string,
     body: unknown,
     headers: Record<string, string> = {},
+    scope = `${base}/.default`,
   ): Promise<T> {
     // The token goes only to the service that it was made for.
     if (!url.startsWith(`${base}/`)) throw new AzureError(0, 'address', 'Azure sent an unexpected address.');
@@ -169,7 +186,7 @@ export class Azure {
         response = await fetch(url, {
           method,
           headers: {
-            authorization: `Bearer ${await this.token(`${base}/.default`)}`,
+            authorization: `Bearer ${await this.token(scope)}`,
             ...(body === undefined ? {} : { 'content-type': 'application/json' }),
             ...headers,
           },

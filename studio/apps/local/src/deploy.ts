@@ -1,7 +1,8 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { cpSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { liteName } from '../../../packages/core/src/demos.ts';
 import { type Azure, AzureError, explain } from './azure.ts';
 import { type Choice, REPOSITORY, stableGuid, STUDIO, suffixFor } from './home.ts';
 import { discard, patiently, pause, SetupError } from './shell.ts';
@@ -47,7 +48,7 @@ const isStudio = (g: Group) => g.tags?.app === TAG && !g.managedBy;
 const isGoing = (g: Group) => g.properties?.provisioningState === 'Deleting';
 
 /** What setup can switch on, by the names that it writes on the resource group. */
-const OPTIONS = ['private', 'extended', 'apim', 'managed', 'studio'];
+const OPTIONS = ['private', 'extended', 'apim', 'managed', 'vendors', 'studio'];
 const optionsOf = (g: Group) => g.tags?.options?.split(' ').filter(Boolean) ?? [];
 
 /** Whether another copy of the code made this Studio, with options that this one doesn't have and would break. */
@@ -311,6 +312,107 @@ async function buildLog(azure: Azure, run: string): Promise<string> {
   } catch {
     return '';
   }
+}
+
+/**
+ * Two gateways of other vendors. Both are open source, and need no database. Kong comes from a mirror of Docker Hub that
+ * doesn't limit how often Azure may fetch it.
+ */
+const KONG = 'public.ecr.aws/docker/library/kong:3.9.5';
+const LITELLM = 'ghcr.io/berriai/litellm:v1.115.1';
+
+/** What Kong does with each call: it limits how often a person may call, and logs the name of the tool. */
+const kongConfig = (host: string) => ({
+  _format_version: '3.0',
+  services: [
+    {
+      name: 'demo-systems',
+      url: host,
+      read_timeout: 120_000,
+      routes: [
+        {
+          name: 'mcp',
+          paths: ['~/[a-z0-9]+/mcp$'],
+          strip_path: false,
+          methods: ['GET', 'POST', 'DELETE'],
+          // An answer can come in pieces, so nothing is held back.
+          request_buffering: false,
+          response_buffering: false,
+        },
+      ],
+      plugins: [
+        {
+          name: 'rate-limiting',
+          config: { minute: 60, policy: 'local', limit_by: 'header', header_name: 'authorization' },
+        },
+        {
+          name: 'correlation-id',
+          config: { header_name: 'x-correlation-id', generator: 'uuid', echo_downstream: true },
+        },
+        {
+          name: 'post-function',
+          config: {
+            access: [
+              "local b = kong.request.get_body('application/json') if type(b) == 'table' and b.method then kong.log.set_serialize_value('mcp.method', b.method) if type(b.params) == 'table' then kong.log.set_serialize_value('mcp.tool', b.params.name) end end",
+            ],
+          },
+        },
+        {
+          name: 'file-log',
+          config: {
+            path: '/dev/stdout',
+            // Headers hold the person's token, and the rest says nothing about a call.
+            custom_fields_by_lua: Object.fromEntries(
+              ['request.headers', 'response.headers', 'route', 'service', 'tries'].map((k) => [k, 'return nil']),
+            ),
+          },
+        },
+      ],
+    },
+  ],
+});
+
+/** Each demo system as a server of LiteLLM. "True passthrough" hands the person's own token on, untouched. */
+const litellmConfig = (host: string, demos: { id: string; product: string }[]) => ({
+  general_settings: { master_key: 'os.environ/LITELLM_MASTER_KEY' },
+  litellm_settings: { telemetry: false },
+  mcp_servers: Object.fromEntries(
+    demos.map(({ id, product }) => [
+      id,
+      {
+        url: `${host}/${id}/mcp`,
+        transport: 'http',
+        auth_type: 'true_passthrough',
+        description: `${product} with made-up data`,
+        ...(liteName(id) === id ? {} : { alias: liteName(id) }),
+      },
+    ]),
+  ),
+});
+
+/** What the gateways of other vendors need. The key of LiteLLM stays the same, because Agent 365 may use it already. */
+export async function vendorGateways(azure: Azure, choice: Choice, domain: string): Promise<Record<string, string>> {
+  const host = `https://ca-demo-systems.${domain}`;
+  const file = join(STUDIO, 'packages', 'core', 'data', 'demos.json');
+  const demos = JSON.parse(readFileSync(file, 'utf8')) as { id: string; product: string }[];
+  type Secrets = { value: { name: string; value: string }[] };
+  const known = await azure.find(
+    azure.arm<Secrets>(
+      'POST',
+      `${groupId(choice)}/providers/Microsoft.App/containerApps/ca-litellm/listSecrets`,
+      {},
+      {
+        api: '2024-03-01',
+      },
+    ),
+  );
+  return {
+    kongImage: KONG,
+    kongConfig: JSON.stringify(kongConfig(host)),
+    litellmImage: LITELLM,
+    litellmConfig: JSON.stringify(litellmConfig(host, demos)),
+    litellmKey: known?.value.find((s) => s.name === 'key')?.value ?? `sk-${randomBytes(24).toString('hex')}`,
+  };
 }
 
 export interface CallLogTarget {

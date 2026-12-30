@@ -5,7 +5,7 @@ import {
   type Connection,
   isPublished,
   isReady,
-  isRegistered,
+  isInAgent365,
   isWhole,
   type PointId,
   pointsOf,
@@ -68,7 +68,7 @@ export function RouteView({ c }: { c: Connection }) {
   /** The stop that people look into. Empty while the route is told in plain words. */
   const [point, setPoint] = useState<PointId | ''>('');
   const published = isPublished(c);
-  const joined = c.path === 'extended' && !isRegistered(c);
+  const joined = c.path === 'extended' && !isInAgent365(c);
   const logged = published;
   /** The call that was just sent, here or on another page, and that may not be in the log yet. */
   const [awaited, setAwaited] = useState(() => {
@@ -118,7 +118,7 @@ export function RouteView({ c }: { c: Connection }) {
     if (logged) setTimeout(() => reload('calls-24'), 12_000);
   });
 
-  if (c.path === 'managed' && !isRegistered(c)) {
+  if (c.path === 'managed' && !isInAgent365(c)) {
     return (
       <div className="route single">
         <section className="glass pad fill route-panel">
@@ -164,7 +164,7 @@ export function RouteView({ c }: { c: Connection }) {
   const titleOf = (name: string) => toolTitle(c.tools.find((t) => t.name === name) ?? { title: '', name });
   const canBuild = me.rights.includes('build');
   // The Studio holds a sign-in for an Azure gateway and for Agent 365. Elsewhere it can only call what needs none.
-  const callsAlone = isRegistered(c) || (isReady(c) && c.signIn.kind === 'none');
+  const callsAlone = isInAgent365(c) || (isReady(c) && c.signIn.kind === 'none');
   const canSend = canBuild && (published ? Boolean(c.deployed) : callsAlone);
   const who = seen?.exchanges[0]?.caller ?? entry;
   const nothing = own
