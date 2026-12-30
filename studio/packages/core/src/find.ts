@@ -157,10 +157,13 @@ export function findSystems(all: readonly FoundSystem[], text: string): { found:
     // Somebody who looks for "Atlassian" should find that name, although the demo is called "Jira".
     return best ? [{ system: isSame(best.name, s.name) ? s : { ...s, name: best.name }, fit: best.fit }] : [];
   });
-  const found = named.sort((a, b) => a.fit - b.fit || easiest(a.system, b.system)).map((n) => n.system);
-  if (found.length < FEW) {
+  named.sort((a, b) => a.fit - b.fit || easiest(a.system, b.system));
+  // Who types the name of something that Copilot can't use yet wants to know that. In any other search, it comes last.
+  const useless = (n: { system: FoundSystem; fit: number }) => n.fit > 0 && !n.system.ways.some(canTake);
+  const found = named.filter((n) => !useless(n)).map((n) => n.system);
+  if (named.length < FEW) {
     const words = text.trim().toLowerCase().split(/\s+/);
-    const known = new Set(found.map((s) => s.key));
+    const known = new Set(named.map((n) => n.system.key));
     const about = all.filter(
       (s) =>
         !known.has(s.key) &&
@@ -171,5 +174,6 @@ export function findSystems(all: readonly FoundSystem[], text: string): { found:
     );
     found.push(...about.sort(easiest));
   }
+  found.push(...named.filter(useless).map((n) => n.system));
   return found.length ? { found, guessed: false } : { found: closeTo(all, (s) => s.name, text), guessed: true };
 }

@@ -46,8 +46,9 @@ const NOTHING: { found: FoundSystem[]; guessed: boolean } = { found: [], guessed
 const isAddress = (text: string) => /^https?:\/\//i.test(text) || /^[\w-]+(\.[\w-]+)+(\/|:|$)/.test(text);
 
 /**
- * What somebody may mean, while they type: everything that is connected or in one of the lists, then what the public
- * registry has. The lists are large, so they load with the first letter, or right away with `eager`.
+ * What somebody may mean, while they type: everything that is connected or in one of the lists. Nobody has checked what
+ * the public registry has, so it only helps out when the lists have nothing with that name. The lists are large, so they
+ * load with the first letter, or right away with `eager`.
  */
 function useFound(text: string, eager = false) {
   const term = text.trim();
@@ -71,7 +72,7 @@ function useFound(text: string, eager = false) {
   );
   const { found, guessed } = useMemo(() => (all && !isAddress(term) ? findSystems(all, term) : NOTHING), [all, term]);
   const [listed, setListed] = useState<{ term: string; servers: RegistryServer[] }>({ term: '', servers: [] });
-  const asks = term.length > 2 && !isAddress(term);
+  const asks = all !== null && term.length > 2 && !isAddress(term) && (guessed || !found.length);
   useEffect(() => {
     if (!asks) return;
     let current = true;

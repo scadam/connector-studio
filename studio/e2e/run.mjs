@@ -458,7 +458,7 @@ const SCREENS = [
   { name: 'home-find', path: '/', act: findSystem('sales', /^Salesforce/) },
   { name: 'home-find-many', path: '/', act: findSystem('sap', 'See all') },
   { name: 'home-find-guess', path: '/', act: findSystem('workdya', /^Workday/) },
-  { name: 'home-find-registry', path: '/', act: findSystem('north', /^Northwind Stock/) },
+  { name: 'home-find-registry', path: '/', act: findSystem('northwind', /^Northwind Stock/) },
   { name: 'home-find-none', path: '/', act: findSystem('zzzzzz', "We don't know a system") },
   { name: 'home-find-address', path: '/', act: findSystem('https://mcp.contoso.com/mcp', 'That is an address') },
   // Every way to it, and the workspace that it goes into.

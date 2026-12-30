@@ -62,6 +62,14 @@ describe('one search for every list', () => {
     expect(names('hr')).not.toContain('Ahrefs');
   });
 
+  it('puts what nobody can connect last, unless that is what somebody asked for', () => {
+    const possible = find('finance').found.map((s) => s.ways.some(canTake));
+    expect(possible).toContain(false);
+    expect(possible.indexOf(false)).toBeGreaterThan(possible.lastIndexOf(true));
+    const [figma] = find('figma').found;
+    expect([figma!.name, figma!.ways.some(canTake)]).toEqual(['Figma', false]);
+  });
+
   it('guesses what somebody meant, and finds nothing for nonsense', () => {
     expect(find('saleforce')).toMatchObject({ guessed: true, found: [{ name: 'Salesforce' }, {}] });
     expect(find('zzzz').found).toEqual([]);
