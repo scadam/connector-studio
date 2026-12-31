@@ -398,9 +398,19 @@ export function useSpare<E extends HTMLElement>(boxes = '') {
   useLayoutEffect(arrange);
   useEffect(() => {
     if (!ref.current) return;
-    const observer = new ResizeObserver(arrange);
+    let next = 0;
+    // Text whose size depends on the room around it takes up to two frames to get its new height.
+    const settle = (frames: number) => {
+      arrange();
+      cancelAnimationFrame(next);
+      if (frames) next = requestAnimationFrame(() => settle(frames - 1));
+    };
+    const observer = new ResizeObserver(() => settle(3));
     observer.observe(ref.current);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(next);
+    };
   }, [arrange]);
   return ref;
 }
