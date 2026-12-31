@@ -23,7 +23,7 @@ After that, [the demo script](DEMO.md) shows you what to do with it. [If somethi
 - [ ] An **Azure subscription** in the same tenant, where this account is an **Owner**.
 - [ ] A **Microsoft 365 Copilot license** for this account. Cowork, Autopilot and Code also need usage-based billing.
 - [ ] **A PC** with Windows, macOS or Linux, for this hour only. Afterwards, everything runs in Azure.
-- [ ] About **$110 a month** while it runs, or $80 without the private system. Kong and LiteLLM add $25.
+- [ ] About **$135 a month** while everything runs. It's $30 less without the private system, and $25 less without Kong and LiteLLM.
 
 **Do you want path 5,** where Copilot reaches a system inside your own network? Then get [Microsoft's module for it](vendor/README.md) first. You can also add it later.
 

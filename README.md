@@ -10,6 +10,7 @@ It's for customers and for Microsoft's solution engineers who want to get from *
 
 | Start here | |
 | --- | --- |
+| **[See what it does](https://scott-adams.ai/connector-studio/)** | One page with pictures, where you follow a question on each of the five paths |
 | **[Set it up](SETUP.md)** | Step by step, from the code to the running standard demo. An hour, most of it waiting |
 | **[Show a demo](DEMO.md)** | A simple script for ten minutes |
 | **[Architecture](ARCHITECTURE.md)** | What runs where, which way a call takes, and known limits |
@@ -74,7 +75,7 @@ They don't all sign in the same way. With four in ten, each person uses an accou
 ## Good to know
 
 - **Use a demo or test tenant.** Setup agrees permissions for the whole tenant. [Here is the list](SECURITY.md#permissions). And WIQD, which deploys the plugins, is for tests and demos too.
-- **It costs about $110 a month** while it runs, and one button removes everything.
+- **It costs about $135 a month** while everything runs. You can leave parts out, and one button removes it all.
 - **It's an example, not a Microsoft product,** and not part of Microsoft Copilot Studio. It comes without support and can change at any time.
 - **Nothing runs on your PC.** You need one to set it up, and to update or remove it.
 - **The 17 demo systems aren't the real ones.** They look and work like Workday, SAP S/4HANA, ServiceNow and others, with made-up records. They have no link to the companies whose names they carry. All product names belong to their owners.
