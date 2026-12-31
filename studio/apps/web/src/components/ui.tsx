@@ -35,6 +35,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -364,6 +365,44 @@ export function Dialog({
       </div>
     </div>
   );
+}
+
+/**
+ * Shows what a page can do without only where it has room. Such a part says with `data-spare` how much it matters: the
+ * higher the number, the sooner it gets the room. This measures the result, because no rule about window sizes can know
+ * how long the words are. With `boxes`, it does so for several boxes side by side, which then all leave out the same.
+ */
+export function useSpare<E extends HTMLElement>(boxes = '') {
+  const ref = useRef<E>(null);
+  const arrange = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    const parts = [...el.querySelectorAll<HTMLElement>('[data-spare]')];
+    const measured = boxes ? [...el.querySelectorAll(boxes)] : [el];
+    /** Whether everything ends above the margin at the bottom. What the styles hide takes no room. */
+    const fits = (box: Element) => {
+      const end = box.getBoundingClientRect().bottom - parseFloat(getComputedStyle(box).paddingBottom);
+      return [...box.children]
+        .map((child) => child.getBoundingClientRect())
+        .every(({ height, bottom }) => !height || bottom <= end + 1);
+    };
+    const show = (some: HTMLElement[], on: boolean) => some.forEach((part) => (part.hidden = !on));
+    show(parts, false);
+    for (const turn of [...new Set(parts.map((p) => p.dataset.spare!))].sort().reverse()) {
+      const some = parts.filter((p) => p.dataset.spare === turn);
+      show(some, true);
+      if (!measured.every(fits)) show(some, false);
+    }
+  }, [boxes]);
+  // After every change of what is in it, and of its size
+  useLayoutEffect(arrange);
+  useEffect(() => {
+    if (!ref.current) return;
+    const observer = new ResizeObserver(arrange);
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, [arrange]);
+  return ref;
 }
 
 /** Something that opens over the page, and closes with Escape or a click anywhere else. */

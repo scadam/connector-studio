@@ -1,6 +1,7 @@
 import { ArrowRight16Regular, Open16Regular } from '@fluentui/react-icons';
 import {
   answersOf,
+  betweenOf,
   callsFrom,
   type Control,
   type ControlId,
@@ -21,7 +22,7 @@ import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { Mark } from '../components/controls.tsx';
 import { PathPicture } from '../components/paths.tsx';
-import { Note, Paged, PathTile, StatusPill, Tabs } from '../components/ui.tsx';
+import { Note, Paged, PathTile, StatusPill, Tabs, useSpare } from '../components/ui.tsx';
 import { api } from '../lib/api.ts';
 import { aboutOption, bestOf, pluginOf, startOf } from '../lib/examples.ts';
 import { day } from '../lib/format.ts';
@@ -43,6 +44,7 @@ export function Options() {
   const view = (['answers', 'beside'] as const).find((v) => v === params.get('view')) ?? 'short';
   const [other, setOther] = useState('');
   const [picked, setPicked] = useState<ControlId>(ROWS[0]!.id);
+  const about = useSpare<HTMLElement>();
   const set = (next: { id?: string; view?: View }) => {
     const to = { id: option.id, view, ...next };
     setParams({ topic: 'options', id: to.id, ...(to.view === 'short' ? {} : { view: to.view }) }, { replace: true });
@@ -75,7 +77,7 @@ export function Options() {
           )}
         />
       </section>
-      <section className="card pad fill option-about" aria-live="polite">
+      <section className="card pad fill option-about" aria-live="polite" ref={about}>
         <div className="row">
           <PathTile path={option.path} />
           <span className="grow">
@@ -83,7 +85,7 @@ export function Options() {
               {option.title}
             </h2>
             <span className="row small muted">
-              Path {numberOf(option.path)}: {PATH_FACTS[option.path].title}
+              Path {numberOf(option.path)}: {betweenOf(option.path, option.method).title}
               <StatusPill status={aboutOption(option).status} />
             </span>
           </span>
@@ -150,8 +152,8 @@ function InShort({ option, onAsk }: { option: Option; onAsk: (id: ControlId) => 
   const rows = [...ROWS].sort((a, b) => FIRST[answers[a.id].has] - FIRST[answers[b.id].has]);
   return (
     <>
-      <div className={`option-picture ${warning ? 'tall-only' : ''}`}>
-        <PathPicture path={option.path} />
+      <div className="option-picture" data-spare="2">
+        <PathPicture path={option.path} made={option.method === 'connected'} />
       </div>
       <p>{line}</p>
       <dl className="option-facts">
@@ -165,7 +167,7 @@ function InShort({ option, onAsk }: { option: Option; onAsk: (id: ControlId) => 
             ['Cost', cost],
           ] as const
         ).map(([name, value]) => (
-          <div key={name} className={/^(Good for|Works in)$/.test(name) ? 'rare' : ''}>
+          <div key={name} {...(/^(Good for|Works in)$/.test(name) ? { className: 'rare', 'data-spare': 3 } : {})}>
             <dt>{name}</dt>
             <dd className="clip-3" title={value}>
               {value}
@@ -188,7 +190,7 @@ function InShort({ option, onAsk }: { option: Option; onAsk: (id: ControlId) => 
         </ul>
       </section>
       {fits.length ? (
-        <div className="tall-only">
+        <div className="good-to-know" data-spare="1">
           <h3>Good to know</h3>
           <ul className="extras">
             {fits.slice(0, 4).map((x) => (

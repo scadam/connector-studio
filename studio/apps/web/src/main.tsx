@@ -11,6 +11,7 @@ import './styles/demo.css';
 import './styles/workspaces.css';
 import './styles/show.css';
 import './styles/guide.css';
+import './styles/middle.css';
 import './styles/narrow.css';
 
 createRoot(document.getElementById('root')!).render(

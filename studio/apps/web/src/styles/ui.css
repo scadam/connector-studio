@@ -164,6 +164,11 @@
   gap: 12px;
 }
 
+/* Whatever else a rule says about how it is shown. See useSpare. */
+[data-spare][hidden] {
+  display: none !important;
+}
+
 /* Everything in one line, also on a small laptop */
 @media (min-width: 1100px) and (max-width: 1420px) {
   .bar {
@@ -186,7 +191,7 @@
 }
 
 /* The sign alone stands for the name here. */
-@media (min-width: 1100px) and (max-width: 1160px) {
+@media (min-width: 1100px) and (max-width: 1199px) {
   .brand > a > span {
     display: none;
   }
@@ -237,6 +242,8 @@ button.avatar {
   min-height: 0;
   padding: 20px 28px 22px;
   display: grid;
+  /* Never wider than the window, whatever is in it */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   gap: 16px;
 }
@@ -886,7 +893,7 @@ a.item:hover {
   }
 }
 
-@container (max-width: 760px) {
+@container (max-width: 840px) {
   .flow.across .link {
     flex: 0 0 16px;
     min-width: 16px;
@@ -996,7 +1003,7 @@ a.item:hover {
   display: none;
 }
 
-@container (max-width: 760px) {
+@container (max-width: 800px) {
   .fence-label .long {
     display: none;
   }
@@ -1107,7 +1114,7 @@ a.item:hover {
 }
 
 /* Phones, short windows and high zoom: one column, and the page may scroll. */
-@media (max-width: 559px), (max-height: 579px), (max-width: 1099px) and (max-height: 859px) {
+@media (max-width: 559px), (min-width: 1100px) and (max-height: 579px) {
   .app {
     height: auto;
     min-height: 100dvh;

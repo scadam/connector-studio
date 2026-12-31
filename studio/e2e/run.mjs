@@ -1,6 +1,6 @@
 // Walks every screen at common window sizes in a real browser. Fails if anything scrolls, is cut off, overlaps the
 // window edge, logs an error or breaks an accessibility rule.
-// Usage: node e2e/run.mjs [--shots <folder>] [--only <name>,<name>] [--size 1280x640]
+// Usage: node e2e/run.mjs [--shots <folder>] [--only <name>,<name>] [--size 1280x640] [--between] [--port 8892]
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -31,6 +31,8 @@ const shots = argument('shots');
 const only = argument('only').split(',');
 /** Tests one window size, such as 1280x640. It may be one that isn't in the list below. */
 const size = argument('size');
+/** Each window size has a Studio of its own, from this port on. A second run at the same time needs other ones. */
+const firstPort = Number(argument('port') || 8792);
 const MAIN = '40000000-0000-4000-8000-000000000001';
 /** A REST API that needs no sign-in. */
 const PRICES = '40000000-0000-4000-8000-000000000003';
@@ -67,6 +69,14 @@ const SIZES = [
   [1920, 950],
   // A panel beside other work.
   [629, 1259],
+];
+
+/** Tests the windows in between instead, which people get when they drag one. */
+const between = process.argv.includes('--between');
+const BETWEEN = [
+  ...Array.from({ length: 24 }, (_, i) => 1100 + i * 37).flatMap((w) => [660, 860, 1105].map((h) => [w, h])),
+  // Half of a monitor, and a panel beside other work
+  ...Array.from({ length: 8 }, (_, i) => 620 + i * 66).flatMap((w) => [720, 900, 1080, 1260].map((h) => [w, h])),
 ];
 
 const click = (name) => (page) => page.getByRole('button', { name, exact: false }).first().click();
@@ -247,6 +257,17 @@ const withEmptyWorkspace = async (page) => {
     await route.fulfill({ json: { ...overview, workspaces } });
   });
 };
+/** Somebody's own workspace with a demo and a plugin, but no questions yet. No other one has so many buttons in a row. */
+const withMostButtons = async (page) => {
+  await page.route('**/api/overview', async (route) => {
+    const overview = await (await route.fetch()).json();
+    const connections = overview.connections.map((c) => (c.id === MAIN ? { ...c, demo: 'concur' } : c));
+    const { id } = overview.plugins.find((p) => p.state === 'deployed');
+    const own = { name: 'Test', about: '', asks: [], connections: [MAIN], plugins: [id] };
+    const workspaces = overview.workspaces.map((w) => ({ ...w, ...own }));
+    await route.fulfill({ json: { ...overview, connections, workspaces } });
+  });
+};
 /** The tile of a workspace on Home, whether it's there already or ready-made. */
 const tile = (page, name) => page.locator('.space', { hasText: name });
 /** Types into the search on Home, and waits for a result, or for what it says. */
@@ -285,7 +306,7 @@ const beginDemo = async (page) => {
 };
 /** Carries on with it until everything is there. */
 const finishDemo = async (page) => {
-  await page.getByRole('button', { name: 'Add what is missing' }).click();
+  await page.getByRole('button', { name: /^(Add what is missing|Create it)$/ }).click();
   await page.getByText('is ready').first().waitFor({ timeout: 90_000 });
 };
 /** Opens the list of further actions for one workspace, and picks one of them. */
@@ -540,6 +561,12 @@ const SCREENS = [
     ),
   },
   {
+    name: 'story-buttons',
+    path: `/?workspace=${WORKSPACE}`,
+    before: withMostButtons,
+    act: (p) => p.getByRole('button', { name: 'Add questions' }).waitFor(),
+  },
+  {
     name: 'story-empty',
     path: `/?workspace=${WORKSPACE}`,
     before: withEmptyWorkspace,
@@ -568,10 +595,16 @@ const SCREENS = [
     act: (p) => p.getByRole('dialog').getByRole('listitem').first().waitFor(),
   })),
   { name: 'workspace-begins', path: '/workspaces?create=customer-call', act: beginDemo },
-  { name: 'workspace-ready', path: '/workspaces?create=customer-call', act: finishDemo },
-  { name: 'workspace-again', path: '/workspaces', act: onWorkspace('Before the customer call', /Start the story/) },
+  { name: 'workspace-ready', path: '/workspaces?create=customer-call', act: finishDemo, follows: true },
+  {
+    name: 'workspace-again',
+    follows: true,
+    path: '/workspaces',
+    act: onWorkspace('Before the customer call', /Start the story/),
+  },
   {
     name: 'workspace-remove',
+    follows: true,
     path: '/workspaces',
     act: async (p) => (
       await onWorkspace('Before the customer call', 'Remove it')(p),
@@ -632,7 +665,7 @@ const SCREENS = [
       await p.locator('.app').waitFor();
     },
   },
-  { name: 'home-over', path: '/', act: (p) => p.getByRole('link', { name: /Microsoft's gateway, private/ }).hover() },
+  { name: 'home-over', path: '/', act: (p) => p.getByRole('link', { name: /Agent 365 Gateway, private/ }).hover() },
   { name: 'home-without-wiqd', path: '/', before: withoutWiqd() },
   // The Guide
   { name: 'guide', path: '/guide' },
@@ -768,7 +801,7 @@ const SCREENS = [
     name: 'demo-create-inside',
     path: '/systems/workday?create',
     act: async (p) => (
-      await p.getByRole('radio', { name: /Microsoft's gateway, private/ }).click(),
+      await p.getByRole('radio', { name: /Agent 365 Gateway, private/ }).click(),
       await p.getByText('WIQD creates it').waitFor()
     ),
   },
@@ -789,7 +822,7 @@ const SCREENS = [
     name: 'demo-create-registered',
     path: '/systems/workday?create',
     act: async (p) => (
-      await p.getByRole('radio', { name: /Microsoft's gateway For/ }).click(),
+      await p.getByRole('radio', { name: /Agent 365 Gateway For/ }).click(),
       await p.getByLabel('How', { exact: true }).selectOption({ label: 'Registered in Agent 365' }),
       await p.getByText('After that, an administrator approves it').waitFor()
     ),
@@ -1354,7 +1387,10 @@ const SCREENS = [
 function inspect() {
   const problems = [];
   const page = document.scrollingElement;
-  const { innerWidth: w, innerHeight: h } = window;
+  const { innerWidth: w, innerHeight } = window;
+  // A narrow window that isn't tall may scroll down. Everything on the page has to be within its height then.
+  const h =
+    w < 1100 && innerHeight < 1259 ? Math.max(innerHeight, document.querySelector('.app').clientHeight) : innerHeight;
   if (page.scrollHeight > h + 1 || page.scrollWidth > w + 1) {
     problems.push(`the page scrolls: ${page.scrollWidth}x${page.scrollHeight} in ${w}x${h}`);
   }
@@ -1362,6 +1398,8 @@ function inspect() {
     const cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/).slice(0, 2).join('.') : '';
     return `${el.tagName.toLowerCase()}${cls ? `.${cls}` : ''} "${(el.textContent ?? '').trim().slice(0, 40)}"`;
   };
+  /** In a low, narrow window, a long dialog scrolls inside. Then its parts may be anywhere. */
+  const inScroll = (el) => h > innerHeight && el.closest('.dialog') && !el.matches('.dialog');
   const shortened = (el) =>
     el.closest('.clip, .clip-2, .clip-3, .clip-4, .clip-6, .map-system, .answer, .code, svg, select, textarea');
   /** Part of a line that ends in "…" when it is too long. The line itself is measured instead. */
@@ -1377,12 +1415,13 @@ function inspect() {
   for (const el of document.querySelectorAll('#root *, .tip:popover-open, .tip:popover-open *')) {
     const style = getComputedStyle(el);
     if (style.visibility === 'hidden' || style.display === 'none' || el.closest('[aria-hidden="true"], .sr')) continue;
-    if (inLine(el) || flows(el)) continue;
+    if (inLine(el) || flows(el) || inScroll(el)) continue;
     // Text for screen readers only.
     if (style.clipPath.startsWith('inset(50%')) continue;
     const scrolls = /(auto|scroll)/.test(style.overflowY + style.overflowX);
     if (
       scrolls &&
+      !(h > innerHeight && el.matches('.dialog')) &&
       (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1) &&
       !el.matches('textarea, .code')
     ) {
@@ -1390,7 +1429,9 @@ function inspect() {
     }
     const box = el.getBoundingClientRect();
     if (box.width < 1 || box.height < 1) continue;
-    if (box.right > w + 1 || box.bottom > h + 1 || box.left < -1 || box.top < -1) {
+    // What floats above the page doesn't move with it.
+    const end = el.closest('.veil, .toasts, .tip') ? innerHeight : h;
+    if (box.right > w + 1 || box.bottom > end + 1 || box.left < -1 || box.top < -1) {
       if (!el.closest('.petal, svg'))
         problems.push(`outside the window: ${label(el)} at ${Math.round(box.right)}x${Math.round(box.bottom)}`);
     }
@@ -1417,6 +1458,7 @@ function inspect() {
     '.card, .glass, .path-card, .item, .panel, .finding, .dialog, .line, .option, .piece, .cards > section',
   )) {
     const outer = card.getBoundingClientRect();
+    if (h > innerHeight && card.matches('.dialog')) continue;
     // A dialog floats above the page, also when a card opened it.
     const floats = (el) => el.closest('.veil') !== card.closest('.veil');
     for (const el of card.querySelectorAll('*')) {
@@ -1562,6 +1604,58 @@ async function studio(port) {
   return { base, stop: () => server.kill() };
 }
 
+/** Drags the window through all sizes in between, on each of these screens. Returns how many of them have problems. */
+async function dragThrough(browser, screens, port) {
+  const { base, stop } = await studio(port);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 780 }, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  let failed = 0;
+  for (const screen of screens) {
+    const found = new Map();
+    try {
+      await page.setViewportSize({ width: 1440, height: 780 });
+      await screen.before?.(page);
+      await page.goto(`${base}${screen.path}`, { waitUntil: 'networkidle' });
+      await screen.act?.(page);
+      for (const [width, height] of BETWEEN) {
+        await page.setViewportSize({ width, height });
+        let problems = [];
+        // The page needs a moment to arrange itself anew. What is wrong only until then doesn't count.
+        for (const pause of [80, 400, 1200]) {
+          await page.waitForTimeout(pause);
+          await page.evaluate(() =>
+            Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))),
+          );
+          problems = await page.evaluate(inspect);
+          if (!problems.length) break;
+        }
+        for (const problem of problems) {
+          const kind = problem.replace(/\d+/g, 'n');
+          found.set(kind, [...(found.get(kind) ?? []), { problem, at: `${width}x${height}` }]);
+        }
+      }
+    } catch (error) {
+      found.set('error', [{ problem: `could not be tested: ${error.message.split('\n')[0]}`, at: '' }]);
+    }
+    if (found.size) {
+      failed++;
+      const lines = [...found.values()].map(
+        (all) =>
+          `${all[0].problem}, at ${all.length} sizes: ${all
+            .map((x) => x.at)
+            .slice(0, 6)
+            .join(' ')}`,
+      );
+      console.log(`\n✗ ${screen.name}\n  ${lines.slice(0, 8).join('\n  ')}`);
+    }
+    await page.evaluate(() => localStorage.clear()).catch(() => undefined);
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  }
+  await context.close();
+  stop();
+  return failed;
+}
+
 /** Goes through all screens in one window size. Returns how many of them have problems. */
 async function walkThrough(browser, [width, height], port) {
   const { base, stop } = await studio(port);
@@ -1634,7 +1728,13 @@ try {
   if (shots) mkdirSync(shots, { recursive: true });
   const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'msedge' });
   const sizes = size ? [size.split('x').map(Number)] : SIZES;
-  const failed = (await Promise.all(sizes.map((s, i) => walkThrough(browser, s, 8792 + i)))).reduce((a, b) => a + b, 0);
+  // Those that carry on where another one stopped can't be tested by themselves.
+  const wanted = SCREENS.filter((s) => !s.setup && !s.follows && only.some((name) => s.name.includes(name)));
+  const every = (n) => wanted.filter((_, i) => i % sizes.length === n);
+  const walks = sizes.map((s, i) =>
+    between ? dragThrough(browser, every(i), firstPort + i) : walkThrough(browser, s, firstPort + i),
+  );
+  const failed = (await Promise.all(walks)).reduce((a, b) => a + b, 0);
   await browser.close();
   console.log(failed ? `\n${failed} screens have problems.` : '\nAll screens fit at every size.');
   process.exit(failed ? 1 : 0);

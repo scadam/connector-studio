@@ -442,8 +442,8 @@ textarea.input {
   animation: rise 0.32s var(--ease) backwards;
 }
 
-/* On phones, in short windows or at very high zoom, people can scroll. Everything stays reachable. */
-@media (max-width: 559px), (max-height: 579px), (max-width: 1099px) and (max-height: 859px) {
+/* On phones, in short or narrow windows and at very high zoom, people can scroll. Everything stays reachable. */
+@media (max-width: 559px), (max-height: 579px), (max-width: 1099px) and (max-height: 1258px) {
   body {
     overflow: auto;
   }

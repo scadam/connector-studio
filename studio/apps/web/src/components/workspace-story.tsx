@@ -38,9 +38,12 @@ function useRoom(count: number) {
   });
   useEffect(() => {
     set({ from: 0, room: count });
-    const again = () => set((s) => ({ ...s, room: count }));
-    addEventListener('resize', again);
-    return () => removeEventListener('resize', again);
+    const around = column.current?.parentElement;
+    if (!around) return;
+    // A window tells about its new size before the page has it, so this watches the space around the column instead.
+    const observer = new ResizeObserver(() => set((s) => ({ ...s, room: count })));
+    observer.observe(around);
+    return () => observer.disconnect();
   }, [count]);
   return { column, from, room, start };
 }

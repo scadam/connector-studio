@@ -1,0 +1,144 @@
+/* A window a little narrower than a small laptop, such as half of a wide monitor: the same pages, with less air. */
+@media (min-width: 1100px) and (max-width: 1279px) {
+  .screen {
+    padding-inline: 20px;
+  }
+
+  .pad {
+    padding: 14px 16px;
+  }
+
+  .head {
+    gap: 10px;
+  }
+
+  .tabs button {
+    padding-inline: 10px;
+  }
+
+  .systems-filters .tabs button {
+    padding-inline: 8px;
+    font-size: 13px;
+  }
+
+  .area-pick {
+    flex: 0 1 200px;
+    min-width: 130px;
+  }
+
+  .wishes {
+    grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .wish-group {
+    grid-template-columns: 92px minmax(0, 1fr);
+    column-gap: 10px;
+  }
+
+  .wish-group > div {
+    gap: 6px;
+  }
+
+  .wish {
+    gap: 6px;
+    padding-right: 11px;
+    font-size: 13.5px;
+  }
+}
+
+/* Of the five steps, only the current one has room for its name. Screen readers still hear them all. */
+@media (min-width: 1100px) and (max-width: 1179px) {
+  .steps button:not([aria-current]) span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .steps button {
+    position: relative;
+    padding: 0 7px;
+  }
+
+  .steps [aria-current] {
+    padding-right: 13px;
+  }
+}
+
+/* Low as well */
+@media (min-width: 1100px) and (max-width: 1279px) and (max-height: 740px) {
+  .pad {
+    padding: 11px 14px;
+  }
+
+  .step-grid {
+    gap: 5px;
+  }
+
+  .finding,
+  .picked {
+    min-height: 54px;
+    padding-block: 5px;
+  }
+
+  .thirds > section {
+    gap: 4px;
+  }
+
+  .thirds .facts > div {
+    padding-block: 3px;
+  }
+
+  .wish-list {
+    gap: 8px;
+  }
+
+  .wish-group {
+    padding-top: 8px;
+  }
+
+  .wish-group > div {
+    gap: 5px;
+  }
+
+  .wish {
+    min-height: 29px;
+    padding-block: 2px;
+    font-size: 13px;
+  }
+
+  .signins > section {
+    gap: 8px;
+  }
+
+  .signin-way .facts > div {
+    grid-template-columns: 96px minmax(0, 1fr);
+    padding-block: 3px;
+    font-size: 13.5px;
+    line-height: 18px;
+  }
+
+  .access-step .panel {
+    gap: 5px;
+    padding: 6px 12px;
+  }
+
+  .paths .path-card {
+    gap: 5px;
+    padding: 9px 12px;
+    font-size: 13px;
+    line-height: 17px;
+  }
+
+  .path-card b {
+    font-size: 14.5px;
+    line-height: 18px;
+  }
+
+  .paths .path-card .apart > * {
+    font-size: 12.5px;
+    line-height: 16px;
+  }
+}

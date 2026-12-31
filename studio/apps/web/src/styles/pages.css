@@ -315,26 +315,45 @@
   height: 18px;
 }
 
-/* All four on one line, also on a small laptop. */
-@media (max-width: 1500px) {
-  .home-more {
-    gap: 6px;
-  }
+/* What somebody can do with a workspace. The buttons get smaller while they still fit on one line, and then take a second one. */
+.home-more {
+  container: actions / inline-size;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
 
+@container actions (max-width: 539px) {
   .home-more .chip {
     gap: 6px;
-    padding: 0 8px;
+    padding-inline: 8px;
     font-size: 13px;
+  }
+}
+
+@container actions (max-width: 469px) {
+  .home-more .chip svg {
+    display: none;
+  }
+}
+
+/* The same for five of them. No workspace has more. */
+@container actions (max-width: 679px) {
+  .home-more:has(> :nth-child(5)) .chip {
+    gap: 6px;
+    padding-inline: 8px;
+    font-size: 13px;
+  }
+}
+
+@container actions (max-width: 604px) {
+  .home-more:has(> :nth-child(5)) .chip svg {
+    display: none;
   }
 }
 
 @media (min-width: 1100px) and (max-width: 1340px) {
   .home {
     grid-template-columns: minmax(0, 41fr) minmax(0, 59fr);
-  }
-
-  .home-more .chip svg {
-    display: none;
   }
 
   .lead {
@@ -1154,13 +1173,9 @@
   line-height: 18px;
 }
 
-/* Besides the picture, the sentence and the marks, a card shows only what it has the height for. */
+/* Besides the title and the marks, a card shows what it has room for. See useSpare. */
 .path-card > * {
   flex: none;
-}
-
-.path-card :is(.caution, .path-cost, .best-for) {
-  display: none;
 }
 
 /* A single card is as wide as three, so its picture stands beside the title. */
@@ -1172,47 +1187,7 @@
   justify-content: flex-end;
 }
 
-@container (min-height: 330px) {
-  .fit-1 .path-card .best-for {
-    display: block;
-  }
-}
-
-@container (min-height: 250px) {
-  .fit-1 .path-card .path-cost {
-    display: block;
-  }
-}
-
-@container (min-height: 300px) {
-  .fit-1 .path-card .caution {
-    display: block;
-  }
-}
-
-@container (min-height: 305px) and (min-width: 600px) {
-  .fit-2 .path-card .caution {
-    display: -webkit-box;
-  }
-}
-
-@container (min-height: 340px) and (min-width: 600px) {
-  .fit-2 .path-card .path-cost {
-    display: block;
-  }
-}
-
-@container (min-height: 420px) and (min-width: 600px) {
-  .fit-2 .path-card .best-for {
-    display: block;
-  }
-}
-
 /* Two by two, there is less height for each. */
-.fit-4 .path-card .path-picture {
-  display: none;
-}
-
 @container (max-height: 439px) and (min-width: 600px) {
   .fit-4 .path-card {
     gap: 5px;
@@ -1227,49 +1202,7 @@
   }
 }
 
-@container (min-height: 440px) {
-  .fit-4 .path-card .path-picture {
-    display: flex;
-  }
-}
-
-@container (min-height: 560px) and (max-width: 1149px) {
-  .fit-4 .path-card .caution {
-    display: -webkit-box;
-  }
-}
-
-@container (min-height: 400px) and (min-width: 1150px) {
-  .fit-4 .path-card .caution {
-    display: -webkit-box;
-  }
-}
-
-@container (min-height: 520px) and (min-width: 1150px) {
-  .fit-4 .path-card .best-for {
-    display: block;
-  }
-}
-
-@container (min-height: 385px) and (min-width: 600px) {
-  .fit-3 .path-card .caution {
-    display: -webkit-box;
-  }
-}
-
-@container (min-height: 415px) and (min-width: 600px) {
-  .fit-3 .path-card .path-cost {
-    display: block;
-  }
-}
-
-@container (min-height: 500px) and (min-width: 600px) {
-  .fit-3 .path-card .best-for {
-    display: block;
-  }
-}
-
-/* A card as wide as this has room for two next to each other. */
+/* A card as wide as this has room for two marks next to each other. */
 :is(.fit-1, .fit-2) .path-card .apart {
   grid-template-columns: repeat(2, minmax(0, auto));
   justify-content: start;
@@ -1289,33 +1222,16 @@
   }
 }
 
-@container (max-height: 299px) {
-  :is(.fit-2, .fit-3) .path-card .path-picture {
-    display: none;
-  }
-}
-
-@container (max-height: 349px) and (min-width: 600px) {
-  .fit-4 .path-card > .clip-3 {
-    display: none;
-  }
-}
-
 @container (max-height: 299px) and (min-width: 600px) {
-  .fit-3 .path-card > .clip-3 {
-    display: none;
-  }
-
   .fit-3 .path-card .apart > * {
     font-size: 12.5px;
     line-height: 17px;
   }
 }
 
-/* One below the other, they are too low for it. */
+/* One below the other, they are too low for the marks. */
 @container (max-height: 479px) and (max-width: 599px) {
-  :is(.fit-3, .fit-4) .path-card .apart,
-  .fit-2 .path-card > .clip-3 {
+  :is(.fit-3, .fit-4) .path-card .apart {
     display: none;
   }
 }
@@ -1931,7 +1847,7 @@ input[type='range'] {
   }
 }
 
-@media (max-width: 559px), (max-height: 579px), (max-width: 1099px) and (max-height: 859px) {
+@media (max-width: 559px), (min-width: 1100px) and (max-height: 579px) {
   .home,
   .thirds,
   .skills,

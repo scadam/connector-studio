@@ -25,7 +25,12 @@ export function Home() {
   return (
     <div className="screen home">
       <section className="home-start">
-        {now ? <WorkspaceStory key={now.id} workspace={now} connections={connections} plugins={plugins} /> : <Start />}
+        {now ? (
+          <WorkspaceStory key={now.id} workspace={now} connections={connections} plugins={plugins} />
+        ) : // Until the workspaces are known, nobody can say whether somebody is in one.
+        overview.data || overview.error ? (
+          <Start />
+        ) : null}
       </section>
       <section className="glass home-map" aria-label="How Copilot reaches your systems">
         <p className="fine-print muted">

@@ -26,7 +26,7 @@
 }
 
 .route-bar .input:not(.grow) {
-  flex: 0 1 200px;
+  flex: 0 1 260px;
   width: auto;
   min-width: 0;
 }

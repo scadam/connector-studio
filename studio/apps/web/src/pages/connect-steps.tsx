@@ -87,6 +87,7 @@ import {
   StatusPill,
   Switch,
   Tabs,
+  useSpare,
 } from '../components/ui.tsx';
 import { api, type DirectoryItem, type Etag, type Gateway } from '../lib/api.ts';
 import { tokenForSystem } from '../lib/auth.ts';
@@ -663,6 +664,7 @@ export function PathStep({
   const others = PATHS.filter((p) => !fits.includes(p));
   const chosen = about(draft.path);
   const { protection, ...rest } = draft;
+  const cards = useSpare<HTMLDivElement>('.path-card');
   return (
     <div className="step-grid path-step">
       <div className="row wrap">
@@ -672,7 +674,7 @@ export function PathStep({
           Every option in detail <Open16Regular />
         </a>
       </div>
-      <div className={`paths fit-${fits.length}`} role="radiogroup" aria-label="Path">
+      <div className={`paths fit-${fits.length}`} role="radiogroup" aria-label="Path" ref={cards}>
         {fits.map((path) => {
           const a = about(path);
           const facts = PATH_FACTS[path];
@@ -702,21 +704,33 @@ export function PathStep({
                   </span>
                 </span>
               </span>
-              <PathPicture path={path} inside={isOwnGateway(path) && draft.system.reachable === 'private'} />
-              <span className="clip-3">{isManaged(path) ? METHOD_FACTS[methodOf(draft)].brief : facts.brief}</span>
+              <span className="path-look" data-spare="4">
+                <PathPicture
+                  path={path}
+                  inside={isOwnGateway(path) && draft.system.reachable === 'private'}
+                  made={methodOf(draft) === 'connected'}
+                />
+              </span>
+              <span className="clip-3" data-spare="5">
+                {isManaged(path) ? METHOD_FACTS[methodOf(draft)].brief : facts.brief}
+              </span>
               {a.fit === 'no' ? (
                 <span className="small against">{a.reasons[0]}</span>
               ) : (
-                <small className="muted clip-3 caution">{a.reasons[0]}</small>
+                <small className="muted clip-3 caution" data-spare="3">
+                  {a.reasons[0]}
+                </small>
               )}
-              <span className="best-for">
+              <span className="best-for" data-spare="1">
                 <small className="muted">Best for</small>
                 {facts.bestFor}
               </span>
-              <small className="path-cost">
+              <small className="path-cost" data-spare="2">
                 <span className="muted">Cost:</span> {facts.cost.toLowerCase()}
               </small>
-              <Apart of={{ ...rest, path, gateway, ...(selected ? { protection } : {}) }} />
+              <span data-spare="6">
+                <Apart of={{ ...rest, path, gateway, ...(selected ? { protection } : {}) }} />
+              </span>
             </button>
           );
         })}
@@ -1576,7 +1590,7 @@ export function ProtectionPanel({ draft, change }: { draft: Draft; change: Chang
           {known
             ? methodOf(draft) === 'ready'
               ? "Purview records each call. Microsoft doesn't say whether Defender reads the calls to its own connectors."
-              : "Defender reads each call, and Purview records it at Microsoft's gateway. There is nothing to switch on."
+              : 'Defender reads each call, and Purview records it at the Agent 365 Gateway. There is nothing to switch on.'
             : !canCheck
               ? 'This needs an Azure AI Gateway. Here, Purview records which tools Copilot used, but not each call.'
               : protection.purview === 'off'

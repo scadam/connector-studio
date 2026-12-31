@@ -4,7 +4,7 @@ import { type ReactNode, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { api } from '../lib/api.ts';
 import { useBuilding } from '../lib/building.ts';
-import { choose } from '../lib/chosen.ts';
+import { choose, chosen } from '../lib/chosen.ts';
 import { count } from '../lib/format.ts';
 import { useQuery } from '../lib/query.ts';
 import { useStudio } from '../lib/studio.ts';
@@ -52,7 +52,7 @@ export function Switcher() {
       >
         <small>Workspace</small>
         <b>
-          <span className="clip">{now?.name ?? EVERYTHING}</span>
+          <span className="clip">{now?.name ?? (chosen() && !overview ? '…' : EVERYTHING)}</span>
           {busy ? <span className="spin" /> : <ChevronDown16Regular />}
         </b>
         <span className="sr">Choose a workspace</span>

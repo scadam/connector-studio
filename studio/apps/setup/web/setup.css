@@ -657,6 +657,14 @@
     padding-block: 14px 16px;
   }
 
+  .step {
+    gap: 5px;
+  }
+
+  .options {
+    row-gap: 6px;
+  }
+
   .line {
     min-height: 66px;
     padding-block: 9px;
@@ -667,7 +675,7 @@
   }
 
   .option b {
-    font-size: 15px;
+    font-size: 14px;
     line-height: 19px;
   }
 

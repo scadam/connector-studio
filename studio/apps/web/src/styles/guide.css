@@ -194,16 +194,6 @@
   flex: none;
 }
 
-.tall-only {
-  display: none;
-}
-
-@media (min-height: 860px) {
-  .tall-only {
-    display: block;
-  }
-}
-
 :is(.answer-row, .beside-row):hover {
   background: var(--tint);
 }
@@ -461,7 +451,6 @@
 
 /* The smallest window leaves out what somebody can live without. */
 @media (max-height: 689px) {
-  .option-facts > .rare,
   .signin-way .rare {
     display: none;
   }
@@ -485,10 +474,6 @@
 @media (max-height: 740px) {
   .option-about {
     gap: 9px;
-  }
-
-  .option-picture {
-    display: none;
   }
 
   .option-facts {
