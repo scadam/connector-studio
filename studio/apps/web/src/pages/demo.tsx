@@ -12,9 +12,9 @@ import {
   type Demo,
   type DemoData,
   type DemoStep,
+  factsOf,
   isInside,
   isOwnGateway,
-  PATH_FACTS,
   Rules,
   stepsOf,
 } from '@studio/core';
@@ -134,7 +134,7 @@ export function DemoPage() {
         </h1>
         <span className="end">
           {mine.map((c) => {
-            const title = `${PATH_FACTS[c.path].title}${isOwnGateway(c.path) && isInside(c) ? ', private' : ''}`;
+            const title = `${factsOf(c).title}${isOwnGateway(c.path) && isInside(c) ? ', private' : ''}`;
             const words = c.state === 'live' ? title : `${title}: ${standing(c).label.toLowerCase()}`;
             return (
               <Link key={c.id} className="demo-way" to={`/connections/${c.id}`} title={`Open the connection. ${words}`}>

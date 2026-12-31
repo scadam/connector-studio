@@ -77,7 +77,7 @@ const VENDOR_NAME: Record<Vendor, string> = { kong: 'Kong', litellm: 'LiteLLM' }
 export function whyNot(part: Part, shared: Shared): string {
   const { path, apim, vendor, registered } = part;
   if (onlyAtMicrosoft(part.system)) {
-    if (path !== 'managed') return "It only exists at Microsoft's own gateway.";
+    if (path !== 'managed') return 'It only exists at the Microsoft Agent 365 Gateway.';
     if (!shared.agent365) return 'It needs Agent 365. Setup can switch that on.';
     return shared.previews ? '' : 'Your rules allow no previews.';
   }
@@ -92,7 +92,7 @@ export function whyNot(part: Part, shared: Shared): string {
     return "It needs your network joined to Cowork's environment. Setup can do that.";
   if (isManaged(path) && registered && !shared.agent365) return 'It needs Agent 365. Setup can switch that on.';
   if (path === 'managed' && !registered && !shared.managed)
-    return "It needs Microsoft's gateway. Setup can switch that on.";
+    return 'It needs the Microsoft Agent 365 Gateway. Setup can switch that on.';
   if (isOwnGateway(path) && vendor) {
     if (inside) return `The setup's ${VENDOR_NAME[vendor]} can't reach a private network.`;
     if (!shared.vendors.includes(vendor)) return `It needs ${VENDOR_NAME[vendor]} in Azure. Setup can add it.`;

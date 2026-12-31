@@ -127,7 +127,7 @@ export function checkConnection(
   } else if (c.path === 'registered' && !registrationOf(c.gateway).registers) {
     add('stop', 'gateway', "This gateway can't be registered", registrationOf(c.gateway).how, 'path');
   } else {
-    add('ok', 'path', `Path: ${PATH_FACTS[c.path].title}`, factsOf(c).line, 'path');
+    add('ok', 'path', `Path: ${factsOf(c).title}`, factsOf(c).line, 'path');
   }
 
   /** A server in Agent 365 that nobody has built yet, or that hasn't let the Studio in. */
@@ -316,8 +316,8 @@ export function checkConnection(
       'purview',
       ready ? 'Purview records each call' : 'Defender reads each call, and Purview records it',
       ready
-        ? "At Microsoft's gateway, with nothing to switch on. Microsoft doesn't say whether Defender reads them."
-        : "At Microsoft's gateway, with nothing to switch on. Stopping a call takes a rule in Defender.",
+        ? "At the Agent 365 Gateway, with nothing to switch on. Microsoft doesn't say whether Defender reads them."
+        : 'At the Agent 365 Gateway, with nothing to switch on. Stopping a call takes a rule in Defender.',
       'path',
     );
   } else {
@@ -415,7 +415,7 @@ export function checkPlugin(plugin: PluginInput, connections: Connection[]): Che
     } else if (!endpointOf(c)) {
       add('stop', `connection-${c.id}`, `${c.displayName} is not published`, 'Publish it, so it has an address.');
     } else {
-      add('ok', `connection-${c.id}`, `${c.displayName} is approved`, PATH_FACTS[c.path].title);
+      add('ok', `connection-${c.id}`, `${c.displayName} is approved`, factsOf(c).title);
       const lost = c.tools.filter((t) => t.held || (t.mark === 'refused' && !t.enabled));
       if (lost.length && plugin.skills.length) {
         add(

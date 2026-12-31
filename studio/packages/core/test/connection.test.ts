@@ -535,7 +535,7 @@ describe('describeFlow', () => {
     expect(has({ path: 'direct' })).toBe(false);
     expect(has({ gateway: { ...azure, kind: 'api-management' } })).toBe(false);
     expect(has({ gateway: apigee })).toBe(false);
-    // Microsoft's gateway asks Defender about a system that is registered there, and only about that.
+    // The Agent 365 Gateway asks Defender about a system that is registered there, and only about that.
     expect(has({ path: 'managed', system: { ...input().system, url: EXPENSES } })).toBe(true);
     expect(has({ path: 'managed' })).toBe(false);
   });

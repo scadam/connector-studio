@@ -202,7 +202,7 @@ export function RouteMap(props: MapProps) {
               stop={stop('gateway')}
               tone={c.path}
               icon={<Router24Regular />}
-              name={known ? "Microsoft's gateway" : gatewayName(c.gateway)}
+              name={known ? 'Agent 365 Gateway' : gatewayName(c.gateway)}
               // The address of the connection is the one of the gateway, where the Studio doesn't publish it.
               host={(azure || known ? facts?.gateway : facts?.system)?.host}
               address={(azure || known ? facts?.gateway : facts?.system)?.addresses[0]}

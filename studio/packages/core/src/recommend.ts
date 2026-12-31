@@ -65,7 +65,7 @@ export function recommendPaths(
   };
 
   const own = (path: 'gateway' | 'registered'): Verdict => {
-    if (known) return no("Its address belongs to Microsoft's gateway already.");
+    if (known) return no('Its address belongs to the Agent 365 Gateway already.');
     const its = gatewayOn(path);
     const kind = gatewayKind(its);
     const other = its?.kind === 'other';
@@ -149,7 +149,7 @@ export function recommendPaths(
     direct: () => {
       const reasons: string[] = [];
       const cautions: string[] = [];
-      if (known) return no("Its address belongs to Microsoft's gateway already.");
+      if (known) return no('Its address belongs to the Agent 365 Gateway already.');
       if (inside)
         return no('Nothing stands in between here, so Copilot only reaches servers that are on the internet.');
       if (system.kind === 'openapi')
@@ -197,7 +197,7 @@ export function recommendPaths(
     },
   };
 
-  /** Through Microsoft's own gateway. What that can do for a system depends on how the system got there. */
+  /** Through Microsoft. What that can do for a system depends on how the system got there. */
   const microsoft = (warning: string): Verdict => {
     const method = methodOf(subject);
     if (known) {

@@ -233,7 +233,7 @@ it('reads an audit record whatever fields it has', () => {
 });
 
 it('reads from an audit record which tools ran, what the person allowed, and why a call failed', () => {
-  // Shaped like the records of Cowork and of Microsoft's gateway in a real tenant.
+  // Shaped like the records of Cowork and of the Agent 365 Gateway in a real tenant.
   const answer = readRecord({
     operation: 'CopilotInteraction',
     auditData: {

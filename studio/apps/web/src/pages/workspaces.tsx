@@ -337,7 +337,7 @@ function SharedRow({ shared }: { shared: Shared }) {
     },
     {
       on: shared.managed || shared.agent365,
-      label: "Microsoft's gateway",
+      label: 'Agent 365 Gateway',
       title:
         [shared.managed ? 'WIQD can connect systems to it.' : '', shared.agent365 ? 'Agent 365 can build servers.' : '']
           .filter(Boolean)

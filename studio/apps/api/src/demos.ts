@@ -149,10 +149,10 @@ export class Demos {
     return this.connections.create(user, { ...input, tools: offWhereRefused(input.tools, others) }, content);
   }
 
-  /** One that Microsoft's own gateway has. Its tools are known once Agent 365 lets the Studio in. */
+  /** One that only the Agent 365 Gateway has. Its tools are known once Agent 365 lets the Studio in. */
   private async connectAtMicrosoft(user: User, e: Example, { path }: DemoWay) {
     const { agentEnvironmentId } = this.config;
-    if (path !== 'managed') throw invalid(`${e.name} only exists at Microsoft's own gateway.`);
+    if (path !== 'managed') throw invalid(`${e.name} only exists at the Microsoft Agent 365 Gateway.`);
     if (!agentEnvironmentId) throw conflict('This Studio may not use Agent 365 yet. Setup can switch that on.');
     const twin = haveOf({ system: e.id, path, exact: true }, await this.connections.all());
     if (twin) throw invalid(`${twin.displayName} exists already.`);

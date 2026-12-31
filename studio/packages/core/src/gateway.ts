@@ -229,7 +229,7 @@ export interface Denial {
   message: string;
 }
 
-/** How Microsoft's own gateway says that an administrator blocked a tool, or the connector behind it. */
+/** How the Agent 365 Gateway says that an administrator blocked a tool, or the connector behind it. */
 export function readRefusal(text: string): Denial | null {
   if (/disabled by your organization's administrator/i.test(text)) {
     return { code: 'BlockedInAgent365', message: 'An administrator blocked this tool in the admin center.' };

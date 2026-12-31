@@ -10,8 +10,17 @@ import type { ReactNode } from 'react';
 import { Tile } from './ui.tsx';
 
 /** A path in small: who is between Copilot and the system, and what the customer's own network holds. The words stand next to it. */
-export function PathPicture({ path, inside = false }: { path: PathId; inside?: boolean }) {
-  const between = isOwnGateway(path) ? 'Your gateway' : isManaged(path) ? "Microsoft's" : '';
+export function PathPicture({
+  path,
+  inside = false,
+  made = false,
+}: {
+  path: PathId;
+  inside?: boolean;
+  /** Whether WIQD makes the connection. Then it is another service of Microsoft's that stands in between. */
+  made?: boolean;
+}) {
+  const between = isOwnGateway(path) ? 'Your gateway' : !isManaged(path) ? '' : made ? 'Microsoft' : 'Agent 365';
   const gateway = between ? (
     <Stop tone={path} name={between} known={path === 'registered'}>
       <Router24Regular />

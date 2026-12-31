@@ -55,7 +55,7 @@ export interface DemoPlace {
   tenantId?: string;
   /** Permission that it asks for. */
   scope: string;
-  /** Publishes it, or only reads its tools when Microsoft's gateway is on the path. */
+  /** Publishes it, or only reads its tools when Microsoft calls the system. */
   gateway: Omit<AzureGateway, 'server' | 'namespace'> | OtherGateway | null;
 }
 
@@ -180,7 +180,7 @@ export function connectExample(
     protection: protectionOn(gateway),
     business: {
       purpose: purpose || e.purpose,
-      // Purview can't read what passes Microsoft's gateway or API Management, so confidential data has no place there.
+      // Purview can't read what passes Microsoft's paths or API Management, so confidential data has no place there.
       dataClass:
         (isManaged(path) || gateway?.kind === 'api-management') && e.dataClass === 'confidential'
           ? 'general'
@@ -190,7 +190,7 @@ export function connectExample(
 }
 
 /**
- * A connection to an example that only Microsoft's own gateway has: a ready-made connector, or a server that has to be
+ * A connection to an example that only the Agent 365 Gateway has: a ready-made connector, or a server that has to be
  * built first. Its tools are read as soon as the person may use it.
  */
 export function connectAtMicrosoft(e: Example, environment: string, slug: string): ConnectionInput {

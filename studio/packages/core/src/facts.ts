@@ -160,7 +160,7 @@ export const SOURCES = {
     updated: '2026-12-10',
   },
   byo: {
-    label: 'Bring your own MCP server in the Microsoft 365 admin center',
+    label: 'Bring your own MCP server to the Agent 365 Tooling Gateway',
     url: 'https://learn.microsoft.com/en-us/microsoft-agent-365/admin/manage-byo-mcp-server',
     updated: '2026-11-16',
   },
@@ -558,10 +558,10 @@ export const PATH_FACTS: Record<PathId, PathFacts> = {
     ],
   },
   managed: {
-    title: "Microsoft's gateway",
-    short: "Microsoft's",
+    title: 'Microsoft Agent 365 Gateway',
+    short: 'Agent 365 Gateway',
     brief: 'For MCP servers, REST APIs and Power Platform connectors. Four ways to get there.',
-    line: 'Microsoft calls the system for Copilot, so you run nothing yourself. There are four ways to get a system there, and they differ in what you can see and control.',
+    line: "Microsoft calls the system for Copilot, so you run nothing yourself. Three of the four ways there lead through the gateway, which records each call. What WIQD connects goes through Microsoft's connector service instead.",
     bestFor: 'MCP servers, REST APIs and Power Platform connectors, with nothing of your own to run.',
     takes: 'Nothing in Azure. What else it takes depends on the way there.',
     cost: 'Nothing for the gateway',
@@ -579,10 +579,10 @@ export const PATH_FACTS: Record<PathId, PathFacts> = {
     ],
   },
   extended: {
-    title: "Microsoft's gateway, private",
-    short: 'Private',
+    title: 'Microsoft Agent 365 Gateway, private',
+    short: 'Agent 365 Gateway, private',
     brief: 'The same gateway, inside your network. Nothing faces the internet.',
-    line: "Microsoft's gateway gets an address in your own network, through a subnet that you lend to Microsoft. Nothing of yours faces the internet.",
+    line: 'Microsoft calls the system from an address in your own network, through a subnet that you lend to Microsoft. Nothing of yours faces the internet.',
     bestFor: 'Internal systems that may not have a public front door at all, not even a gateway.',
     takes: 'Two subnets that you lend to Microsoft, and an administrator who joins its environment to them.',
     cost: 'Only your network',
@@ -633,8 +633,8 @@ export const METHOD_FACTS: Record<Method, MethodFacts> = {
   connected: {
     title: 'Connected with WIQD',
     short: 'With WIQD',
-    brief: 'An MCP server or a REST API, connected right away. Nobody is asked.',
-    line: "WIQD connects an MCP server or a REST API right away. The calls go through Microsoft's connector service, not through the Agent 365 Tooling Gateway. So no single call is recorded or checked.",
+    brief: "WIQD connects it through Microsoft's connector service. Nobody is asked.",
+    line: "WIQD connects an MCP server or a REST API right away. The calls go through Microsoft's connector service, not through the Agent 365 Gateway. So no single call is recorded or checked.",
     takes: 'Nothing. WIQD makes the connection in about a minute, and nobody is asked.',
     bestFor: 'Trying something out, and systems with little to protect.',
     status: 'preview',
@@ -652,7 +652,7 @@ export const METHOD_FACTS: Record<Method, MethodFacts> = {
     title: 'Registered in Agent 365',
     short: 'Registered',
     brief: 'Your own MCP server. An administrator approves it, and each call is recorded.',
-    line: 'You register an MCP server that runs somewhere, and an administrator approves it. From then on the Agent 365 Tooling Gateway records each call, and Defender reads it.',
+    line: 'You register an MCP server that runs somewhere, and an administrator approves it. From then on the Agent 365 Gateway records each call, and Defender reads it.',
     takes: 'One command of the Agent 365 CLI, and an approval in the Microsoft 365 admin center.',
     bestFor: 'MCP servers of your own that administrators should approve and watch.',
     status: 'preview',
@@ -810,11 +810,22 @@ const INSIDE: Record<Method, string> = {
   connected:
     "Cowork's own environment joins your network through a subnet that you lend to Microsoft. Nothing of yours faces the internet, and nobody records the single calls.",
   registered:
-    'Agent 365 joins your network through a subnet that you lend to Microsoft. An administrator approves the system, and each call is recorded.',
+    'The Agent 365 Gateway joins your network through a subnet that you lend to Microsoft. An administrator approves the system, and each call is recorded.',
   composed:
     'Agent 365 joins your network through a subnet that you lend to Microsoft. The server that it runs reaches your systems from there.',
   ready: '',
 };
+
+/**
+ * Who stands in between. What WIQD connects has the same number as what passes the Agent 365 Gateway, because Microsoft
+ * calls the system in both cases. But it doesn't pass that gateway, and must not look as if it did.
+ */
+export function betweenOf(path: PathId, method?: Method): Pick<PathFacts, 'title' | 'short'> {
+  const { title, short } = PATH_FACTS[path];
+  if (!isManaged(path) || method !== 'connected') return { title, short };
+  const inside = path === 'extended' ? ', private' : '';
+  return { title: `Microsoft's connector service${inside}`, short: `Connector service${inside}` };
+}
 
 /** What a path is for one connection. On Microsoft's own paths, the way there decides most of it. */
 export function factsOf(c: Pick<ConnectionInput, 'path' | 'system'>): PathFacts & { method?: MethodFacts } {
@@ -824,6 +835,7 @@ export function factsOf(c: Pick<ConnectionInput, 'path' | 'system'>): PathFacts 
   const inside = c.path === 'extended';
   return {
     ...facts,
+    ...betweenOf(c.path, methodOf(c)),
     method,
     brief: method.brief,
     line: inside ? INSIDE[methodOf(c)] : method.line,
@@ -926,11 +938,11 @@ export const PURVIEW_CAPABILITIES: PurviewCapability[] = [
   {
     id: 'audit',
     name: 'Audit',
-    does: "Records who asked, which tools Copilot used, and each call at Microsoft's gateway or an Azure AI Gateway.",
+    does: 'Records who asked, which tools Copilot used, and each call at the Agent 365 Gateway or an Azure AI Gateway.',
     cowork: 'released',
     chat: 'released',
     gateway: 'released',
-    note: 'Conversations arrive within 10 to 90 minutes. A call at the Agent 365 Tooling Gateway leaves one record. An Azure AI Gateway leaves one for each check, and none while the checks are off.',
+    note: 'Conversations arrive within 10 to 90 minutes. A call at the Agent 365 Gateway leaves one record. An Azure AI Gateway leaves one for each check, and none while the checks are off.',
     source: SOURCES.auditSearch,
   },
   {
@@ -940,7 +952,7 @@ export const PURVIEW_CAPABILITIES: PurviewCapability[] = [
     cowork: 'not-available',
     chat: 'not-available',
     gateway: 'preview',
-    note: "Released for Defender at Microsoft's gateway, and a preview at an Azure AI Gateway. Findings are recorded until you add a rule that blocks.",
+    note: 'Released for Defender at the Agent 365 Gateway, and a preview at an Azure AI Gateway. Findings are recorded until you add a rule that blocks.',
     source: SOURCES.toolThreat,
   },
   {

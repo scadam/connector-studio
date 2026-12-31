@@ -9,6 +9,7 @@ import {
 import {
   type Connection,
   exampleOf,
+  factsOf,
   haveOf,
   isInside,
   isOwnGateway,
@@ -298,7 +299,7 @@ export function EditDialog({
       ...connections.map((c) => ({
         id: c.id,
         name: c.displayName,
-        sub: `${numberOf(c.path)}. ${PATH_FACTS[c.path].title}${isOwnGateway(c.path) && isInside(c) ? ', private' : ''}`,
+        sub: `${numberOf(c.path)}. ${factsOf(c).title}${isOwnGateway(c.path) && isInside(c) ? ', private' : ''}`,
         icon: <PathTile path={c.path} size="s" />,
         connection: c,
       })),

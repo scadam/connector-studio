@@ -195,13 +195,13 @@ const gatewayFetch: Fetch = (url, init) => {
   return fetch(target, { ...init, headers, redirect: 'error' });
 };
 
-/** Tokens for a system that is registered in Agent 365 only ever go to Microsoft's gateway. */
+/** Tokens for a system that is registered in Agent 365 only ever go to the Agent 365 Gateway. */
 const agent365Fetch: Fetch = (url, init) => {
-  if (!isAgent365(String(url))) throw new Problem(400, 'invalid', "That address isn't Microsoft's gateway.");
+  if (!isAgent365(String(url))) throw new Problem(400, 'invalid', "That address isn't the Agent 365 Gateway.");
   return fetch(url, { ...init, redirect: 'error' });
 };
 
-/** The tool that Microsoft's gateway adds to every system. It names the page where a person connects to it, once. */
+/** The tool that the Agent 365 Gateway adds to every system. It names the page where a person connects to it, once. */
 const FIRST_STEP = 'initialize_server';
 const connectPage = (text: string) => /https:\/\/[\w.-]+\.powerapps\.com\/[^\s"'<>\\)]+/.exec(text)?.[0] ?? '';
 const connectFirst = (text: string) =>
@@ -591,7 +591,7 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
       const found = (await client.listTools()).filter((t) => t.name !== FIRST_STEP);
       // How the gateway answers for a system that it can't reach.
       if (found.length === 1 && found[0]!.name === 'Error') {
-        throw new Problem(502, 'scan', "Microsoft's gateway couldn't reach this system. Try again in two minutes.");
+        throw new Problem(502, 'scan', "The Agent 365 Gateway couldn't reach this system. Try again in two minutes.");
       }
       if (!found.length && /^ext_/i.test(nameInAgent365(c.system.url))) {
         throw connectFirst((await client.callTool(FIRST_STEP, {})).text);
@@ -867,7 +867,7 @@ export function createCloud(config: Config, auth: Auth, safeFetch: Fetch): Cloud
   };
 }
 
-/** Microsoft's gateway adds the number of the call to every answer. It says nothing about the answer itself. */
+/** The Agent 365 Gateway adds the number of the call to every answer. It says nothing about the answer itself. */
 const withoutNumber = (text: string) => text.replace(/\s*CorrelationId: [^\n]*$/, '');
 
 /** Speaks to the demo systems as the signed-in person. */

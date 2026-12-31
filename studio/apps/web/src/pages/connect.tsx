@@ -279,7 +279,7 @@ function Wizard({ start, known, step, onStep }: WizardProps) {
     }
   }, [best, touchedPath, draft.path]);
 
-  // A gateway path needs a gateway, so start with the one that setup created. Where Microsoft's gateway reaches into the
+  // A gateway path needs a gateway, so start with the one that setup created. Where Microsoft reaches into the
   // network by itself, the Studio still reads the tools through one.
   const { path, gateway } = draft;
   const joined = path === 'extended' && !isInAgent365(draft);

@@ -75,7 +75,7 @@ export function watchOf(c: Watched): { calls: Statement; stops: Statement } {
       calls: {
         has: 'yes',
         text: 'Recorded',
-        note: "At Microsoft's gateway",
+        note: 'At the Agent 365 Gateway',
         why: "Purview keeps a record of each call. Microsoft doesn't say whether Defender reads it too.",
       },
       stops: {
@@ -93,7 +93,7 @@ export function watchOf(c: Watched): { calls: Statement; stops: Statement } {
       calls: {
         has: 'yes',
         text: 'Read and recorded',
-        note: "At Microsoft's gateway",
+        note: 'At the Agent 365 Gateway',
         why: 'Defender reads what is sent and what comes back. Purview keeps a record of each call.',
       },
       stops: {
@@ -181,7 +181,7 @@ export function watchOf(c: Watched): { calls: Statement; stops: Statement } {
 
 /**
  * What sets a connection apart on a page that shows its path already: how the system got to Microsoft, and what its name
- * says in brackets, without the path. A gateway of the customer's can lead to a private system or to a public one, so
+ * says in brackets, without the path. What WIQD connected doesn't pass the Agent 365 Gateway, so that is said as well. A gateway of the customer's can lead to a private system or to a public one, so
  * that stays.
  */
 export function noteOf(c: Pick<ConnectionInput, 'displayName' | 'path' | 'system'>): string {
@@ -194,8 +194,8 @@ export function noteOf(c: Pick<ConnectionInput, 'displayName' | 'path' | 'system
     : method !== 'connected'
       ? METHOD_FACTS[method].short
       : c.system.kind === 'openapi'
-        ? 'REST API'
-        : '';
+        ? 'REST API, with WIQD'
+        : 'With WIQD';
   // A name may say the same already: "Contoso HR and CRM (registered)".
   return [way, rest.toLowerCase().includes(way.toLowerCase()) && way ? '' : rest].filter(Boolean).join(', ');
 }

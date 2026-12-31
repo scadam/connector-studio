@@ -392,7 +392,7 @@ export const PROOFS: Proof[] = [
     stop: 'gateway',
     owner: 'purview',
     title: 'Each single call, with its result',
-    say: 'At the Agent 365 Tooling Gateway, and at an Azure AI Gateway with its checks on, Purview also records the call itself: which tool, which server, for whom, and whether it worked.',
+    say: 'At the Agent 365 Gateway, and at an Azure AI Gateway with its checks on, Purview also records the call itself: which tool, which server, for whom, and whether it worked.',
     open: AUDIT,
     look: 'The activity ExecuteToolByGateway.',
     wait: '10 to 90 minutes.',

@@ -8,6 +8,7 @@ import {
   demoAt,
   type DemoData,
   demoName,
+  demoPlugin,
   demoPluginName,
   type DemoScreen,
   demoSlug,
@@ -94,6 +95,7 @@ describe('connecting a demo', () => {
         expect(demoName(demo, way).length).toBeLessThanOrEqual(60);
         expect(demoPluginName(demo, way).length).toBeLessThanOrEqual(30);
         expect(demoPluginName(demo, way)).toMatch(/\(demo.*\)$/);
+        expect(demoPlugin(demo, way, 'c1').summary.length).toBeLessThanOrEqual(80);
         // On a gateway, the namespace goes in front of the tool.
         const prefix = `mcp__${demoSlug(demo.id, way)}__${vendor || /direct|managed|extended/.test(path) ? '' : 'demo_'}`;
         expect([demo.id, path, prefix.length + longest <= 64]).toEqual([demo.id, path, true]);

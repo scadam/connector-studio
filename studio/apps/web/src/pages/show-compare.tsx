@@ -10,11 +10,11 @@ import {
 import {
   type Connection,
   connectionsOf,
+  factsOf,
   type Has,
   inPlainWords,
   nameParts,
   numberOf,
-  PATH_FACTS,
   type Plugin,
   type PortalId,
   type PortalNews,
@@ -215,7 +215,7 @@ export function Compare({ onProof }: { onProof: OpenProof }) {
                     <b className="clip" title={r.c.displayName}>
                       {nameParts(r.c.displayName).system}
                     </b>
-                    <small className="muted clip">{PATH_FACTS[r.c.path].short}</small>
+                    <small className="muted clip">{factsOf(r.c).short}</small>
                   </span>
                 </button>
                 {PORTAL_IDS.map((id) => (
@@ -370,7 +370,7 @@ const KIND: Record<string, { title: string; note: string }> = {
   },
   ExecuteToolByGateway: {
     title: 'A call at a gateway',
-    note: "Microsoft's gateway leaves one record for each call. An Azure AI Gateway leaves one for each check, so usually two.",
+    note: 'The Agent 365 Gateway leaves one record for each call. An Azure AI Gateway leaves one for each check, so usually two.',
   },
   ConnectedAIAppInteraction: {
     title: 'A call, reported by the system',

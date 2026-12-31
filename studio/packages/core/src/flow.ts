@@ -144,8 +144,8 @@ export function describeFlow(c: Subject): Flow {
     between.push({
       node: {
         id: 'agent365',
-        label: "Microsoft's gateway",
-        detail: known ? 'Agent 365 Tooling Gateway' : 'Connector service',
+        label: known ? 'Agent 365 Gateway' : 'Connector service',
+        detail: 'Run by Microsoft',
         place: known ? 'Agent 365' : 'Power Platform',
         zone: 'microsoft365',
         icon: 'agent365',

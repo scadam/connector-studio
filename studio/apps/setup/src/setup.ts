@@ -383,7 +383,7 @@ export class Setup {
   choose(change: Partial<Choice>): void {
     const next = { ...this.view.choice, ...change };
     const impossible = Boolean(this.view.missingForExtended) && !this.known()?.extension;
-    // Microsoft's gateway is a second way to the private system, so neither choice makes sense against the other.
+    // Microsoft is a second way to the private system, so neither choice makes sense against the other.
     if (change.extended && !impossible) next.privateSystem = true;
     if (!next.privateSystem || impossible) next.extended = false;
     this.view.choice = next;

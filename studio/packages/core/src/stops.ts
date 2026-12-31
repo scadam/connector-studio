@@ -41,7 +41,7 @@ function between(c: Subject): { title: string; text: string } {
     const ready = methodOf(c) === 'ready';
     const runs = isBuilt(c) ? ' It runs the server too, and uses the systems that it was built from.' : '';
     return {
-      title: "Microsoft's gateway checks it",
+      title: 'The Agent 365 Gateway checks it',
       text: `It checks who asks, and whether an administrator blocked the system. ${ready ? '' : 'Defender reads what is sent and what comes back. '}Purview gets a record.${runs}`,
     };
   }
@@ -99,7 +99,9 @@ export function tellStop(stop: StopId, c: Subject, person = ''): { title: string
             ? 'to your gateway'
             : c.path === 'extended' && !isInAgent365(c)
               ? "to Cowork's environment, which is part of your network"
-              : 'to Microsoft’s own gateway';
+              : isInAgent365(c)
+                ? 'to the Microsoft Agent 365 Gateway'
+                : "to Microsoft's connector service";
       return {
         title: 'The call goes out',
         text: `Copilot fills in what the tool asks for: from the question, the conversation, and what this person may see in Microsoft 365. Everything else stays there. The call goes ${to}. Before a tool changes something, Copilot asks the person.`,

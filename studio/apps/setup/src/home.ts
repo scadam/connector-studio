@@ -33,7 +33,7 @@ export interface Choice {
   apiManagement: boolean;
   /** Kong and LiteLLM, two gateways of other vendors, in front of the demo systems. */
   vendors: boolean;
-  /** Lets WIQD create connections in Agent 365, which go through Microsoft's gateway. */
+  /** Lets WIQD create connections at Microsoft, and the Studio build and register servers in Agent 365. */
   managed: boolean;
   /** Fills the Studio with the standard demo. People can also create it there later. */
   standard: boolean;

@@ -172,7 +172,7 @@ export const callsFrom = ({ path, method }: Pick<Option, 'path' | 'method'>): st
         ? 'The address range of Cowork, which Microsoft publishes. Let in only that, on top of the sign-in.'
         : method === 'ready'
           ? 'Microsoft calls the supplier over the internet.'
-          : "Microsoft's gateway calls the system over the internet.";
+          : 'The Agent 365 Gateway calls the system over the internet.';
 
 export interface DataStop {
   id: string;
@@ -199,7 +199,7 @@ export const DATA_STOPS: DataStop[] = [
     who: 'The gateway',
     gets: 'The call, the answer, and who asks.',
     keeps:
-      "At Microsoft's gateway and at an Azure AI Gateway: who, which tool, when and the result. Never what was sent or answered.",
+      'At the Agent 365 Gateway and at an Azure AI Gateway: who, which tool, when and the result. Never what was sent or answered.',
     decide: 'Your own gateway writes into your own log. One of another vendor may keep more, so look at its settings.',
     source: SOURCES.byo,
   },

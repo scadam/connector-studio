@@ -13,13 +13,13 @@ import {
 import {
   canTake,
   count,
+  factsOf,
   findSystems,
   type FoundSystem,
   type FoundWay,
   nameParts,
   needText,
   numberOf,
-  PATH_FACTS,
   SOURCES,
   type SystemEntry,
   systemsOf,
@@ -162,6 +162,12 @@ export function FindBox({ onPick }: { onPick: (found: Found) => void }) {
   const [box, open, setOpen] = useSheet<HTMLFormElement>();
   const { found, others, busy } = useFound(text);
   const term = text.trim();
+  const [, again] = useState(0);
+  useEffect(() => {
+    const measure = () => again((n) => n + 1);
+    addEventListener('resize', measure);
+    return () => removeEventListener('resize', measure);
+  }, []);
   // As many rows as fit below the box, so the list never leaves the window.
   const below = window.innerHeight - (box.current?.getBoundingClientRect().bottom ?? 0);
   const room = Math.max(2, Math.min(6, Math.floor((below - 40) / 58)));
@@ -253,7 +259,7 @@ function tell(w: Way, name: string): { title: string; text: string; more: string
       const { displayName, path } = w.connection;
       return {
         title: `Connected${aside(displayName, name)}`,
-        text: `${numberOf(path)}. ${PATH_FACTS[path].title}. ${standing(w.connection).label}.`,
+        text: `${numberOf(path)}. ${factsOf(w.connection).title}. ${standing(w.connection).label}.`,
         more: `/connections/${w.connection.id}`,
       };
     }

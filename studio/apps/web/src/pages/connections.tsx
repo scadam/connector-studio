@@ -1,5 +1,5 @@
 import { Add20Regular, PlugConnected24Regular, Search20Regular } from '@fluentui/react-icons';
-import { callable, type Connection, PATH_FACTS, PATHS } from '@studio/core';
+import { callable, type Connection, factsOf, PATH_FACTS, PATHS } from '@studio/core';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { AddSystem } from '../components/find-system.tsx';
@@ -143,7 +143,7 @@ function ConnectionCard({ connection: c }: { connection: Connection }) {
             <Name of={c.displayName} />
           </h2>
           <span className="small muted clip" style={{ display: 'block' }}>
-            {PATH_FACTS[c.path].title}
+            {factsOf(c).title}
             {c.system.publisher ? ` · ${c.system.publisher}` : ''}
           </span>
         </span>

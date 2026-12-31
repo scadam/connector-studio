@@ -197,7 +197,7 @@ export async function discoverMcp(url: string, fetch: Fetch, options: DiscoverOp
       const message = options.token
         ? 'The server refused this sign-in. Check that your account has access and the scope is right.'
         : isAgent365(url)
-          ? "This system is registered in Agent 365. Microsoft's gateway wants to know who asks before it lists the tools."
+          ? 'This system is registered in Agent 365. Its gateway wants to know who asks before it lists the tools.'
           : 'It needs a sign-in before it lists its tools.';
       return { outcome: 'sign-in', message, server: null, signIn, tools: [] };
     }

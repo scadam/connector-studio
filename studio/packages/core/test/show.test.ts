@@ -258,7 +258,7 @@ describe('what somebody can show', () => {
     const { system } = connection();
     const wiqd = connection({ path: 'managed', system: { ...system, url: 'https://ess.example.com/mcp' } });
     const built = connection({ path: 'managed', system: { ...system, url: builtUrl('Default-1', 'new_visit') } });
-    expect(missingOn(proofOf('calls'), [wiqd])).toMatch(/not through the Agent 365 Tooling Gateway/);
+    expect(missingOn(proofOf('calls'), [wiqd])).toMatch(/not through the Agent 365 Gateway/);
     expect(missingOn(proofOf('data-policy'), [wiqd])).toMatch(/servers that you build/);
     expect(missingOn(proofOf('calls'), [built]) + missingOn(proofOf('data-policy'), [built])).toBe('');
     // One of several systems is enough, and so is a question that called nothing.

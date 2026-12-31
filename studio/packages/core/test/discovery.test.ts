@@ -145,7 +145,7 @@ describe('discoverMcp', () => {
     const fetch = () => Promise.reject(new TypeError('fetch failed', { cause }));
     const found = await discoverMcp(URL_MCP, fetch);
     expect(found.outcome).toBe('unreachable');
-    expect(found.message).toContain("a gateway of yours or “Microsoft's gateway, private”");
+    expect(found.message).toContain('a gateway of yours or “Microsoft Agent 365 Gateway, private”');
   });
 });
 

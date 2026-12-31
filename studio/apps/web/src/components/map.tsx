@@ -2,6 +2,7 @@ import { Box24Regular, Sparkle24Filled } from '@fluentui/react-icons';
 import {
   type Connection,
   COPILOT_PARTS,
+  isManaged,
   nameParts,
   noteOf,
   OPTIONS,
@@ -70,8 +71,11 @@ export function ConnectionMap({ connections }: { connections: Connection[] }) {
   const more = connections.length - shown.length;
   const slots = Math.max(1, shown.length + (more ? 1 : 0));
   const hubPitch = Math.min(room / PATHS.length, 136);
-  /** Where names already take two lines, the words below them need more room than this. */
-  const low = tight && hubPitch < 92;
+  /** Whether the whole name of each path has room, and the longest one a second line. Otherwise, it is the short one. */
+  const whole = hubWidth > 262 && hubPitch > 91;
+  /** How many lines the longest words below a name take, and whether there is room for them. */
+  const lines = hubWidth < 240 ? 4 : hubWidth < 290 ? 3 : 2;
+  const low = hubPitch < 32 + lines * 15;
   const hubHeight = Math.min(hubPitch - 8, roomy ? 76 : 68);
   const systemPitch = Math.min(room / slots, 78);
   const partHeight = roomy ? 38 : 32;
@@ -202,7 +206,7 @@ export function ConnectionMap({ connections }: { connections: Connection[] }) {
             >
               <PathTile path={path} size="s" />
               <span>
-                <b>{PATH_FACTS[path].title}</b>
+                <b>{whole || !isManaged(path) ? PATH_FACTS[path].title : PATH_FACTS[path].short}</b>
                 <small>{PATH_FACTS[path].brief}</small>
               </span>
             </Link>

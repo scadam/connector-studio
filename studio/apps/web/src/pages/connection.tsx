@@ -865,7 +865,7 @@ function Test({ c }: { c: Etag<Connection> }) {
         <div className="row">
           <h2 className="grow">Call a tool as yourself</h2>
           {through || isInAgent365(c) ? (
-            <span className="small muted">Goes through {azureGateway(c)?.name ?? "Microsoft's gateway"}</span>
+            <span className="small muted">Goes through {azureGateway(c)?.name ?? 'the Agent 365 Gateway'}</span>
           ) : null}
         </div>
         <Field label="Tool">

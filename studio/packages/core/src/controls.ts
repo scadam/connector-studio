@@ -74,7 +74,7 @@ export const IN_SHORT: { owner: Owner; text: string }[] = [
   { owner: 'purview', text: 'Records who asked and which tools Copilot used, on every path.' },
   {
     owner: 'purview',
-    text: 'Records each single call at the Agent 365 Tooling Gateway and at an Azure AI Gateway. Elsewhere, only the gateway or the supplier has it.',
+    text: 'Records each single call at the Agent 365 Gateway and at an Azure AI Gateway. Elsewhere, only the gateway or the supplier has it.',
   },
   { owner: 'defender', text: 'Reads calls at the same two gateways. It stops one once you add a rule.' },
   {
@@ -83,7 +83,7 @@ export const IN_SHORT: { owner: Owner; text: string }[] = [
   },
   {
     owner: 'agent365',
-    text: "On Microsoft's own paths, the way there decides. A registered or built server is recorded and checked. One that WIQD connects is not.",
+    text: "Records and checks the calls of a registered or built server at its own gateway. What WIQD connects doesn't pass that gateway.",
   },
   {
     owner: 'own',
@@ -140,9 +140,9 @@ const [yes, partly, no, unknown] = [say('yes'), say('partly'), say('no'), say('u
 const PREVIEW = { status: 'preview' } as const;
 /** The checks that an Azure AI Gateway has done by Defender and Purview. */
 const CHECKS = { ...PREVIEW, seen: 'On December 27, 2026.', source: SOURCES.toolThreat };
-/** Why the controls of the Agent 365 Tooling Gateway don't reach what WIQD connects. */
+/** Why the controls of the Agent 365 Gateway don't reach what WIQD connects. */
 const PASSES_BY =
-  "The calls of a connection that WIQD made go through Microsoft's connector service, not through the Agent 365 Tooling Gateway.";
+  "The calls of a connection that WIQD made go through Microsoft's connector service, not through the Agent 365 Gateway.";
 const TESTED = 'On December 29, 2026, with test calls to an MCP server and to a REST API.';
 const RULE = 'By default it only records what it finds. A rule of yours in Defender makes it stop the call.';
 
@@ -261,16 +261,16 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
   requests: ({ path, kind, method }) => {
     if (path === 'direct') return no('Supplier only', 'Nobody but the supplier sees the request arrive.');
     if (path === 'managed' && method === 'ready')
-      return no('Supplier only', "Microsoft's gateway shows you nothing of this. Ask the supplier what they log.");
+      return no('Supplier only', 'Microsoft shows you nothing of this. Ask the supplier what they log.');
     if (path === 'managed')
       return partly(
         'At your system',
-        "Microsoft's gateway shows you nothing of this. A system of your own sees the request arrive, with every header.",
+        'Microsoft shows you nothing of this. A system of your own sees the request arrive, with every header.',
       );
     if (path === 'extended')
       return partly(
         'Your network',
-        "Microsoft's gateway shows you nothing of this. Your system, your network logs and your firewall see the request arrive from a subnet of yours.",
+        'Microsoft shows you nothing of this. Your system, your network logs and your firewall see the request arrive from a subnet of yours.',
         { seen: 'On October 20 and December 28, 2026.' },
       );
     return kind === 'ai-gateway'
@@ -399,7 +399,7 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
       ),
       registered: partly(
         'Not at once',
-        "Microsoft's gateway should then refuse every call. In our one test, in October 2026, calls still got through 20 minutes later. Blocking its tools one by one was quicker.",
+        'The Agent 365 Gateway should then refuse every call. In our one test, in October 2026, calls still got through 20 minutes later. Blocking its tools one by one was quicker.',
         { ...PREVIEW, source: SOURCES.byo },
       ),
       composed: partly(
@@ -555,7 +555,7 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
     if (isManaged(path)) {
       return unknown(
         'Nobody says',
-        'Microsoft names only Defender for checks at its own gateway. Purview keeps a record that each call took place.',
+        'Microsoft names only Defender for checks at the Agent 365 Gateway. Purview keeps a record that each call took place.',
         { source: SOURCES.defenderRules },
       );
     }
@@ -576,7 +576,8 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
 
   limit: ({ path, kind, protection, simple }) => {
     if (path === 'direct') return no('No', "Only the supplier's own limits apply.");
-    if (isManaged(path)) return no('No', "You can't set one at Microsoft's gateway. Your own system or firewall can.");
+    if (isManaged(path))
+      return no('No', 'Microsoft has no setting for this. Your own system or firewall can have one.');
     if (kind !== 'ai-gateway' && kind !== 'api-management') {
       return yes('Your gateway', "Set it there. This Studio can't see or change it.", {
         source: GATEWAY_FACTS[kind].source,
@@ -599,7 +600,7 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
     if (path === 'extended') {
       return yes(
         'Yes, all of it',
-        "Microsoft's gateway gets an address in your network. Nothing of yours faces the internet.",
+        'Calls start at an address in your own network. Nothing of yours faces the internet.',
         { ...PREVIEW, seen: 'On October 20 and December 28, 2026.', source: SOURCES.coworkNetwork },
       );
     }
@@ -628,7 +629,7 @@ const JUDGE: Record<ControlId, (s: Setting) => Control> = {
     }
     return no(
       'No',
-      path === 'direct' ? 'The server must be on the internet.' : "Microsoft's gateway needs a public address to call.",
+      path === 'direct' ? 'The server must be on the internet.' : 'Microsoft needs a public address to call.',
     );
   },
 };

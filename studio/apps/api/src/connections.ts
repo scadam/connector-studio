@@ -12,6 +12,7 @@ import {
   discoverOpenApi,
   editedParts,
   type Evidence,
+  factsOf,
   fingerprint,
   hasChanges,
   isBuilt,
@@ -36,7 +37,6 @@ import {
   needsOpening,
   onlyCowork,
   openedTools,
-  PATH_FACTS,
   recipeText,
   refuseTools,
   RESTING,
@@ -159,7 +159,7 @@ export class Connections {
       updatedAt: at,
     });
     if (spec) await this.store.put('spec', { id: item.id, content: spec });
-    return this.save(user, item, 'Created', PATH_FACTS[item.path].title);
+    return this.save(user, item, 'Created', factsOf(item).title);
   }
 
   async update(user: User, id: string, input: ConnectionInput, etag: string): Promise<Item> {

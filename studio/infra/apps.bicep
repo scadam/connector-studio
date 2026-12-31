@@ -41,7 +41,7 @@ param coworkEnvironmentId string = ''
 param coworkRegion string = ''
 @description('The Power Platform environment that holds the servers which people build in Agent 365.')
 param agentEnvironmentId string = ''
-@description('Whether WIQD may create connections in Agent 365, which go through Microsoft\'s gateway.')
+@description('Whether WIQD may create connections at Microsoft, and the Studio servers in Agent 365.')
 param managed bool = false
 @description('Two gateways of other vendors in front of the demo systems: the image of each, and its settings. Empty for none.')
 param kongImage string = ''

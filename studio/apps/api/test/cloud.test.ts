@@ -259,7 +259,7 @@ describe('a system that is registered in Agent 365', () => {
   const expenses = sampleConnections().find((c) => c.slug === 'expenses')!;
   const offers = (names: string[]) => ({ tools: names.map((name) => ({ name })) });
   const says = (text: string, isError = true) => ({ content: [{ type: 'text', text }], isError });
-  /** Answers like Microsoft's gateway. */
+  /** Answers like the Agent 365 Gateway. */
   const answering = (tools: string[], said: object) =>
     gateway((method, id) =>
       Response.json({ jsonrpc: '2.0', id, result: method === 'tools/list' ? offers(tools) : said }),

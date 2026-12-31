@@ -12,6 +12,7 @@ import {
   describeNetworkError,
   discoverOpenApi,
   exampleOf,
+  factsOf,
   isAgent365,
   isBuilt,
   isInAgent365,
@@ -22,7 +23,6 @@ import {
   type Job,
   type McpDiscovery,
   type McpEntry,
-  PATH_FACTS,
   Plugin,
   type RawTool,
   recordedTool,
@@ -1044,7 +1044,7 @@ export async function seedSample(store: Store): Promise<void> {
     const target = { id: c.id, name: c.displayName };
     const sent = c.approval ? new Date(Date.parse(c.approval.at) - 5 * 3_600_000).toISOString() : c.review.at;
     return [
-      entry(c.createdAt, c.createdBy, 'Created', target, PATH_FACTS[c.path].title),
+      entry(c.createdAt, c.createdBy, 'Created', target, factsOf(c).title),
       ...(sent ? [entry(sent, c.createdBy, 'Sent for approval', target)] : []),
       ...(c.approval ? [entry(c.approval.at, c.approval.by, 'Approved', target, c.approval.comment)] : []),
       ...(c.deployed ? [entry(c.deployed.at, c.deployed.by, 'Published', target, c.deployed.endpoint)] : []),
@@ -1285,7 +1285,7 @@ export function sampleCloud(): Cloud {
         return {
           outcome: 'sign-in',
           message:
-            "This system is registered in Agent 365. Microsoft's gateway wants to know who asks before it lists the tools.",
+            'This system is registered in Agent 365. Its gateway wants to know who asks before it lists the tools.',
           server: null,
           signIn: signIn('entra', { scopes: [`${url}/Tools.ListInvoke.All`] }),
           tools: [],
@@ -1560,7 +1560,7 @@ export function sampleCloud(): Cloud {
             AccessedResources: touched,
           },
         });
-      /** What Microsoft's gateway, or a check of an Azure AI Gateway, writes down for each call. */
+      /** What the Agent 365 Gateway, or a check of an Azure AI Gateway, writes down for each call. */
       const call = (n: number, hours: number, who: typeof adele, tool: string, more: object = {}) =>
         event(n, hours, who, 'ExecuteToolByGateway', {
           ToolName: tool.split('/')[1],

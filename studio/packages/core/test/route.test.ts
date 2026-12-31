@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   describeFlow,
   type Exchange,
+  factsOf,
   hideSecrets,
   isWhole,
   POINTS_AT,
@@ -131,7 +132,28 @@ describe('headers', () => {
   });
 });
 
-describe("Microsoft's gateway inside a private network", () => {
+describe('the Agent 365 Gateway', () => {
+  /** Everything that names who stands in between. The sentences about a connection may also say what it doesn't pass. */
+  const said = (c: ReturnType<typeof connection>) =>
+    JSON.stringify([
+      factsOf(c).title,
+      factsOf(c).short,
+      describeFlow(c).nodes,
+      tellStop('call', c),
+      tellStop('gateway', c),
+    ]);
+
+  it('is named only where a call really passes it, and that is never so for what WIQD connected', () => {
+    for (const path of ['managed', 'extended'] as const) {
+      expect(said(connection({ path, gateway: null }))).not.toContain('Agent 365');
+      const known = connection({ path, gateway: null, system: { ...connection().system, url: EXPENSES } });
+      expect(factsOf(known).title).toContain('Microsoft Agent 365 Gateway');
+      expect(said(known)).not.toContain('onnector service');
+    }
+  });
+});
+
+describe('the path through Microsoft into a private network', () => {
   const system = (more: object) =>
     input({
       tools: [readTool],
@@ -154,7 +176,7 @@ describe("Microsoft's gateway inside a private network", () => {
     const { nodes } = describeFlow(connection({ path: 'extended' }));
     expect(nodes.filter((n) => n.zone === 'network').map((n) => n.id)).toEqual(['environment', 'system']);
     expect(nodes.some((n) => n.id === 'gateway' || n.id === 'purview')).toBe(false);
-    // Once an administrator approved the system there, Microsoft's gateway and Defender are part of the picture.
+    // Once an administrator approved the system there, the Agent 365 Gateway and Defender are part of the picture.
     const known = describeFlow(connection({ path: 'extended', system: { ...input().system, url: EXPENSES } }));
     expect(known.nodes.map((n) => n.id)).toEqual(['person', 'copilot', 'agent365', 'purview', 'environment', 'system']);
   });

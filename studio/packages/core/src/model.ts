@@ -201,7 +201,7 @@ export const ConnectionInput = z.object({
   demo: text(40).default(''),
   system: System,
   path: z.enum(PATHS).default('direct'),
-  /** The gateway on its path. Where Microsoft's gateway is inside a network, the Studio reads the tools through this one. */
+  /** The gateway on its path. Where Microsoft calls the system from inside a network, the Studio reads the tools through this one. */
   gateway: GatewayTarget.nullable().default(null),
   signIn: SignIn.prefault({}),
   tools: z.array(Tool).max(500).default([]),

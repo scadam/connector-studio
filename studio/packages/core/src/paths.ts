@@ -6,8 +6,8 @@ import type { AzureGateway, Connection, ConnectionInput } from './model.ts';
  */
 
 /**
- * By who stands in between: nobody, a gateway of the customer's, the same one registered in Agent 365, Microsoft's own
- * gateway, and that one inside the customer's network. Every list keeps this order.
+ * By who stands in between: nobody, a gateway of the customer's, the same one registered in Agent 365, Microsoft with a
+ * gateway of its own, and Microsoft inside the customer's network. Every list keeps this order.
  */
 export const PATHS = ['direct', 'gateway', 'registered', 'managed', 'extended'] as const;
 export type PathId = (typeof PATHS)[number];
@@ -62,7 +62,7 @@ export const isExact = (c: Way & Pick<ConnectionInput, 'system'>): boolean =>
 export const isInside = ({ path, system }: Pick<ConnectionInput, 'path' | 'system'>): boolean =>
   path === 'extended' || (isOwnGateway(path) && system.reachable === 'private');
 
-/** Where Microsoft runs the Agent 365 Tooling Gateway. */
+/** Where Microsoft runs the Agent 365 Gateway. Its documentation calls it the Agent 365 Tooling Gateway. */
 export const AGENT365_HOST = 'agent365.svc.cloud.microsoft';
 /** Microsoft's app for the servers that people build or register there, and the one permission that each of them has. */
 export const AGENT_TOOLS_APP = 'ea9ffc3e-8a23-4a7d-836d-234d7c7565c1';
@@ -78,7 +78,7 @@ export const nameInAgent365 = (url: string): string =>
 /** The code for a connector that a data policy of Power Platform blocks. No waiting helps against that. */
 export const DATA_POLICY = 'BlockedByDataPolicy';
 
-/** Whether Copilot calls the system at an address of the Agent 365 Tooling Gateway. */
+/** Whether Copilot calls the system at an address of the Agent 365 Gateway. */
 export const isInAgent365 = ({ path, system }: Pick<ConnectionInput, 'path' | 'system'>): boolean =>
   isManaged(path) && isAgent365(system.url);
 
@@ -125,5 +125,5 @@ export const needsOpening = (c: Pick<Connection, 'path' | 'system' | 'lastScan'>
 export const awaitsAdmin = (c: Pick<Connection, 'path' | 'system' | 'lastScan'>): boolean =>
   isRegistered(c) && c.lastScan?.via === 'server';
 
-/** Whether WIQD makes the connection. It asks nobody, and the calls don't pass the Agent 365 Tooling Gateway. */
+/** Whether WIQD makes the connection. It asks nobody, and the calls don't pass the Agent 365 Gateway. */
 export const isMade = (c: Pick<ConnectionInput, 'path' | 'system'>): boolean => isManaged(c.path) && !isInAgent365(c);

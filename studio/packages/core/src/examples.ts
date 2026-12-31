@@ -5,7 +5,7 @@ import { nameInAgent365 } from './paths.ts';
 
 /*
  * Systems of the standard demo that aren't stand-ins for a product: Contoso's own HR and CRM system, which setup runs,
- * two that Microsoft offers to everybody, and two that only exist at Microsoft's own gateway. Together they show every
+ * two that Microsoft offers to everybody, and two that only exist at the Agent 365 Gateway. Together they show every
  * path, and every way to it.
  */
 
@@ -245,7 +245,7 @@ export const EXAMPLES: Example[] = [
   },
 ];
 
-/** The examples that exist at Microsoft's own gateway only, so no other path leads to them. */
+/** The examples that exist at the Agent 365 Gateway only, so no other path leads to them. */
 export const onlyAtMicrosoft = (id: string): boolean => Boolean(exampleOf(id)?.builtFrom);
 
 /** Where the Studio itself keeps the description of the prices API, because Microsoft doesn't publish one. */

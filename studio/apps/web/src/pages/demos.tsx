@@ -485,7 +485,7 @@ export function CreateDemo({ demo, taken, onClose }: { demo: Demo; taken: Connec
               <b>{PATH_FACTS[p].title}</b>
               <small className="muted">{why(p) || PATH_FACTS[p].brief}</small>
             </span>
-            <PathPicture path={p} inside={wayOn(p).inside === true} />
+            <PathPicture path={p} inside={wayOn(p).inside === true} made={!wayOn(p).registered} />
             <span className="demo-status">
               {PATH_FACTS[p].status === 'released' ? null : <StatusPill status={PATH_FACTS[p].status} />}
             </span>

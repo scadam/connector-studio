@@ -352,7 +352,7 @@ function lookAt(point: PointId, { c, facts, seen, own, call }: Known, exchange: 
   const front: Fact = {
     label: 'To',
     value: sent?.address || facts?.gateway?.addresses[0] || new URL(first?.url ?? c.system.url).hostname,
-    note: `${isInAgent365(c) ? "Microsoft's gateway" : isOwnGateway(c.path) ? 'your gateway' : 'the system'}, on the internet`,
+    note: `${isInAgent365(c) ? 'the Agent 365 Gateway' : isOwnGateway(c.path) ? 'your gateway' : 'the system'}, on the internet`,
     code: true,
   };
 

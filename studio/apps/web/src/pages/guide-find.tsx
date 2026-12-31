@@ -1,5 +1,5 @@
 import { Add20Regular, ArrowReset20Regular, Checkmark16Filled } from '@fluentui/react-icons';
-import { nameParts, numberOf, PATH_FACTS, type Ranked, rankOptions, sayFit, type Wish, WISHES } from '@studio/core';
+import { betweenOf, nameParts, numberOf, type Ranked, rankOptions, sayFit, type Wish, WISHES } from '@studio/core';
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { Mark } from '../components/controls.tsx';
@@ -117,7 +117,7 @@ function Best({ of: { option, fits, possible }, first }: { of: Ranked; first: bo
           <small className="best-said">{said}</small>
           <h2>{option.title}</h2>
           <small className="muted">
-            Path {numberOf(option.path)}: {PATH_FACTS[option.path].title}
+            Path {numberOf(option.path)}: {betweenOf(option.path, option.method).title}
           </small>
         </span>
         <StatusPill status={status} />

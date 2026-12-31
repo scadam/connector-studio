@@ -256,7 +256,7 @@ export function RouteInShort({ c, onPick }: { c: Connection; onPick: (stop: Stop
           <h2 className="clip">{nameParts(c.displayName).system}</h2>
           <span className="small muted clip" style={{ display: 'block' }}>
             {numberOf(c.path)}. {title}
-            {method ? `, ${method.short.toLowerCase()}` : ''}
+            {method ? `, ${method.short.charAt(0).toLowerCase()}${method.short.slice(1)}` : ''}
           </span>
         </span>
       </div>

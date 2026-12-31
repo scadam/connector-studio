@@ -1,6 +1,6 @@
-import { asideOf, PATH_FACTS } from './facts.ts';
+import { asideOf, betweenOf } from './facts.ts';
 import type { PathId, PluginInput } from './model.ts';
-import { type Vendor, vendorOf } from './paths.ts';
+import { isManaged, type Vendor, vendorOf } from './paths.ts';
 import type { RawTool } from './tools.ts';
 import { closeTo, inWords } from './words.ts';
 
@@ -170,10 +170,16 @@ export const MAKER: PluginInput['publisher'] = {
   terms: 'https://www.microsoft.com/servicesagreement',
 };
 
+/** What a demo's plugin is, in the 80 characters that Microsoft 365 allows. */
+function demoSummary({ product }: Pick<Demo, 'product'>, { path, registered }: DemoWay): string {
+  const { title, short } = betweenOf(path, registered ? 'registered' : 'connected');
+  return `Try ${product} with made-up data. Path: ${isManaged(path) ? short : title}.`;
+}
+
 /** A plugin for one demo, with the instructions that the demo brings along. */
 export const demoPlugin = (d: Demo, way: DemoWay, connection: string): PluginInput => ({
   name: demoPluginName(d, way),
-  summary: `Try ${d.product} with made-up data. Path: ${PATH_FACTS[way.path].title}.`,
+  summary: demoSummary(d, way),
   description: `${d.about} A demo from Copilot Connector Studio. Every record in it is made up, and it has no link to ${d.vendor}`,
   version: '1.0.0',
   publisher: MAKER,

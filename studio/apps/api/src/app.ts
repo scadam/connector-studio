@@ -251,7 +251,7 @@ export async function buildApp({
         if (token || found.outcome !== 'sign-in' || !isAgent365(url)) {
           return { ...found, tools: await suited(found.tools) };
         }
-        // Microsoft's gateway takes the person's own work account, so nobody has to sign in again.
+        // The Agent 365 Gateway takes the person's own work account, so nobody has to sign in again.
         try {
           const tools = await cloud.registered(request.user, { system: { url }, signIn: found.signIn });
           const message = `Registered in Agent 365, with ${count(tools.length, 'tool')}.`;
