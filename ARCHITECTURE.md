@@ -86,8 +86,8 @@ sequenceDiagram
 | **1. Direct** | Copilot calls the system. Nothing of yours is in between |
 | **2. Your API gateway** | Your gateway checks and limits. Purview and Defender don't read the call |
 | **3. Your API gateway, registered** | As in the picture |
-| **4. Microsoft's gateway** | Microsoft calls the system. Registered in Agent 365, each call is checked and recorded. Connected with WIQD, it isn't |
-| **5. Microsoft's gateway, private** | The same, but the call starts inside your network |
+| **4. Microsoft Agent 365 Gateway** | Microsoft calls the system. If the system is in Agent 365, its gateway checks and records each call. If WIQD connected it, the calls don't pass that gateway |
+| **5. Microsoft Agent 365 Gateway, private** | The same, but the call starts inside your network |
 
 API Management has no exchange of its own, so its policy asks Microsoft Entra for the second sign-in. A managed identity vouches for it, so there is no secret to keep.
 
@@ -132,9 +132,9 @@ Neither the database nor the key vault has a public address. Every call of the A
 
 ## How your network reaches into Cowork
 
-This is path 5, **Microsoft's gateway, private**. The system has no public address, and neither does anything in front of it. Path 3 can hide a system too, but there the gateway itself still has an address on the internet:
+This is path 5, **Microsoft Agent 365 Gateway, private**. The system has no public address, and neither does anything in front of it. Path 3 can hide a system too, but there the gateway itself still has an address on the internet:
 
-| | 3. Your API gateway, registered | 5. Microsoft's gateway, private |
+| | 3. Your API gateway, registered | 5. Microsoft Agent 365 Gateway, private |
 | --- | --- | --- |
 | **A call starts in** | Your Azure AI Gateway | Microsoft's environment for Cowork, which is joined to your network |
 | **It reaches the system from** | `snet-gateway` | A subnet that you lend to Microsoft |
@@ -190,11 +190,14 @@ On paths 4 and 5, Microsoft calls the system. There are four ways to get a syste
 | | Connected with WIQD | Registered | Built | Ready-made |
 | --- | --- | --- | --- | --- |
 | **What it is** | A connection in the environment that Microsoft runs for Cowork | An MCP server of yours, with an address in Agent 365 | A new server from connectors, Microsoft Graph, Dataverse and REST APIs, without code | Microsoft's own server for a connector |
+| **Each call passes** | Microsoft's connector service | The Agent 365 Gateway | The Agent 365 Gateway | The Agent 365 Gateway |
 | **What it takes** | A minute. Nobody is asked | Some minutes, and an administrator who approves it | A minute, and an administrator's consent | Nothing |
 | **Purview records each call** | No | Yes | Yes | Yes |
 | **Defender checks each call** | No | Yes | Yes | Microsoft doesn't say |
 | **Your data policies of Power Platform apply** | No | We haven't tested it | Yes | No |
 | **In the standard demo** | Microsoft Learn, ServiceNow, Azure prices. Private: Contoso HR and CRM, SAP SuccessFactors | Jira. Private: Oracle NetSuite | Customer visit helper | Working days |
+
+**Two names that are easy to mix up:** Microsoft's documentation calls this gateway the *Agent 365 Tooling Gateway*. The page **Tools Gateway** in the admin center is for something else. There you register a gateway of your own, for path 3.
 
 **Registering a system** is what Microsoft's own command does, `a365 develop-mcp register-external-mcp-server`. Most attempts fail, because one part of Agent 365 can't find yet what another part has just created. [It's a known problem](https://github.com/microsoft/Agent365-devTools/issues/544). So the Studio tries again every few seconds, each time with a new name, and clears away what the failed attempts left behind. In our tenant that took about two minutes. Then an administrator approves the system in the Microsoft 365 admin center, under **Agents**, **Tools**, **Requests**. Before that, nobody can use it.
 
@@ -302,7 +305,7 @@ The page **Show** puts together what six sources say about the same question:
 | | Purview: the question | Purview: a call at a gateway | Purview: a call, reported by the system |
 | --- | --- | --- | --- |
 | **Activity in the audit log** | `CopilotInteraction` | `ExecuteToolByGateway` | `ConnectedAIAppInteraction` |
-| **Who writes it** | Copilot | Microsoft's gateway, or an Azure AI Gateway for each check | The system itself |
+| **Who writes it** | Copilot | The Agent 365 Gateway, or an Azure AI Gateway for each check | The system itself |
 | **On which path** | Every one | 3 with an Azure AI Gateway. 4 and 5, if the system is in Agent 365 | Every one, if the system does it. All demo systems do |
 | **What is in it** | Who, when, which tools, which files, labels, whether there was a trick in it | Who, when, which tool of which server, and the error if there was one | Who, when, which tool, the address of the system, the address that the call came from, and the number of the trace |
 | **What isn't** | The words. Those are in Purview's DSPM for AI, for people who may read them | What was sent and answered | What was sent and answered |
@@ -363,7 +366,7 @@ A workspace is one demo: a name, a story, things to ask, and the connections and
 | A change takes 2 to 15 seconds to reach every part of the gateway, and up to 48 seconds on a larger tier of API Management | The Studio says "done" only after that |
 | New access takes up to 12 seconds. Somebody who tries earlier may be refused for about a minute | The Studio waits before it tries a new connection. If a colleague is refused right after you gave them access, they try again a minute later |
 | After three failed calls in about a minute, the gateway refuses a connection for a minute | Let your MCP server answer "nothing found" as a normal result, and keep errors for real failures |
-| In our test, blocking a whole system at Microsoft's gateway had no effect within 20 minutes | Block its tools one by one. That took about eight minutes |
+| In our test, blocking a whole system at the Agent 365 Gateway had no effect within 20 minutes | Block its tools one by one. That took about eight minutes |
 | An Azure AI Gateway can't sign in to every supplier. That is true of 17 of the 74 REST APIs in the list | The list says why, and leads to the supplier's MCP server if there is one |
 | Copilot can register itself at a supplier only if it gets a client secret there. 14 of the 118 MCP servers in the list that sign people in give none | Four of them take a key instead, and two an app that an administrator creates. The other eight can't be connected yet, and the list says so |
 | WIQD can't delete a connection that it made | If path 5 is set up, the Studio deletes it through Power Platform. Otherwise it stays at Microsoft, unused. Either way, Microsoft keeps its name, so the next one gets a number behind it |

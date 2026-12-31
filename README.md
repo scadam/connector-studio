@@ -46,8 +46,8 @@ It's for customers and for Microsoft's solution engineers who want to get from *
 | **1. Direct** | Copilot calls the MCP server itself | Nothing | Released |
 | **2. Your API gateway** | Each call stops at a gateway that you run: Azure, AWS, Apigee, Kong or another. Agent 365 doesn't know it | A gateway | Released |
 | **3. Your API gateway, registered** | The same, and Agent 365 knows your gateway | A gateway, and one consent | Preview |
-| **4. Microsoft's gateway** | Microsoft calls the system for Copilot | Nothing in Azure | Preview |
-| **5. Microsoft's gateway, private** | The same, from an address in your own network. Nothing of yours faces the internet | A subnet that you lend to Microsoft | Preview |
+| **4. Microsoft Agent 365 Gateway** | Microsoft calls the system for Copilot | Nothing in Azure | Preview |
+| **5. Microsoft Agent 365 Gateway, private** | The same, from an address in your own network. Nothing of yours faces the internet | A subnet that you lend to Microsoft | Preview |
 
 And this is what each one gives you at best:
 
@@ -56,14 +56,14 @@ And this is what each one gives you at best:
 | **1. Direct** | Every question | Every plugin | Block the plugin | Addresses that Microsoft publishes |
 | **2. Your API gateway** | Every question | Every plugin | Block the plugin | Your gateway |
 | **3. Your API gateway, registered** | Every question and every call | Every plugin, and reads every call | Block a system or a single tool | Your gateway |
-| **4. Microsoft's gateway** | Every question and every call | Every plugin, and reads every call | Approve a system first, and block single tools | Microsoft |
-| **5. Microsoft's gateway, private** | As on path 4 | As on path 4 | As on path 4 | Your own private network |
+| **4. Microsoft Agent 365 Gateway** | Every question and every call | Every plugin, and reads every call | Approve a system first, and block single tools | Microsoft |
+| **5. Microsoft Agent 365 Gateway, private** | As on path 4 | As on path 4 | As on path 4 | Your own private network |
 
-**It depends on how you take a path.** On paths 4 and 5, WIQD connects a system in a minute and nobody is asked. But then no single call is recorded or read. For that, register the system in Agent 365. **Guide**, **Options** has all 12 ways, each with a live example in the standard demo.
+**It depends on how you take a path.** On paths 4 and 5, WIQD connects a system in a minute and nobody is asked. But then the calls go through Microsoft's connector service and not through the gateway, so no single call is recorded or read. For that, register the system in Agent 365. **Guide**, **Options** has all 12 ways, each with a live example in the standard demo.
 
 ![Path 5: your network reaches into the environment that Microsoft runs for Cowork, so a call starts inside your fence](docs/images/route-private.png)
 
-**A few words you will meet:** an *MCP server* is how a system offers its functions to an AI, and each function is a *tool*. An *API gateway* stands in front of systems, and can check, limit and record every call. *Agent 365* is where administrators see and control AI agents and the tools that they use.
+**A few words you will meet:** an *MCP server* is how a system offers its functions to an AI, and each function is a *tool*. An *API gateway* stands in front of systems, and can check, limit and record every call. *Agent 365* is where administrators see and control AI agents and the tools that they use. It has a gateway of its own, and Microsoft's documentation calls that the *Agent 365 Tooling Gateway*.
 
 ## Can Copilot use every connector of Power Platform?
 

@@ -63,7 +63,7 @@ These are strong. So they are agreed for this one person, and for nobody else. A
 | The gateway's managed identity | Vouch for the gateway's app | Microsoft Entra |
 | WIQD, with the sign-in that you gave it | Deploy and share plugins as you | Microsoft 365 |
 
-If you chose Microsoft's gateway, setup also lets **WIQD** create connections in Agent 365, `AgentTools.PublishMCPServer.All`, again only as the person who uses it.
+If you chose the option **Microsoft Agent 365 Gateway**, setup also lets **WIQD** create connections in Agent 365, `AgentTools.PublishMCPServer.All`, again only as the person who uses it.
 
 ## Secrets
 
@@ -86,7 +86,7 @@ The page **Guide**, **Privacy** in the Studio shows this next to the other choic
 | Who | Gets | Keeps |
 | --- | --- | --- |
 | **Copilot** | The question, the conversation, and what this person may see in Microsoft 365 | The question and the answer, encrypted, in your tenant, for as long as your retention policy says. [Neither one trains AI models](https://learn.microsoft.com/en-us/copilot/plan/microsoft-365-copilot-privacy) |
-| **The gateway** | The call, the answer, and who asks | At Microsoft's gateway and at an Azure AI Gateway: who, which tool, when, and the result. Never what was sent or answered |
+| **The gateway** | The call, the answer, and who asks | At the Agent 365 Gateway and at an Azure AI Gateway: who, which tool, when, and the result. Never what was sent or answered |
 | **Defender and Purview** | What is sent and answered, on the paths where they read calls | That they looked, what they decided, and an alert if there was something |
 | **The system** | What the tool asks for. Copilot fills it in from the question, the conversation, and what this person may see | Whatever its owner writes down. At a supplier, its own contract decides that, and not yours with Microsoft |
 | **The Studio** | Your settings, and the questions that you ask there | Connections, approvals, plugins and history, in your own Azure |
@@ -110,7 +110,7 @@ If a system accepts Microsoft Entra sign-in, it sees the person who asked, on ev
 
 For a system with an API key or an app of its own, a gateway uses one shared account. The Studio says so before anybody approves the connection.
 
-If each person signs in at the supplier, as for most MCP servers, an Azure gateway can't pass that on yet. The Studio then advises the direct path or Microsoft's gateway.
+If each person signs in at the supplier, as for most MCP servers, an Azure gateway can't pass that on yet. The Studio then advises path 1 or path 4.
 
 ## How people sign in to a system
 
