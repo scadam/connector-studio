@@ -153,9 +153,13 @@
       for (const curve of this.curves) {
         const strength = curve.strength ?? 1;
         ctx.strokeStyle = curve.paint;
+        ctx.lineCap = 'round';
         for (const [width, light] of [
-          [16, 0.05],
-          [6, 0.07],
+          [22, 0.012],
+          [17, 0.014],
+          [12, 0.018],
+          [8, 0.026],
+          [4, 0.045],
         ]) {
           ctx.globalAlpha = light * strength;
           ctx.lineWidth = width;
