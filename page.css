@@ -1822,7 +1822,9 @@ html:not(.js) .motion {
   }
 
   .bar .btn {
+    flex: none;
     justify-content: center;
+    gap: 0;
     width: 42px;
     padding: 0;
     font-size: 0;
@@ -2147,15 +2149,32 @@ html:not(.js) .motion {
 
   .costs li {
     display: grid;
-    grid-template-columns: 112px minmax(0, 1fr);
+    grid-template-columns: 146px minmax(0, 1fr);
     align-items: baseline;
+  }
+
+  .costs b {
+    white-space: nowrap;
   }
 
   .term pre {
     padding: 18px 20px 24px;
-    font-size: 0.84rem;
+    /* Small enough for the whole address of the repo on one line */
+    font-size: clamp(0.58rem, 2.95vw, 0.84rem);
     white-space: pre-wrap;
-    overflow-wrap: anywhere;
+  }
+
+  .term pre span {
+    white-space: nowrap;
+  }
+
+  .term-bar button {
+    padding-inline: clamp(9px, 3.4vw, 15px);
+    white-space: nowrap;
+  }
+
+  .os {
+    display: flex;
   }
 
   .guides {
